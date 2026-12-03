@@ -1,0 +1,177 @@
+import crypto from 'crypto';
+import type { NextRequest, NextResponse } from 'next/server';
+import type { SocialProvider } from './types';
+
+const APP_COOKIE_NAME = 'radar_app_sid';
+const KICK_COOKIE_NAME = 'radar_kick_sid';
+const OAUTH_STATE_TTL_SECONDS = 10 * 60; // 10 minutes
+
+export interface AuthenticatedUser {
+  userId: string;
+  provider: string;
+  username?: string;
+}
+
+export interface OAuthStatePayload {
+  state: string;
+  provider: SocialProvider;
+  userId: string;
+  codeVerifier?: string;
+  returnTo: string;
+  iat: number;
+}
+
+function getSigningSecret(): string {
+  return (
+    process.env.SESSION_SECRET ||
+    process.env.KICK_CLIENT_SECRET ||
+    process.env.TWITCH_CLIENT_SECRET ||
+    'viral-radar-local-dev-secret'
+  );
+}
+
+function signValue(value: string): string {
+  const sig = crypto.createHmac('sha256', getSigningSecret()).update(value).digest('base64url');
+  return `${value}.${sig}`;
+}
+
+function verifySignedValue(raw: string | undefined | null): string | null {
+  if (!raw || !raw.includes('.')) return null;
+  const idx = raw.lastIndexOf('.');
+  const value = raw.slice(0, idx);
+  const sig = raw.slice(idx + 1);
+  const expected = crypto.createHmac('sha256', getSigningSecret()).update(value).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  return value;
+}
+
+function safeId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 120);
+}
+
+/**
+ * Resolves the authenticated user strictly from HMAC-verified HttpOnly session cookies
+ * created by server.js (`radar_app_sid` or `radar_kick_sid`).
+ * Returns null if the request has no valid signed session.
+ */
+export function getAuthenticatedUser(req: NextRequest): AuthenticatedUser | null {
+  const appCookie = req.cookies.get(APP_COOKIE_NAME)?.value;
+  if (appCookie) {
+    const verified = verifySignedValue(appCookie);
+    if (verified) {
+      try {
+        const parsed = JSON.parse(Buffer.from(verified, 'base64url').toString('utf8')) as {
+          provider?: string;
+          username?: string;
+          userId?: string | number;
+        };
+        const prov = parsed.provider || 'app';
+        if (parsed.userId) {
+          return {
+            userId: safeId(`${prov}:${parsed.userId}`),
+            provider: prov,
+            username: parsed.username
+          };
+        }
+        if (parsed.username) {
+          return {
+            userId: safeId(`${prov}:${parsed.username}`),
+            provider: prov,
+            username: parsed.username
+          };
+        }
+        return {
+          userId: safeId(`${prov}:${verified.slice(0, 24)}`),
+          provider: prov
+        };
+      } catch {
+        // fall through to kick cookie
+      }
+    }
+  }
+
+  const kickCookie = req.cookies.get(KICK_COOKIE_NAME)?.value;
+  if (kickCookie) {
+    const verifiedKickSid = verifySignedValue(kickCookie);
+    if (verifiedKickSid) {
+      return {
+        userId: safeId(`kick:${verifiedKickSid.slice(0, 32)}`),
+        provider: 'kick'
+      };
+    }
+  }
+
+  return null;
+}
+
+export function getAppBaseUrl(req?: NextRequest): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, '');
+  }
+  if (req) {
+    const proto = req.headers.get('x-forwarded-proto') || 'http';
+    const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || 'localhost:3000';
+    return `${proto}://${host}`.replace(/\/+$/, '');
+  }
+  return `http://localhost:${process.env.PORT || 3000}`;
+}
+
+export function getOAuthStateCookieName(provider: SocialProvider): string {
+  return `vr_oauth_state_${provider}`;
+}
+
+export function generatePkcePair(): { codeVerifier: string; codeChallenge: string } {
+  const codeVerifier = crypto.randomBytes(48).toString('base64url');
+  const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+  return { codeVerifier, codeChallenge };
+}
+
+export function generateOAuthState(): string {
+  return crypto.randomBytes(24).toString('base64url');
+}
+
+export function setOAuthStateCookie(res: NextResponse, payload: OAuthStatePayload): void {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const signed = signValue(encoded);
+  res.cookies.set({
+    name: getOAuthStateCookieName(payload.provider),
+    value: signed,
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+    maxAge: OAUTH_STATE_TTL_SECONDS
+  });
+}
+
+export function readAndVerifyOAuthStateCookie(
+  req: NextRequest,
+  provider: SocialProvider
+): OAuthStatePayload | null {
+  const raw = req.cookies.get(getOAuthStateCookieName(provider))?.value;
+  const verified = verifySignedValue(raw);
+  if (!verified) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(verified, 'base64url').toString('utf8')) as OAuthStatePayload;
+    if (payload.provider !== provider) return null;
+    if (Date.now() - payload.iat > OAUTH_STATE_TTL_SECONDS * 1000) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+export function clearOAuthStateCookie(res: NextResponse, provider: SocialProvider): void {
+  res.cookies.set({
+    name: getOAuthStateCookieName(provider),
+    value: '',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+    maxAge: 0
+  });
+}

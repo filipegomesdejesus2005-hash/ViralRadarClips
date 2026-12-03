@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Viral Radar — De lives ao vivo a clipes virais em minutos</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="landing.css">
+</head>
+<body>
+  <header class="landing-navbar">
+    <div class="nav-inner">
+      <a href="/" class="nav-logo">
+        <span class="logo-bolt" aria-hidden="true">⚡</span>
+        <span>Viral Radar</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Navegação principal">
+        <a href="#como-funciona">Como Funciona</a>
+        <a href="#recursos">Recursos</a>
+        <a href="#editor-9-16">Editor 9:16</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" class="btn-nav-ghost" data-open-auth="login">Entrar</button>
+        <button type="button" class="btn-nav-cta" data-open-auth="start">Começar Agora</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div id="landing-alert" class="landing-alert hidden" role="alert"></div>
+
+    <!-- Hero Section -->
+    <section class="hero-section">
+      <div class="hero-glow hero-glow-purple" aria-hidden="true"></div>
+      <div class="hero-glow hero-glow-green" aria-hidden="true"></div>
+
+      <div class="hero-container">
+        <div class="hero-badge">
+          ⚡ Feito para criadores e clipadores que querem sair na frente
+        </div>
+
+        <h1 class="hero-title">
+          De lives ao vivo a <span class="text-gradient">clipes virais</span> prontos para postar — em questão de minutos.
+        </h1>
+
+        <p class="hero-subtitle">
+          Monitore streamers da Twitch e Kick em tempo real, descubra os momentos que estão explodindo antes de saturarem e edite no formato vertical 9:16 direto no navegador.
+        </p>
+
+        <form id="hero-quick-form" class="hero-action-box">
+          <div class="hero-input-group">
+            <select id="hero-platform" aria-label="Plataforma inicial">
+              <option value="kick">🟢 Kick</option>
+              <option value="twitch">🟣 Twitch</option>
+            </select>
+            <input
+              type="text"
+              id="hero-channel-input"
+              placeholder="Digite o nome de um canal (ex: xqc, gaules)"
+              autocomplete="off"
+            >
+          </div>
+          <button type="submit" class="btn-hero-submit">
+            Conectar Conta e Acessar Radar ↗
+          </button>
+        </form>
+
+        <p class="hero-helper-text">
+          Acesso imediato ao radar de canais seguidos e feed viral após o login.
+        </p>
+
+        <div class="hero-oauth-shortcuts">
+          <a href="/auth/twitch" class="shortcut-pill twitch">🟣 Entrar com Twitch</a>
+          <a href="/auth/kick" class="shortcut-pill kick">🟢 Entrar com Kick</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Como Funciona em 3 Passos Simples -->
+    <section id="como-funciona" class="section-block">
+      <div class="section-container">
+        <div class="section-heading">
+          <span class="section-eyebrow">COMO FUNCIONA</span>
+          <h2>Como Funciona em 3 Passos Simples</h2>
+          <p>Do primeiro clique até o vídeo vertical pronto em menos de 2 minutos.</p>
+        </div>
+
+        <div class="steps-grid">
+          <article class="step-card">
+            <div class="step-number">01</div>
+            <h3>Conecte suas plataformas (30 segundos)</h3>
+            <p>
+              Faça login rápido com sua conta da Twitch ou adicione seus canais favoritos da Kick em um clique.
+            </p>
+          </article>
+
+          <article class="step-card">
+            <div class="step-number">02</div>
+            <h3>Identifique o hype em tempo real</h3>
+            <p>
+              O radar filtra automaticamente transmissões ao vivo e clipes por taxa de crescimento (views/hora) e prioriza quem você segue.
+            </p>
+          </article>
+
+          <article class="step-card">
+            <div class="step-number">03</div>
+            <h3>Corte em 9:16 e baixe pronto</h3>
+            <p>
+              Abra qualquer clipe no editor vertical integrado, ajuste a webcam e a gameplay com detecção inteligente e exporte pronto para TikTok, Reels e Shorts.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tudo o que você precisa em um só lugar -->
+    <section id="recursos" class="section-block">
+      <div class="section-container">
+        <div class="section-heading">
+          <span class="section-eyebrow">RECURSOS DO PAINEL</span>
+          <h2>Tudo o que você precisa em um só lugar</h2>
+          <p>Ferramentas reais projetadas para capturar tendências antes da concorrência.</p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card">
+            <div class="feature-icon purple">📡</div>
+            <h3>Radar Multiplataforma (Twitch + Kick)</h3>
+            <p>
+              Acompanhe lives simultâneas, veja quem está ao vivo agora e adicione canais da Kick manualmente pelo nome.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon green">🔥</div>
+            <h3>Filtro de Relevância Viral</h3>
+            <p>
+              Ordene clipes por <em>Views/hora</em>, janela de tempo (24h, 7 dias) e atualizações automáticas a cada 60 segundos.
+            </p>
+          </article>
+
+          <article id="editor-9-16" class="feature-card feature-highlight">
+            <div class="feature-icon purple">📱</div>
+            <h3>Editor Vertical 9:16 Integrado</h3>
+            <p>
+              Transforme vídeos horizontais em verticais sem precisar baixar programas pesados, com layouts divididos (gameplay + facecam) e enquadramento ajustável.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-icon green">🎯</div>
+            <h3>Feed Personalizado + Descoberta</h3>
+            <p>
+              Alterne facilmente entre os canais que você já acompanha e o <em>Feed Geral</em> para encontrar novas tendências.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chamada Final (CTA Footer) -->
+    <section class="cta-section">
+      <div class="section-container">
+        <div class="cta-box">
+          <h2>Pare de perder horas procurando momentos bons manualmente.</h2>
+          <p>Conecte sua conta e acesse o radar completo de lives e clipes virais agora mesmo.</p>
+          <button type="button" class="btn-cta-large" data-open-auth="cta">
+            Entrar no Viral Radar ↗
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="landing-footer">
+    <div class="footer-inner">
+      <span>⚡ <strong>Viral Radar</strong> — Twitch &amp; Kick Clip Intelligence</span>
+      <span class="footer-muted">Editor Vertical 9:16 integrado no navegador</span>
+    </div>
+  </footer>
+
+  <!-- Modal de Autenticação Obrigatória -->
+  <div id="auth-modal" class="auth-modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="auth-modal-card">
+      <button type="button" id="close-auth-modal" class="auth-modal-close" aria-label="Fechar modal">&times;</button>
+
+      <div class="auth-modal-header">
+        <span class="auth-modal-logo">⚡ Viral Radar</span>
+        <h2 id="auth-modal-title">Acesse o Painel do Radar</h2>
+        <p>Conecte sua conta da Twitch, da Kick ou entre rapidamente com um canal inicial.</p>
+      </div>
+
+      <div class="oauth-buttons-stack">
+        <a href="/auth/twitch" class="btn-oauth twitch">
+          <span>🟣 Entrar com Twitch</span>
+          <small>OAuth Oficial</small>
+        </a>
+        <a href="/auth/kick" class="btn-oauth kick">
+          <span>🟢 Entrar com Kick</span>
+          <small>OAuth 2.1 + PKCE</small>
+        </a>
+      </div>
+
+      <div class="auth-divider"><span>ou acesso direto ao painel</span></div>
+
+      <form id="modal-quick-login-form" class="quick-login-form">
+        <label for="modal-channel-input">Seu nome ou canal inicial (opcional)</label>
+        <div class="quick-login-row">
+          <select id="modal-platform-select" aria-label="Plataforma">
+            <option value="kick">Kick</option>
+            <option value="twitch">Twitch</option>
+          </select>
+          <input
+            type="text"
+            id="modal-channel-input"
+            placeholder="ex: xqc, gaules"
+          >
+        </div>
+        <button type="submit" id="modal-quick-submit" class="btn-quick-enter">
+          Acessar Dashboard (/dashboard) ↗
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <script src="landing.js"></script>
+</body>
+</html>

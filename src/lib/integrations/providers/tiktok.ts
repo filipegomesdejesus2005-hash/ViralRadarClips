@@ -1,0 +1,368 @@
+import fs from 'fs';
+import type {
+  ClipValidationResult,
+  OAuthTokenBundle,
+  ProviderProfile,
+  PublishMetadataByProvider,
+  PublishOutcome,
+  SocialAccountRecord,
+  SocialProviderAdapter,
+  StagedMediaRecord
+} from '../types';
+
+const TIKTOK_AUTH_URL = 'https://www.tiktok.com/v2/auth/authorize/';
+const TIKTOK_TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
+const TIKTOK_REVOKE_URL = 'https://open.tiktokapis.com/v2/oauth/revoke/';
+const TIKTOK_USER_INFO_URL =
+  'https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,avatar_url,display_name,username';
+const TIKTOK_PUBLISH_INIT_URL = 'https://open.tiktokapis.com/v2/post/publish/video/init/';
+const TIKTOK_PUBLISH_STATUS_URL = 'https://open.tiktokapis.com/v2/post/publish/status/fetch/';
+
+const TIKTOK_SCOPES = ['user.info.basic', 'video.publish', 'video.upload'];
+const TIKTOK_MAX_DURATION_SEC = 600; // 10 min
+const TIKTOK_CHUNK_SIZE = 10 * 1024 * 1024; // 10 MB
+
+export class ProviderHttpError extends Error {
+  readonly status: number;
+  readonly provider: string;
+  constructor(provider: string, status: number, message: string) {
+    super(message);
+    this.name = 'ProviderHttpError';
+    this.provider = provider;
+    this.status = status;
+  }
+}
+
+function getClientKey(): string {
+  return process.env.TIKTOK_CLIENT_KEY?.trim() || '';
+}
+
+function getClientSecret(): string {
+  return process.env.TIKTOK_CLIENT_SECRET?.trim() || '';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export const tiktokAdapter: SocialProviderAdapter = {
+  provider: 'tiktok',
+  label: 'TikTok',
+  usesPkce: true,
+
+  isConfigured() {
+    const missingEnvVars: string[] = [];
+    if (!getClientKey()) missingEnvVars.push('TIKTOK_CLIENT_KEY');
+    if (!getClientSecret()) missingEnvVars.push('TIKTOK_CLIENT_SECRET');
+    return { configured: missingEnvVars.length === 0, missingEnvVars };
+  },
+
+  getRedirectUri(baseUrl: string): string {
+    return (
+      process.env.TIKTOK_REDIRECT_URI?.trim() ||
+      `${baseUrl.replace(/\/+$/, '')}/api/integrations/tiktok/callback`
+    );
+  },
+
+  getAuthUrl({ state, codeChallenge, redirectUri }) {
+    const url = new URL(TIKTOK_AUTH_URL);
+    url.searchParams.set('client_key', getClientKey());
+    url.searchParams.set('scope', TIKTOK_SCOPES.join(','));
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('redirect_uri', redirectUri);
+    url.searchParams.set('state', state);
+    if (codeChallenge) {
+      url.searchParams.set('code_challenge', codeChallenge);
+      url.searchParams.set('code_challenge_method', 'S256');
+    }
+    return url.toString();
+  },
+
+  async exchangeCode({ code, codeVerifier, redirectUri }): Promise<OAuthTokenBundle> {
+    const body = new URLSearchParams({
+      client_key: getClientKey(),
+      client_secret: getClientSecret(),
+      code,
+      grant_type: 'authorization_code',
+      redirect_uri: redirectUri
+    });
+    if (codeVerifier) body.set('code_verifier', codeVerifier);
+
+    const res = await fetch(TIKTOK_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString()
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
+      open_id?: string;
+      error?: string;
+      error_description?: string;
+    };
+
+    if (!res.ok || !data.access_token) {
+      throw new ProviderHttpError(
+        'tiktok',
+        res.status,
+        data.error_description || data.error || 'Falha ao trocar código OAuth do TikTok.'
+      );
+    }
+
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || null,
+      expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : null,
+      scopes: data.scope ? data.scope.split(/[,\s]+/).filter(Boolean) : TIKTOK_SCOPES,
+      providerAccountId: data.open_id,
+      meta: data.open_id ? { openId: data.open_id } : undefined
+    };
+  },
+
+  async refreshAccessToken(account: SocialAccountRecord): Promise<OAuthTokenBundle> {
+    if (!account.refreshToken) {
+      throw new ProviderHttpError('tiktok', 401, 'Conta TikTok sem refresh_token. Reconecte a conta.');
+    }
+    const body = new URLSearchParams({
+      client_key: getClientKey(),
+      client_secret: getClientSecret(),
+      grant_type: 'refresh_token',
+      refresh_token: account.refreshToken
+    });
+    const res = await fetch(TIKTOK_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString()
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
+      open_id?: string;
+      error_description?: string;
+    };
+    if (!res.ok || !data.access_token) {
+      throw new ProviderHttpError(
+        'tiktok',
+        res.status,
+        data.error_description || 'Falha ao renovar token do TikTok.'
+      );
+    }
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || account.refreshToken,
+      expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : null,
+      scopes: data.scope ? data.scope.split(/[,\s]+/).filter(Boolean) : account.scopes,
+      providerAccountId: data.open_id || account.providerAccountId
+    };
+  },
+
+  async fetchProfile(accessToken: string, tokenBundle?: OAuthTokenBundle): Promise<ProviderProfile> {
+    const res = await fetch(TIKTOK_USER_INFO_URL, {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      data?: {
+        user?: {
+          open_id?: string;
+          display_name?: string;
+          username?: string;
+          avatar_url?: string;
+        };
+      };
+      error?: { code?: string; message?: string };
+    };
+
+    const user = json.data?.user;
+    if (!res.ok || !user) {
+      throw new ProviderHttpError(
+        'tiktok',
+        res.status,
+        json.error?.message || 'Não foi possível obter perfil da conta TikTok.'
+      );
+    }
+
+    const openId = user.open_id || tokenBundle?.providerAccountId || 'tiktok_user';
+    const handle = user.username ? `@${user.username.replace(/^@/, '')}` : user.display_name || openId;
+    return {
+      providerAccountId: openId,
+      handle,
+      displayName: user.display_name || handle,
+      avatarUrl: user.avatar_url || null,
+      meta: { openId }
+    };
+  },
+
+  async revokeToken(account: SocialAccountRecord): Promise<void> {
+    if (!account.accessToken) return;
+    const body = new URLSearchParams({
+      client_key: getClientKey(),
+      client_secret: getClientSecret(),
+      token: account.accessToken
+    });
+    await fetch(TIKTOK_REVOKE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString()
+    }).catch(() => {});
+  },
+
+  validateClip({ media, metadata }): ClipValidationResult {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const tk = metadata.tiktok;
+
+    if (!media.mimeType.includes('mp4') && !media.mimeType.includes('quicktime') && !media.mimeType.includes('webm')) {
+      errors.push('TikTok aceita vídeos em MP4, MOV ou WebM.');
+    }
+    if (media.durationSeconds != null) {
+      if (media.durationSeconds < 3) {
+        errors.push('TikTok exige vídeos com pelo menos 3 segundos.');
+      }
+      if (media.durationSeconds > TIKTOK_MAX_DURATION_SEC) {
+        errors.push('TikTok aceita vídeos de até 10 minutos.');
+      }
+    }
+    if (media.width && media.height && media.width > media.height) {
+      warnings.push('TikTok performa melhor em formato vertical 9:16 (ex.: 1080x1920).');
+    }
+    const fullCaption = buildTikTokCaption(tk);
+    if (fullCaption.length > 2200) {
+      errors.push('Legenda + hashtags do TikTok ultrapassam 2.200 caracteres.');
+    }
+    return { valid: errors.length === 0, errors, warnings };
+  },
+
+  async publishVideo({ accessToken, media, metadata }): Promise<PublishOutcome> {
+    const tk = metadata.tiktok;
+    const caption = buildTikTokCaption(tk);
+    const totalSize = media.sizeBytes;
+    const chunkSize = totalSize <= TIKTOK_CHUNK_SIZE ? totalSize : TIKTOK_CHUNK_SIZE;
+    const totalChunkCount = Math.max(1, Math.ceil(totalSize / chunkSize));
+
+    const initRes = await fetch(TIKTOK_PUBLISH_INIT_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json; charset=UTF-8'
+      },
+      body: JSON.stringify({
+        post_info: {
+          title: caption.slice(0, 2200),
+          privacy_level: tk?.privacy || 'PUBLIC_TO_EVERYONE',
+          disable_comment: Boolean(tk?.disableComment),
+          disable_duet: Boolean(tk?.disableDuet),
+          disable_stitch: Boolean(tk?.disableStitch)
+        },
+        source_info: {
+          source: 'FILE_UPLOAD',
+          video_size: totalSize,
+          chunk_size: chunkSize,
+          total_chunk_count: totalChunkCount
+        }
+      })
+    });
+
+    const initJson = (await initRes.json().catch(() => ({}))) as {
+      data?: { publish_id?: string; upload_url?: string };
+      error?: { code?: string; message?: string };
+    };
+
+    if (!initRes.ok || !initJson.data?.upload_url || !initJson.data?.publish_id) {
+      throw new ProviderHttpError(
+        'tiktok',
+        initRes.status,
+        initJson.error?.message || 'TikTok recusou a inicialização do upload.'
+      );
+    }
+
+    const { upload_url: uploadUrl, publish_id: publishId } = initJson.data;
+
+    // Upload em chunks lendo direto do disco sem carregar todo o arquivo na RAM
+    const handle = await fs.promises.open(media.filePath, 'r');
+    try {
+      let offset = 0;
+      while (offset < totalSize) {
+        const bytesToRead = Math.min(chunkSize, totalSize - offset);
+        const buf = Buffer.allocUnsafe(bytesToRead);
+        const { bytesRead } = await handle.read(buf, 0, bytesToRead, offset);
+        if (bytesRead <= 0) break;
+        const slice = bytesRead === bytesToRead ? buf : buf.subarray(0, bytesRead);
+        const endByte = offset + bytesRead - 1;
+
+        const putRes = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': media.mimeType || 'video/mp4',
+            'Content-Length': String(bytesRead),
+            'Content-Range': `bytes ${offset}-${endByte}/${totalSize}`
+          },
+          body: new Uint8Array(slice)
+        });
+
+        if (!putRes.ok) {
+          throw new ProviderHttpError(
+            'tiktok',
+            putRes.status,
+            `Falha ao enviar chunk de vídeo para o TikTok (HTTP ${putRes.status}).`
+          );
+        }
+        offset += bytesRead;
+      }
+    } finally {
+      await handle.close();
+    }
+
+    // Polling curto de confirmação de processamento
+    let rawStatus = 'PROCESSING_UPLOAD';
+    for (let attempt = 0; attempt < 15; attempt++) {
+      await sleep(2500);
+      const stRes = await fetch(TIKTOK_PUBLISH_STATUS_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8'
+        },
+        body: JSON.stringify({ publish_id: publishId })
+      });
+      const stJson = (await stRes.json().catch(() => ({}))) as {
+        data?: { status?: string; fail_reason?: string; publicaly_available_post_id?: string[] };
+      };
+      rawStatus = stJson.data?.status || rawStatus;
+      if (rawStatus === 'PUBLISH_COMPLETE') {
+        const postId = stJson.data?.publicaly_available_post_id?.[0] || publishId;
+        return {
+          externalPostId: postId,
+          externalUrl: null,
+          rawStatus
+        };
+      }
+      if (rawStatus === 'FAILED') {
+        throw new ProviderHttpError(
+          'tiktok',
+          400,
+          stJson.data?.fail_reason || 'TikTok falhou ao processar o vídeo.'
+        );
+      }
+    }
+
+    return {
+      externalPostId: publishId,
+      externalUrl: null,
+      rawStatus
+    };
+  }
+};
+
+function buildTikTokCaption(tk?: PublishMetadataByProvider['tiktok']): string {
+  const base = (tk?.caption || '').trim();
+  const tags = (tk?.hashtags || [])
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((t) => (t.startsWith('#') ? t : `#${t}`));
+  if (!tags.length) return base;
+  return base ? `${base}\n\n${tags.join(' ')}` : tags.join(' ');
+}

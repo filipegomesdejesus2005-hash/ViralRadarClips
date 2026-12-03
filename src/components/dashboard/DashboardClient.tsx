@@ -1,0 +1,967 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import type {
+  AuthStatus,
+  ClipItem,
+  FollowedChannel,
+  KickSessionState,
+  LivestreamItem,
+  Platform,
+  PlatformFilter,
+  SortMode
+} from '@/types/radar';
+import { DashboardSidebar, type DashboardSectionTab } from './DashboardSidebar';
+import { DashboardTopbar } from './DashboardTopbar';
+import { KpiBentoGrid } from './KpiBentoGrid';
+import { LivestreamsGrid } from './LivestreamsGrid';
+import { ClipsGrid } from './ClipsGrid';
+import { PlayerModal } from './PlayerModal';
+import { VerticalEditorModal } from './VerticalEditorModal';
+import { ViralTrendsRadar } from '@/components/treg/ViralTrendsRadar';
+import { CompetitorInsightsPanel } from '@/components/treg/CompetitorInsightsPanel';
+import { TikTokPublishModal } from '@/components/treg/TikTokPublishModal';
+import { IntegrationsPanel } from './IntegrationsPanel';
+import { SocialPublishModal } from './SocialPublishModal';
+import { KickFollowsSyncModal } from './KickFollowsSyncModal';
+import type { ProviderConfigStatus } from '@/lib/integrations/types';
+
+interface ActiveSearchState {
+  username: string;
+  platform: Platform;
+  streamerName: string;
+  streamerAvatar: string;
+  clips: ClipItem[];
+  nextCursor: string | null;
+}
+
+function sortClipsList(clips: ClipItem[], sortBy: SortMode): ClipItem[] {
+  const copy = [...clips];
+  if (sortBy === 'date') {
+    copy.sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+  } else if (sortBy === 'views') {
+    copy.sort((a, b) => {
+      if ((b.view_count || 0) !== (a.view_count || 0)) {
+        return (b.view_count || 0) - (a.view_count || 0);
+      }
+      return (b.likes_count || 0) - (a.likes_count || 0);
+    });
+  } else {
+    copy.sort((a, b) => (b.views_per_hour || 0) - (a.views_per_hour || 0));
+  }
+  return copy;
+}
+
+export function DashboardClient() {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<DashboardSectionTab>('feed');
+
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [days, setDays] = useState('7');
+  const [sortBy, setSortBy] = useState<SortMode>('velocity');
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState('');
+
+  const [twitchToken, setTwitchToken] = useState<string | null>(null);
+  const [twitchUser, setTwitchUser] = useState<{
+    display_name: string;
+    profile_image_url: string;
+  } | null>(null);
+  const [kickSession, setKickSession] = useState<KickSessionState>({
+    configured: false,
+    authenticated: false,
+    expired: false,
+    user: null
+  });
+
+  const [twitchChannels, setTwitchChannels] = useState<FollowedChannel[]>([]);
+  const [kickChannels, setKickChannels] = useState<FollowedChannel[]>([]);
+  const [twitchLivestreams, setTwitchLivestreams] = useState<LivestreamItem[]>([]);
+  const [kickLivestreams, setKickLivestreams] = useState<LivestreamItem[]>([]);
+  const [twitchClips, setTwitchClips] = useState<ClipItem[]>([]);
+  const [kickClips, setKickClips] = useState<ClipItem[]>([]);
+  const [kickNextCursor, setKickNextCursor] = useState<string | null>(null);
+
+  const [activeSearch, setActiveSearch] = useState<ActiveSearchState | null>(null);
+  const [activeFollowedKey, setActiveFollowedKey] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const [kickFollowInput, setKickFollowInput] = useState('');
+  const [kickFollowLoading, setKickFollowLoading] = useState(false);
+  const [kickSyncModalOpen, setKickSyncModalOpen] = useState(false);
+  const [kickWebAutoSync, setKickWebAutoSync] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [downloadingIds, setDownloadingIds] = useState<Record<string, boolean>>({});
+
+  const [playerClip, setPlayerClip] = useState<{ id: string; platform: Platform } | null>(null);
+  const [editorClip, setEditorClip] = useState<{
+    id: string;
+    platform: Platform;
+    title?: string;
+  } | null>(null);
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
+  const [tiktokClip, setTiktokClip] = useState<{
+    title: string;
+    videoUrl: string;
+    previewUrl: string;
+  } | null>(null);
+
+  const [socialProviders, setSocialProviders] = useState<ProviderConfigStatus[]>([]);
+  const [socialProvidersLoading, setSocialProvidersLoading] = useState(false);
+  const [integrationBanner, setIntegrationBanner] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [socialPublishClip, setSocialPublishClip] = useState<{
+    title: string;
+    videoUrl: string;
+    previewUrl: string;
+    durationSeconds: number | null;
+  } | null>(null);
+
+  const editorOpenRef = useRef(false);
+  useEffect(() => {
+    editorOpenRef.current = Boolean(editorClip);
+  }, [editorClip]);
+
+  function updateSyncTime() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    setLastUpdated(`${hh}:${mm}`);
+  }
+
+  const fetchSocialProviders = useCallback(async () => {
+    setSocialProvidersLoading(true);
+    try {
+      const res = await fetch('/api/integrations/accounts');
+      if (!res.ok) return;
+      const data = (await res.json()) as { providers?: ProviderConfigStatus[] };
+      if (Array.isArray(data.providers)) {
+        setSocialProviders(data.providers);
+      }
+    } catch {
+      // silent fallback
+    } finally {
+      setSocialProvidersLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchSocialProviders();
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get('tab');
+    const connected = params.get('connected');
+    const integrationError = params.get('integration_error');
+
+    if (tab === 'integrations' || connected || integrationError) {
+      setActiveTab('integrations');
+    }
+    if (connected) {
+      const label =
+        connected === 'youtube'
+          ? 'YouTube Shorts'
+          : connected === 'instagram'
+            ? 'Instagram Reels'
+            : 'TikTok';
+      setIntegrationBanner({
+        kind: 'success',
+        message: `Conta ${label} conectada com sucesso! Agora você já pode publicar clipes diretamente.`
+      });
+    } else if (integrationError) {
+      setIntegrationBanner({
+        kind: 'error',
+        message: integrationError
+      });
+    }
+    if (tab || connected || integrationError) {
+      params.delete('tab');
+      params.delete('connected');
+      params.delete('integration_error');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, [fetchSocialProviders]);
+
+  const fetchKickSession = useCallback(async () => {
+    try {
+      const res = await fetch('/api/kick/session');
+      const data: KickSessionState = await res.json();
+      setKickSession(data);
+      if (data.expired) {
+        setStatusMessage('⚠️ Sessão da Kick expirada. Conecte novamente na barra lateral.');
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const fetchKickFollows = useCallback(async () => {
+    try {
+      const res = await fetch('/api/kick/follows');
+      if (!res.ok) return [];
+      const data = await res.json();
+      const list = data.channels || [];
+      setKickChannels(list);
+      setKickWebAutoSync(Boolean(data.webAutoSyncConnected));
+      return list;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const fetchKickLivestreams = useCallback(async () => {
+    try {
+      const res = await fetch('/api/kick/livestreams?limit=12&followed_only=1');
+      if (!res.ok) return;
+      const data = await res.json();
+      const followedOnlyStreams = (data.livestreams || []).filter(
+        (st: LivestreamItem) => Boolean(st.is_followed)
+      );
+      setKickLivestreams(followedOnlyStreams);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const fetchKickFeed = useCallback(
+    async (
+      cursor: string | null = null,
+      append = false,
+      targetDays = days,
+      targetSort = sortBy
+    ) => {
+      const params = new URLSearchParams({ days: targetDays, sort: targetSort, scope: 'followed' });
+      if (cursor) params.set('cursor', cursor);
+
+      const res = await fetch(`/api/kick/feed?${params.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Erro ao carregar clipes da Kick.');
+      }
+      const data = await res.json();
+      setKickNextCursor(data.nextCursor || null);
+
+      const followedClips: ClipItem[] = (data.clips || []).filter((c: ClipItem) =>
+        Boolean(c.is_followed)
+      );
+
+      if (append) {
+        setKickClips((prev) => {
+          const seen = new Set(prev.map((c) => c.id));
+          const merged = [...prev];
+          for (const clip of followedClips) {
+            if (!seen.has(clip.id)) {
+              merged.push(clip);
+              seen.add(clip.id);
+            }
+          }
+          return merged;
+        });
+      } else {
+        setKickClips(followedClips);
+      }
+    },
+    [days, sortBy]
+  );
+
+  const fetchTwitchFollowed = useCallback(
+    async (tokenOverride?: string | null, targetDays = days, targetSort = sortBy) => {
+      const activeToken = tokenOverride ?? twitchToken;
+      if (!activeToken) {
+        setTwitchUser(null);
+        setTwitchChannels([]);
+        setTwitchLivestreams([]);
+        setTwitchClips([]);
+        return;
+      }
+
+      try {
+        const res = await fetch(`/api/followed-feed?days=${targetDays}&sort=${targetSort}`, {
+          headers: { Authorization: `Bearer ${activeToken}` }
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Erro ao carregar seguidos da Twitch');
+        }
+        setTwitchUser(data.user);
+        setTwitchChannels(data.channels || []);
+        setTwitchLivestreams(data.livestreams || []);
+        setTwitchClips(data.clips || []);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('expirada')) {
+          localStorage.removeItem('twitch_user_token');
+          setTwitchToken(null);
+          setTwitchUser(null);
+          setStatusMessage(`❌ ${msg}`);
+        }
+      }
+    },
+    [twitchToken, days, sortBy]
+  );
+
+  const loadUnifiedFeed = useCallback(
+    async (
+      silent = false,
+      tokenOverride?: string | null,
+      targetDays = days,
+      targetSort = sortBy
+    ) => {
+      if (!silent) {
+        setStatusMessage('Sincronizando canais, transmissões ao vivo e clipes da Twitch & Kick...');
+      }
+      try {
+        await Promise.all([
+          fetchKickSession(),
+          fetchKickFollows(),
+          fetchKickLivestreams(),
+          fetchTwitchFollowed(tokenOverride, targetDays, targetSort),
+          fetchKickFeed(null, false, targetDays, targetSort).catch(() => {})
+        ]);
+        if (!silent) setStatusMessage(null);
+        updateSyncTime();
+      } catch (err) {
+        if (!silent) {
+          setStatusMessage(`❌ ${err instanceof Error ? err.message : 'Erro ao carregar feed'}`);
+        }
+      }
+    },
+    [
+      fetchKickSession,
+      fetchKickFollows,
+      fetchKickLivestreams,
+      fetchTwitchFollowed,
+      fetchKickFeed,
+      days,
+      sortBy
+    ]
+  );
+
+  const runChannelSearch = useCallback(
+    async (
+      username: string,
+      platform: Platform,
+      options: {
+        silent?: boolean;
+        cursor?: string | null;
+        append?: boolean;
+        targetDays?: string;
+        targetSort?: SortMode;
+      } = {}
+    ) => {
+      const {
+        silent = false,
+        cursor = null,
+        append = false,
+        targetDays = days,
+        targetSort = sortBy
+      } = options;
+
+      const label = platform === 'kick' ? 'Kick' : 'Twitch';
+      if (!silent && !append) {
+        setStatusMessage(`Buscando clipes virais de ${username} na ${label}...`);
+      }
+
+      try {
+        const params = new URLSearchParams({
+          days: targetDays,
+          sort: targetSort,
+          platform
+        });
+        if (cursor) params.set('cursor', cursor);
+
+        const res = await fetch(`/api/clips/${encodeURIComponent(username)}?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Erro ao buscar clipes');
+        }
+
+        setStatusMessage(null);
+        setActiveSearch((prev) => {
+          const incoming: ClipItem[] = data.clips || [];
+          let finalClips = incoming;
+          if (append && prev) {
+            const seen = new Set(prev.clips.map((c) => c.id));
+            finalClips = [...prev.clips, ...incoming.filter((c) => !seen.has(c.id))];
+          }
+          return {
+            username,
+            platform,
+            streamerName: `${data.streamer.display_name} (${label})`,
+            streamerAvatar: data.streamer.profile_image_url || '',
+            clips: finalClips,
+            nextCursor: data.nextCursor || null
+          };
+        });
+        updateSyncTime();
+      } catch (err) {
+        if (!silent) {
+          setStatusMessage(`❌ ${err instanceof Error ? err.message : 'Erro na busca'}`);
+        }
+      }
+    },
+    [days, sortBy]
+  );
+
+  // Inicialização & proteção de rota
+  useEffect(() => {
+    let cancelled = false;
+
+    async function bootstrap() {
+      const params = new URLSearchParams(window.location.search);
+      const urlToken = params.get('token');
+      const initialSearch = params.get('search')?.trim() || '';
+      const initialPlatformParam = params.get('platform') || 'all';
+
+      let storedToken = localStorage.getItem('twitch_user_token');
+      if (urlToken) {
+        storedToken = urlToken;
+        localStorage.setItem('twitch_user_token', urlToken);
+      }
+
+      const justConnectedKick = params.has('kick_connected');
+
+      if (
+        urlToken ||
+        justConnectedKick ||
+        params.has('kick_auth_error') ||
+        params.has('search')
+      ) {
+        window.history.replaceState({}, document.title, '/dashboard');
+      }
+
+      if (params.get('kick_auth_error') === 'not_configured') {
+        setStatusMessage(
+          '⚠️ OAuth da Kick ainda não configurado no servidor. Você já pode seguir canais da Kick manualmente e buscar clipes!'
+        );
+      } else if (params.has('kick_auth_error')) {
+        setStatusMessage(`❌ Falha ao conectar na Kick (${params.get('kick_auth_error')}).`);
+      }
+
+      try {
+        const authRes = await fetch('/api/auth/status');
+        const authData: AuthStatus = await authRes.json();
+        if (!authData.authenticated && !storedToken) {
+          window.location.replace('/');
+          return;
+        }
+      } catch {
+        // Server middleware protects /dashboard
+      }
+
+      if (cancelled) return;
+      setTwitchToken(storedToken);
+      await loadUnifiedFeed(false, storedToken);
+
+      if (justConnectedKick && !cancelled) {
+        const currentKickFollows = await fetchKickFollows();
+        if (currentKickFollows.length <= 1) {
+          setKickSyncModalOpen(true);
+        }
+      }
+
+      if (initialSearch && !cancelled) {
+        const targetPlatform: Platform = initialPlatformParam === 'twitch' ? 'twitch' : 'kick';
+        setPlatformFilter(targetPlatform);
+        setSearchInput(initialSearch);
+        await runChannelSearch(initialSearch, targetPlatform);
+      }
+    }
+
+    bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-Refresh silencioso de 60 segundos
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (!autoRefresh || editorOpenRef.current || document.hidden) return;
+      if (activeSearch) {
+        runChannelSearch(activeSearch.username, activeSearch.platform, { silent: true });
+      } else {
+        loadUnifiedFeed(true);
+      }
+    }, 60000);
+    return () => clearInterval(id);
+  }, [autoRefresh, activeSearch, runChannelSearch, loadUnifiedFeed]);
+
+  async function handleGlobalLogout() {
+    localStorage.removeItem('twitch_user_token');
+    setTwitchToken(null);
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    window.location.href = '/';
+  }
+
+  function handleDisconnectTwitch() {
+    localStorage.removeItem('twitch_user_token');
+    setTwitchToken(null);
+    setTwitchUser(null);
+    setTwitchChannels([]);
+    setTwitchLivestreams([]);
+    setTwitchClips([]);
+  }
+
+  async function handleDisconnectKick() {
+    await fetch('/api/kick/logout', { method: 'POST' }).catch(() => {});
+    await fetchKickSession();
+  }
+
+  async function handleFollowKick(e: React.FormEvent) {
+    e.preventDefault();
+    const username = kickFollowInput.trim();
+    if (!username) return;
+    setKickFollowLoading(true);
+    try {
+      const res = await fetch('/api/kick/follows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao seguir canal.');
+      }
+      setKickFollowInput('');
+      await loadUnifiedFeed(true);
+    } catch (err) {
+      setStatusMessage(`❌ ${err instanceof Error ? err.message : 'Erro ao seguir canal'}`);
+    } finally {
+      setKickFollowLoading(false);
+    }
+  }
+
+  async function handleUnfollowKick(slug: string) {
+    try {
+      await fetch(`/api/kick/follows/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+      await loadUnifiedFeed(true);
+    } catch (err) {
+      setStatusMessage(`❌ ${err instanceof Error ? err.message : 'Erro ao remover canal'}`);
+    }
+  }
+
+  async function handleDownloadMp4(clip: ClipItem) {
+    setDownloadingIds((prev) => ({ ...prev, [clip.id]: true }));
+    try {
+      const res = await fetch(
+        `/api/clip-mp4/${encodeURIComponent(clip.id)}?platform=${encodeURIComponent(clip.platform)}`
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao baixar');
+      }
+      const a = document.createElement('a');
+      a.href = data.mp4_url;
+      a.download = `${clip.id}.mp4`;
+      if (clip.platform !== 'kick') {
+        a.target = '_blank';
+      }
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      alert(`❌ ${err instanceof Error ? err.message : 'Erro no download'}`);
+    } finally {
+      setDownloadingIds((prev) => ({ ...prev, [clip.id]: false }));
+    }
+  }
+
+  function handleSearchSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = searchInput.trim();
+    if (!trimmed) {
+      setActiveSearch(null);
+      setActiveFollowedKey(null);
+      loadUnifiedFeed();
+      return;
+    }
+    const targetPlatform: Platform = platformFilter === 'all' ? 'twitch' : platformFilter;
+    runChannelSearch(trimmed, targetPlatform);
+  }
+
+  async function handleLoadMore() {
+    if (activeSearch?.platform === 'kick' && activeSearch.nextCursor) {
+      setLoadingMore(true);
+      try {
+        await runChannelSearch(activeSearch.username, 'kick', {
+          cursor: activeSearch.nextCursor,
+          append: true
+        });
+      } finally {
+        setLoadingMore(false);
+      }
+      return;
+    }
+    if (kickNextCursor) {
+      setLoadingMore(true);
+      try {
+        await fetchKickFeed(kickNextCursor, true);
+      } catch (err) {
+        setStatusMessage(`❌ ${err instanceof Error ? err.message : 'Erro ao paginar'}`);
+      } finally {
+        setLoadingMore(false);
+      }
+    }
+  }
+
+  const visibleFollowedChannels = useMemo(() => {
+    const list: FollowedChannel[] = [];
+    if (platformFilter === 'all' || platformFilter === 'twitch') {
+      for (const ch of twitchChannels) {
+        list.push({ ...ch, platform: 'twitch', slug: ch.login || ch.slug });
+      }
+    }
+    if (platformFilter === 'all' || platformFilter === 'kick') {
+      for (const ch of kickChannels) {
+        list.push({ ...ch, platform: 'kick', login: ch.slug });
+      }
+    }
+    return list.sort((a, b) => Number(Boolean(b.is_live)) - Number(Boolean(a.is_live)));
+  }, [platformFilter, twitchChannels, kickChannels]);
+
+  const visibleLivestreams = useMemo(() => {
+    let streams: LivestreamItem[] = [];
+    if (platformFilter === 'all' || platformFilter === 'twitch') {
+      streams = streams.concat(twitchLivestreams);
+    }
+    if (platformFilter === 'all' || platformFilter === 'kick') {
+      streams = streams.concat(kickLivestreams);
+    }
+    return streams
+      .sort((a, b) => {
+        if (Boolean(a.is_followed) !== Boolean(b.is_followed)) {
+          return a.is_followed ? -1 : 1;
+        }
+        if (Boolean(a.is_live) !== Boolean(b.is_live)) {
+          return a.is_live ? -1 : 1;
+        }
+        return (b.viewer_count || 0) - (a.viewer_count || 0);
+      })
+      .slice(0, 12);
+  }, [platformFilter, twitchLivestreams, kickLivestreams]);
+
+  const displayedClips = useMemo(() => {
+    if (activeSearch) {
+      return activeSearch.clips;
+    }
+    let combined: ClipItem[] = [];
+    if (platformFilter === 'all' || platformFilter === 'twitch') {
+      combined = combined.concat(twitchClips);
+    }
+    if (platformFilter === 'all' || platformFilter === 'kick') {
+      combined = combined.concat(kickClips);
+    }
+    return sortClipsList(combined, sortBy);
+  }, [activeSearch, platformFilter, twitchClips, kickClips, sortBy]);
+
+  const showLoadMore = activeSearch
+    ? activeSearch.platform === 'kick' && Boolean(activeSearch.nextCursor)
+    : Boolean(kickNextCursor) && (platformFilter === 'all' || platformFilter === 'kick');
+
+  const showLivestreamsSection =
+    !activeSearch && (activeTab === 'feed' || activeTab === 'live');
+  const showClipsSection =
+    Boolean(activeSearch) || activeTab === 'feed' || activeTab === 'clips';
+  const showTrendsSection = !activeSearch && activeTab === 'trends';
+  const showInsightsSection = !activeSearch && activeTab === 'insights';
+  const showIntegrationsSection = !activeSearch && activeTab === 'integrations';
+  const showKpiBento = !showTrendsSection && !showInsightsSection && !showIntegrationsSection;
+
+  return (
+    <div className="min-h-screen bg-[#09090b] text-zinc-100 bg-[radial-gradient(ellipse_at_top,rgba(145,70,255,0.13)_0%,transparent_48%)]">
+      {/* Coluna 1: Sidebar Fixa (Desktop) / Drawer (Mobile) */}
+      <DashboardSidebar
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          setActiveSearch(null);
+          setActiveFollowedKey(null);
+          setSearchInput('');
+        }}
+        platformFilter={platformFilter}
+        onChangePlatformFilter={(next) => {
+          setPlatformFilter(next);
+          if (activeSearch && next !== 'all') {
+            runChannelSearch(activeSearch.username, next);
+          }
+        }}
+        followedChannels={visibleFollowedChannels}
+        activeFollowedKey={activeFollowedKey}
+        onSelectChannel={(slug, platform) => {
+          setActiveFollowedKey(`${platform}:${slug}`);
+          setPlatformFilter(platform);
+          setSearchInput(slug);
+          runChannelSearch(slug, platform);
+        }}
+        kickFollowInput={kickFollowInput}
+        onChangeKickFollowInput={setKickFollowInput}
+        kickFollowLoading={kickFollowLoading}
+        onSubmitKickFollow={handleFollowKick}
+        onUnfollowKick={handleUnfollowKick}
+        twitchUser={twitchUser}
+        kickSession={kickSession}
+        onDisconnectTwitch={handleDisconnectTwitch}
+        onDisconnectKick={handleDisconnectKick}
+        onGlobalLogout={handleGlobalLogout}
+        onOpenKickSync={() => setKickSyncModalOpen(true)}
+        kickWebAutoSync={kickWebAutoSync}
+        quotaExceeded={quotaExceeded}
+      />
+
+      {/* Coluna 2: Área Principal */}
+      <div className="flex min-h-screen flex-col lg:pl-64">
+        {/* Topbar enxuta (NÃO sticky para liberar espaço vertical ao rolar) */}
+        <DashboardTopbar
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          platformFilter={platformFilter}
+          onChangePlatformFilter={(next) => {
+            setPlatformFilter(next);
+            if (searchInput.trim() && next !== 'all') {
+              runChannelSearch(searchInput.trim(), next);
+            } else if (!searchInput.trim()) {
+              setActiveSearch(null);
+            }
+          }}
+          searchInput={searchInput}
+          onChangeSearchInput={setSearchInput}
+          days={days}
+          onChangeDays={(nextDays) => {
+            setDays(nextDays);
+            if (activeSearch) {
+              runChannelSearch(activeSearch.username, activeSearch.platform, {
+                targetDays: nextDays
+              });
+            } else {
+              loadUnifiedFeed(false, undefined, nextDays, sortBy);
+            }
+          }}
+          sortBy={sortBy}
+          onChangeSortBy={(nextSort) => {
+            setSortBy(nextSort);
+            if (activeSearch) {
+              runChannelSearch(activeSearch.username, activeSearch.platform, {
+                targetSort: nextSort
+              });
+            } else {
+              loadUnifiedFeed(false, undefined, days, nextSort);
+            }
+          }}
+          autoRefresh={autoRefresh}
+          onChangeAutoRefresh={setAutoRefresh}
+          lastUpdated={lastUpdated}
+          onSubmitSearch={handleSearchSubmit}
+        />
+
+        <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-8 px-4 py-6 pb-16 lg:px-6">
+          {statusMessage && (
+            <div className="rounded-xl border border-white/[0.08] bg-[#121216] px-4 py-3 text-xs sm:text-sm text-zinc-300">
+              {statusMessage}
+            </div>
+          )}
+
+          {quotaExceeded && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-200">
+              ⚠️ Você atingiu o limite diário de uso dos módulos de IA/tendências do seu plano. Faça upgrade para o plano Pro para liberar mais consultas diárias.
+            </div>
+          )}
+
+          {/* Faixa de KPIs (Bento Grid 3 colunas) */}
+          {showKpiBento && (
+            <KpiBentoGrid livestreams={visibleLivestreams} clips={displayedClips} />
+          )}
+
+          {/* Header de canal buscado (quando houver busca ativa) */}
+          {activeSearch && (
+            <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#121216] p-4">
+              <div className="flex items-center gap-3">
+                {activeSearch.streamerAvatar ? (
+                  <img
+                    src={activeSearch.streamerAvatar}
+                    alt={activeSearch.streamerName}
+                    className="h-9 w-9 shrink-0 rounded-full border-2 border-[#9146ff] object-cover"
+                  />
+                ) : (
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-800 text-xs font-bold text-zinc-300">
+                    {activeSearch.streamerName.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <div>
+                  <h2 className="text-base font-bold text-white">{activeSearch.streamerName}</h2>
+                  <p className="font-mono text-xs tabular-nums text-zinc-400">
+                    {activeSearch.clips.length} clipes encontrados no período
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSearch(null);
+                  setActiveFollowedKey(null);
+                  setSearchInput('');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-purple-500/40 hover:text-white transition cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Voltar ao Feed Geral
+              </button>
+            </section>
+          )}
+
+          {/* Seção 1: Transmissões ao Vivo */}
+          {showLivestreamsSection && (
+            <LivestreamsGrid
+              streams={visibleLivestreams}
+              onSelectChannelClips={(slug, platform) => {
+                setActiveFollowedKey(`${platform}:${slug}`);
+                setPlatformFilter(platform);
+                setSearchInput(slug);
+                runChannelSearch(slug, platform);
+              }}
+            />
+          )}
+
+          {/* Seção 2: Clipes Virais */}
+          {showClipsSection && (
+            <ClipsGrid
+              clips={displayedClips}
+              sortBy={sortBy}
+              isChannelSearch={Boolean(activeSearch)}
+              downloadingIds={downloadingIds}
+              onWatch={(id, platform) => setPlayerClip({ id, platform })}
+              onDownload={handleDownloadMp4}
+              onOpenEditor={(id, platform) => {
+                const found = displayedClips.find((c) => c.id === id);
+                setEditorClip({ id, platform, title: found?.title });
+              }}
+              onPublishSocial={(clip) => {
+                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const encodedId = encodeURIComponent(clip.id);
+                setSocialPublishClip({
+                  title: clip.title,
+                  videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
+                  previewUrl: `/api/stream-mp4/${encodedId}?${qs}`,
+                  durationSeconds: clip.duration || null
+                });
+              }}
+              onSendToTikTok={(clip) => {
+                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const encodedId = encodeURIComponent(clip.id);
+                setTiktokClip({
+                  title: clip.title,
+                  videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
+                  previewUrl: `/api/stream-mp4/${encodedId}?${qs}`
+                });
+              }}
+              showLoadMore={showLoadMore}
+              loadingMore={loadingMore}
+              onLoadMore={handleLoadMore}
+            />
+          )}
+
+          {/* Seção 3: Radar de Tendências e Áudios Virais (treg.to) */}
+          {showTrendsSection && (
+            <ViralTrendsRadar onQuotaExceeded={() => setQuotaExceeded(true)} />
+          )}
+
+          {/* Seção 4: Espião de Concorrentes e Gerador de Hooks (treg.to) */}
+          {showInsightsSection && (
+            <CompetitorInsightsPanel onQuotaExceeded={() => setQuotaExceeded(true)} />
+          )}
+
+          {/* Seção 5: Integrações OAuth (TikTok, YouTube Shorts, Instagram Reels) */}
+          {showIntegrationsSection && (
+            <IntegrationsPanel
+              providers={socialProviders}
+              loading={socialProvidersLoading}
+              banner={integrationBanner}
+              onDismissBanner={() => setIntegrationBanner(null)}
+              onRefresh={() => void fetchSocialProviders()}
+              onDisconnected={(provider) => {
+                const label =
+                  provider === 'youtube'
+                    ? 'YouTube Shorts'
+                    : provider === 'instagram'
+                      ? 'Instagram Reels'
+                      : 'TikTok';
+                setIntegrationBanner({
+                  kind: 'success',
+                  message: `Conta ${label} desconectada.`
+                });
+                void fetchSocialProviders();
+              }}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Modal Player */}
+      <PlayerModal
+        clipId={playerClip?.id || null}
+        platform={playerClip?.platform || 'twitch'}
+        onClose={() => setPlayerClip(null)}
+      />
+
+      {/* Modal Estúdio Vertical 9:16 */}
+      <VerticalEditorModal
+        clipId={editorClip?.id || null}
+        platform={editorClip?.platform || 'twitch'}
+        clipTitle={editorClip?.title || ''}
+        socialProviders={socialProviders}
+        onOpenIntegrations={() => {
+          setActiveSearch(null);
+          setActiveTab('integrations');
+        }}
+        onClose={() => setEditorClip(null)}
+      />
+
+      {/* Modal Envio Direto para o TikTok (cards de clipes) */}
+      <TikTokPublishModal
+        isOpen={Boolean(tiktokClip)}
+        onClose={() => setTiktokClip(null)}
+        videoBlob={null}
+        videoUrl={tiktokClip?.videoUrl}
+        previewUrl={tiktokClip?.previewUrl}
+        defaultTitle={tiktokClip?.title || ''}
+      />
+
+      {/* Modal Multi-Plataforma Nativo (TikTok, YouTube Shorts, Instagram Reels) */}
+      <SocialPublishModal
+        isOpen={Boolean(socialPublishClip)}
+        onClose={() => setSocialPublishClip(null)}
+        providers={socialProviders}
+        onOpenIntegrations={() => {
+          setSocialPublishClip(null);
+          setActiveSearch(null);
+          setActiveTab('integrations');
+        }}
+        videoBlob={null}
+        videoUrl={socialPublishClip?.videoUrl}
+        previewUrl={socialPublishClip?.previewUrl}
+        defaultTitle={socialPublishClip?.title || ''}
+        durationSeconds={socialPublishClip?.durationSeconds ?? null}
+      />
+      {/* Modal Sincronizar Seguidos da Kick */}
+      <KickFollowsSyncModal
+        isOpen={kickSyncModalOpen}
+        onClose={() => setKickSyncModalOpen(false)}
+        twitchToken={twitchToken}
+        twitchConnected={Boolean(twitchUser && twitchToken)}
+        webAutoSyncConnected={kickWebAutoSync}
+        onSynced={async (msg) => {
+          setStatusMessage(msg);
+          await loadUnifiedFeed(true);
+        }}
+      />
+    </div>
+  );
+}

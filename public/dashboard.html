@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard — Viral Radar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-content">
+      <div>
+        <h1><a href="/dashboard" class="brand-link">⚡ Viral Radar</a></h1>
+        <p>Twitch &amp; Kick — descubra lives e clipes que estão explodindo antes de saturarem</p>
+      </div>
+      <div id="auth-area" class="auth-area">
+        <a href="/auth/twitch" id="login-btn" class="btn-twitch">Conectar Twitch</a>
+        <div id="user-badge" class="user-badge hidden">
+          <img id="user-avatar" src="" alt="User Twitch">
+          <span id="user-name"></span>
+          <button id="logout-btn" title="Desconectar Twitch">Desconectar</button>
+        </div>
+
+        <a href="/auth/kick" id="kick-login-btn" class="btn-kick">Conectar Kick</a>
+        <div id="kick-user-badge" class="user-badge kick-badge hidden">
+          <img id="kick-user-avatar" src="" alt="User Kick">
+          <span id="kick-user-name"></span>
+          <button id="kick-logout-btn" class="btn-logout" title="Desconectar Kick">Desconectar</button>
+        </div>
+
+        <button type="button" id="global-logout-btn" class="btn-global-logout" title="Encerrar sessão e voltar para a página inicial">Sair</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="followed-panel" class="followed-panel">
+      <div class="panel-header">
+        <div class="panel-title-group">
+          <h3>👥 Canais seguidos &amp; acompanhados</h3>
+          <div class="platform-tabs" role="group" aria-label="Filtrar plataforma">
+            <button type="button" class="platform-tab active" data-platform-filter="all">Todas</button>
+            <button type="button" class="platform-tab" data-platform-filter="twitch">🟣 Twitch</button>
+            <button type="button" class="platform-tab" data-platform-filter="kick">🟢 Kick</button>
+          </div>
+        </div>
+        <div class="panel-actions">
+          <form id="kick-follow-form" class="kick-follow-form">
+            <input
+              type="text"
+              id="kick-follow-input"
+              placeholder="+ Seguir canal da Kick (ex: xqc)"
+              aria-label="Seguir canal da Kick"
+            >
+            <button type="submit" id="kick-follow-btn" class="btn-kick-small">Seguir na Kick</button>
+          </form>
+          <button type="button" id="btn-all-followed" class="btn-filter-all active">Feed Geral</button>
+        </div>
+      </div>
+      <div id="followed-list" class="followed-list"></div>
+    </section>
+
+    <form id="search-form" class="search-bar">
+      <select id="platform-select" aria-label="Plataforma da busca">
+        <option value="all">🌐 Todas (Feed)</option>
+        <option value="twitch">🟣 Twitch</option>
+        <option value="kick">🟢 Kick</option>
+      </select>
+      <div class="search-input-wrap">
+        <span class="search-icon" aria-hidden="true">🔍</span>
+        <input
+          type="text"
+          id="streamer-input"
+          placeholder="Busque um canal (ex: gaules, xqc) ou deixe vazio para o feed"
+        >
+      </div>
+      <select id="days-select" aria-label="Período">
+        <option value="1">Últimas 24 horas</option>
+        <option value="7" selected>Últimos 7 dias</option>
+        <option value="30">Últimos 30 dias</option>
+      </select>
+      <select id="sort-select" aria-label="Ordenação">
+        <option value="velocity">🔥 Relevância (Views/hora)</option>
+        <option value="views">👁️ Popularidade (Mais Vistos)</option>
+        <option value="date">🕒 Mais Recentes (Data)</option>
+      </select>
+      <label class="auto-refresh-toggle" title="Atualiza os clipes automaticamente a cada 60 segundos">
+        <input type="checkbox" id="auto-refresh-check" checked>
+        <span class="toggle-label">🔄 Ao Vivo (60s)</span>
+        <small id="last-updated-tag" class="last-updated-tag"></small>
+      </label>
+      <button type="submit" id="search-btn" class="btn-primary">Buscar</button>
+    </form>
+
+    <div id="status-message" class="status hidden"></div>
+
+    <section id="livestreams-section" class="livestreams-section hidden">
+      <div class="section-header-row">
+        <h3>📡 Transmissões ao vivo</h3>
+        <span id="livestreams-subtitle" class="section-subtitle"></span>
+      </div>
+      <div id="livestreams-grid" class="livestreams-grid"></div>
+    </section>
+
+    <section id="streamer-header" class="streamer-info hidden">
+      <img id="streamer-avatar" src="" alt="Avatar">
+      <div>
+        <h2 id="streamer-name"></h2>
+        <span id="clips-count"></span>
+      </div>
+    </section>
+
+    <section id="clips-section-header" class="section-header-row hidden">
+      <h3 id="clips-section-title">🎬 Clipes</h3>
+      <span id="clips-section-subtitle" class="section-subtitle"></span>
+    </section>
+
+    <section id="clips-grid" class="clips-grid"></section>
+
+    <div id="pagination-bar" class="pagination-bar hidden">
+      <button type="button" id="load-more-btn" class="btn-secondary">Carregar mais clipes</button>
+    </div>
+  </main>
+
+  <div id="player-modal" class="modal hidden">
+    <div class="modal-content">
+      <button id="close-modal" class="close-btn">&times;</button>
+      <div id="iframe-container"></div>
+    </div>
+  </div>
+
+  <!-- Modal do Editor Vertical 9:16 -->
+  <div id="editor-modal" class="modal hidden">
+    <div class="modal-content editor-modal-box">
+      <div class="editor-header">
+        <h3 class="editor-title" style="margin: 0;">📱 Editor Vertical 9:16 (TikTok / Shorts / Reels)</h3>
+        <button type="button" id="close-editor" class="close-editor-btn" title="Fechar (Esc)">✕ Fechar</button>
+      </div>
+
+      <div class="editor-workspace">
+        <!-- Coluna 1: Vídeo Original com seletor arrastável da Webcam -->
+        <div class="source-preview-col">
+          <p class="col-label">1. Arraste e redimensione a caixa roxa na Webcam:</p>
+          <div id="source-stage" class="source-stage">
+            <video id="source-video" crossorigin="anonymous" playsinline loop muted></video>
+
+            <!-- Caixa da Webcam (Roxa) com 8 alças -->
+            <div id="cam-crop-box" class="crop-box cam-box">
+              <span class="crop-tag cam-tag">📷 WEBCAM</span>
+              <div class="resize-handle nw" data-dir="nw"></div>
+              <div class="resize-handle n" data-dir="n"></div>
+              <div class="resize-handle ne" data-dir="ne"></div>
+              <div class="resize-handle e" data-dir="e"></div>
+              <div class="resize-handle se" data-dir="se"></div>
+              <div class="resize-handle s" data-dir="s"></div>
+              <div class="resize-handle sw" data-dir="sw"></div>
+              <div class="resize-handle w" data-dir="w"></div>
+            </div>
+
+            <!-- Caixa da Gameplay (Verde) com 8 alças -->
+            <div id="game-crop-box" class="crop-box game-box">
+              <span class="crop-tag game-tag">🎮 GAMEPLAY</span>
+              <div class="resize-handle nw" data-dir="nw"></div>
+              <div class="resize-handle n" data-dir="n"></div>
+              <div class="resize-handle ne" data-dir="ne"></div>
+              <div class="resize-handle e" data-dir="e"></div>
+              <div class="resize-handle se" data-dir="se"></div>
+              <div class="resize-handle s" data-dir="s"></div>
+              <div class="resize-handle sw" data-dir="sw"></div>
+              <div class="resize-handle w" data-dir="w"></div>
+            </div>
+          </div>
+
+          <!-- Presets rápidos da Webcam -->
+          <div class="cam-presets">
+            <span>Presets Webcam:</span>
+            <button type="button" class="preset-btn" data-preset="tl">↖ Topo Esq</button>
+            <button type="button" class="preset-btn" data-preset="tr">↗ Topo Dir</button>
+            <button type="button" class="preset-btn" data-preset="bl">↙ Base Esq</button>
+            <button type="button" class="preset-btn" data-preset="br">↘ Base Dir</button>
+          </div>
+
+          <div class="editor-controls" style="margin-top: 0.75rem;">
+            <label>Layout do Corte:</label>
+            <select id="layout-mode">
+              <option value="split">Split: Webcam no Topo + Gameplay</option>
+              <option value="full">Tela Cheia: Gameplay Centralizada</option>
+            </select>
+
+            <button type="button" id="btn-detect-face" class="btn-small btn-watch" style="margin-top: 0.4rem;">
+              🤖 Auto-Detectar Webcam (IA)
+            </button>
+            <span id="ai-face-status" style="font-size: 0.78rem; color: var(--accent);"></span>
+          </div>
+        </div>
+
+        <!-- Coluna 2: Resultado Final 9:16 ao vivo -->
+        <div class="result-preview-col">
+          <p class="col-label">2. Preview Final (9:16):</p>
+          <div class="canvas-wrapper">
+            <canvas id="vertical-canvas" width="540" height="960"></canvas>
+            <p id="editor-loading" class="editor-loading">Carregando vídeo para edição...</p>
+          </div>
+
+          <button type="button" id="btn-export-vertical" class="btn-small btn-download" style="width: 100%; margin-top: 0.75rem; padding: 0.85rem; font-size: 0.95rem;">
+            🎬 Renderizar e Baixar 9:16
+          </button>
+          <p id="export-status" class="export-status"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js" crossorigin="anonymous"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1497 @@
+require('dotenv').config();
+const express = require('express');
+const cors = require('cors');
+const crypto = require('crypto');
+const path = require('path');
+const { Readable } = require('stream');
+
+const { HttpError, fetchJsonWithRetry } = require('./services/httpClient');
+const { KickSessionStore } = require('./services/kickSessionStore');
+const { KickOfficialApi } = require('./services/kickOfficialApi');
+const { KickUnofficialApi } = require('./services/kickUnofficialApi');
+const {
+  KickMediaService,
+  sanitizeSlugForFilename,
+  streamLocalMp4WithRange
+} = require('./services/kickMediaService');
+
+function detectPlatform(slug, requestedPlatform) {
+  if (requestedPlatform === 'kick' || requestedPlatform === 'twitch') {
+    return requestedPlatform;
+  }
+  return typeof slug === 'string' && slug.startsWith('clip_') ? 'kick' : 'twitch';
+}
+
+function sortClipsUnified(clips, sortBy) {
+  const copy = [...clips];
+  if (sortBy === 'date') {
+    copy.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+  } else if (sortBy === 'views') {
+    copy.sort((a, b) => {
+      if ((b.view_count || 0) !== (a.view_count || 0)) {
+        return (b.view_count || 0) - (a.view_count || 0);
+      }
+      return (b.likes_count || 0) - (a.likes_count || 0);
+    });
+  } else {
+    copy.sort((a, b) => (b.views_per_hour || 0) - (a.views_per_hour || 0));
+  }
+  return copy;
+}
+
+function createApp(deps = {}) {
+  const app = express();
+  app.use(cors());
+  const jsonParser = express.json();
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/treg') || req.path.startsWith('/api/integrations')) {
+      return next();
+    }
+    return jsonParser(req, res, next);
+  });
+
+  const CLIENT_ID = deps.twitchClientId ?? process.env.TWITCH_CLIENT_ID;
+  const CLIENT_SECRET = deps.twitchClientSecret ?? process.env.TWITCH_CLIENT_SECRET;
+  const REDIRECT_URI = deps.twitchRedirectUri ?? process.env.REDIRECT_URI ?? 'http://localhost:3000/auth/callback';
+  const fetchImpl = deps.fetchImpl || fetch;
+
+  const kickSessionStore = deps.kickSessionStore || new KickSessionStore();
+  const kickOfficialApi = deps.kickOfficialApi || new KickOfficialApi({ fetchImpl });
+  const kickUnofficialApi = deps.kickUnofficialApi || new KickUnofficialApi({ fetchImpl });
+  const kickMediaService = deps.kickMediaService || new KickMediaService({ kickUnofficialApi });
+
+  const APP_COOKIE_NAME = 'radar_app_sid';
+
+  function parseCookieMap(cookieHeader) {
+    const out = {};
+    if (!cookieHeader) return out;
+    for (const part of cookieHeader.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      if (k) out[k] = decodeURIComponent(v);
+    }
+    return out;
+  }
+
+  function setAppAuthCookie(res, payloadObj) {
+    const encoded = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+    const signed = kickSessionStore.signSid(encoded);
+    const parts = [
+      `${APP_COOKIE_NAME}=${encodeURIComponent(signed)}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      `Max-Age=${30 * 24 * 60 * 60}`
+    ];
+    if (process.env.NODE_ENV === 'production') {
+      parts.push('Secure');
+    }
+    res.append('Set-Cookie', parts.join('; '));
+  }
+
+  function clearAppAuthCookie(res) {
+    res.append('Set-Cookie', `${APP_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  }
+
+  function getAppAuthSession(req) {
+    const cookies = parseCookieMap(req.headers?.cookie);
+    const verified = kickSessionStore.verifySignedSid(cookies[APP_COOKIE_NAME]);
+    if (!verified) return null;
+    try {
+      return JSON.parse(Buffer.from(verified, 'base64url').toString('utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  function isRequestAuthenticated(req) {
+    const appSess = getAppAuthSession(req);
+    if (appSess) return true;
+    const kickSid = kickSessionStore.getSidFromRequest(req);
+    if (kickSid && kickSessionStore.getSession(kickSid)) return true;
+    return false;
+  }
+
+  // Proteção obrigatória da rota /dashboard (e bloqueio de acesso direto a /dashboard.html)
+  const nextHandler = deps.nextHandler || null;
+
+  app.get('/dashboard.html', (req, res) => {
+    if (!isRequestAuthenticated(req)) {
+      return res.redirect(302, '/');
+    }
+    return res.redirect(302, '/dashboard');
+  });
+
+  app.get('/dashboard', (req, res) => {
+    if (!isRequestAuthenticated(req)) {
+      return res.redirect(302, '/');
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    if (nextHandler) {
+      return nextHandler(req, res);
+    }
+    return res.sendFile(path.join(__dirname, 'public', 'dashboard.html'));
+  });
+
+  if (!nextHandler) {
+    app.use(express.static(path.join(__dirname, 'public')));
+  }
+
+  let cachedAppToken = null;
+  let appTokenExpiration = 0;
+
+  async function getTwitchAppToken() {
+    if (cachedAppToken && Date.now() < appTokenExpiration) {
+      return cachedAppToken;
+    }
+
+    const url = `https://id.twitch.tv/oauth2/token?client_id=${CLIENT_ID}&client_secret=${CLIENT_SECRET}&grant_type=client_credentials`;
+    const response = await fetchImpl(url, { method: 'POST' });
+    const data = await response.json();
+
+    if (!data.access_token) {
+      throw new Error('Falha ao autenticar App na Twitch.');
+    }
+
+    cachedAppToken = data.access_token;
+    appTokenExpiration = Date.now() + (data.expires_in - 300) * 1000;
+    return cachedAppToken;
+  }
+
+  async function getTwitchBroadcaster(username, token) {
+    const response = await fetchImpl(
+      `https://api.twitch.tv/helix/users?login=${encodeURIComponent(username)}`,
+      {
+        headers: {
+          'Client-ID': CLIENT_ID,
+          Authorization: `Bearer ${token}`
+        }
+      }
+    );
+    const data = await response.json();
+    return data.data && data.data.length > 0 ? data.data[0] : null;
+  }
+
+  async function resolveTwitchClipMp4Url(slug) {
+    try {
+      const gqlResponse = await fetchImpl('https://gql.twitch.tv/gql', {
+        method: 'POST',
+        headers: {
+          'Client-ID': 'kimne78kx3ncx6brgo4mv6wki5h1ko',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          operationName: 'VideoAccessToken_Clip',
+          variables: { slug },
+          extensions: {
+            persistedQuery: {
+              version: 1,
+              sha256Hash: '36b89d2507fce29e5ca551df756d27c1cfe079e2609642b4390aa4c35796eb11'
+            }
+          }
+        })
+      });
+
+      const gqlData = await gqlResponse.json();
+      const clipData = gqlData?.data?.clip;
+
+      if (clipData && clipData.videoQualities && clipData.videoQualities.length > 0) {
+        const bestQuality = clipData.videoQualities[0];
+        const token = clipData.playbackAccessToken.value;
+        const sig = clipData.playbackAccessToken.signature;
+        return {
+          url: `${bestQuality.sourceURL}?sig=${sig}&token=${encodeURIComponent(token)}`,
+          quality: bestQuality.quality
+        };
+      }
+    } catch (e) {
+      console.warn('GraphQL falhou, tentando fallback via Helix API...', e.message);
+    }
+
+    const appToken = await getTwitchAppToken();
+    const helixRes = await fetchImpl(`https://api.twitch.tv/helix/clips?id=${encodeURIComponent(slug)}`, {
+      headers: {
+        'Client-ID': CLIENT_ID,
+        Authorization: `Bearer ${appToken}`
+      }
+    });
+    const helixData = await helixRes.json();
+    const clip = helixData?.data?.[0];
+
+    if (clip && clip.thumbnail_url) {
+      const mp4Url = clip.thumbnail_url.replace(/-preview-\d+x\d+\.jpg$/, '.mp4');
+      return { url: mp4Url, quality: 'source' };
+    }
+
+    return null;
+  }
+
+  async function withKickOfficialAuth(sid, fn) {
+    const existing = kickSessionStore.getSession(sid);
+    if (existing) {
+      try {
+        const result = await kickOfficialApi.withUserAuthRetry(sid, kickSessionStore, (token) =>
+          fn(token, 'user')
+        );
+        return { usedAuth: true, mode: 'user', result };
+      } catch (err) {
+        if (err instanceof HttpError && err.status === 401) {
+          return { usedAuth: false, mode: 'expired', result: null };
+        }
+        throw err;
+      }
+    }
+
+    if (kickOfficialApi.isConfigured()) {
+      let appToken = await kickOfficialApi.getAppAccessToken();
+      if (appToken) {
+        try {
+          const result = await fn(appToken, 'app');
+          return { usedAuth: true, mode: 'app', result };
+        } catch (err) {
+          if (err instanceof HttpError && err.status === 401) {
+            kickOfficialApi.appToken = null;
+            kickOfficialApi.appTokenExpiresAt = 0;
+            appToken = await kickOfficialApi.getAppAccessToken();
+            const result = await fn(appToken, 'app');
+            return { usedAuth: true, mode: 'app', result };
+          }
+          throw err;
+        }
+      }
+    }
+
+    return { usedAuth: false, mode: 'none', result: null };
+  }
+
+  function handleRouteError(res, err, fallbackMessage) {
+    if (err instanceof HttpError) {
+      return res.status(err.status).json({ error: err.message });
+    }
+    console.error(fallbackMessage, err);
+    return res.status(500).json({ error: err.message || fallbackMessage });
+  }
+
+  // ==========================================
+  // 1. TWITCH OAUTH & FEED DE SEGUIDOS (INALTERADO + LIVESTREAMS)
+  // ==========================================
+  app.get('/auth/twitch', (req, res) => {
+    const scope = 'user:read:follows';
+    const authUrl = `https://id.twitch.tv/oauth2/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&response_type=code&scope=${scope}`;
+    res.redirect(authUrl);
+  });
+
+  app.get('/auth/callback', async (req, res) => {
+    const { code, error } = req.query;
+
+    if (error || !code) {
+      return res.redirect('/?auth_error=access_denied');
+    }
+
+    try {
+      const tokenUrl = `https://id.twitch.tv/oauth2/token?client_id=${CLIENT_ID}&client_secret=${CLIENT_SECRET}&code=${code}&grant_type=authorization_code&redirect_uri=${encodeURIComponent(REDIRECT_URI)}`;
+      const tokenRes = await fetchImpl(tokenUrl, { method: 'POST' });
+      const tokenData = await tokenRes.json();
+
+      if (!tokenData.access_token) {
+        throw new Error('Não foi possível obter o token do usuário.');
+      }
+
+      setAppAuthCookie(res, { provider: 'twitch', createdAt: Date.now() });
+      res.redirect(`/dashboard?token=${tokenData.access_token}`);
+    } catch (err) {
+      console.error(err);
+      res.redirect('/?auth_error=token_failed');
+    }
+  });
+
+  // ==========================================
+  // 1.1 SESSÃO DA APLICAÇÃO (ACESSO RÁPIDO, STATUS E LOGOUT GLOBAL)
+  // ==========================================
+  app.get('/api/auth/status', (req, res) => {
+    const appSess = getAppAuthSession(req);
+    const kickSid = kickSessionStore.getSidFromRequest(req);
+    const kickSess = kickSid ? kickSessionStore.getSession(kickSid) : null;
+    const authenticated = Boolean(appSess || kickSess);
+
+    return res.json({
+      authenticated,
+      provider: appSess?.provider || (kickSess ? 'kick' : null),
+      quickUser: appSess?.username || null,
+      kickAuthenticated: Boolean(kickSess)
+    });
+  });
+
+  app.post('/api/auth/quick-login', async (req, res) => {
+    try {
+      const username = String(req.body?.username || '').trim();
+      const platform = req.body?.platform === 'kick' || req.body?.platform === 'twitch'
+        ? req.body.platform
+        : 'all';
+
+      const sid = kickSessionStore.ensureSid(req, res);
+      setAppAuthCookie(res, {
+        provider: 'quick',
+        username: username || 'Criador',
+        createdAt: Date.now()
+      });
+
+      if (username && platform === 'kick') {
+        const ownerKey = kickSessionStore.getOwnerKey(sid);
+        const pub = await kickUnofficialApi.getPublicChannel(username).catch(() => null);
+        if (pub) {
+          kickSessionStore.addFollowedChannel(ownerKey, {
+            slug: pub.slug,
+            name: pub.name,
+            profile_picture: pub.profile_picture,
+            broadcaster_user_id: pub.broadcaster_user_id
+          });
+        }
+      }
+
+      const redirectTo = username
+        ? `/dashboard?search=${encodeURIComponent(username)}&platform=${encodeURIComponent(platform)}`
+        : '/dashboard';
+
+      return res.json({ ok: true, redirectTo });
+    } catch (err) {
+      return handleRouteError(res, err, 'Erro ao iniciar sessão no Viral Radar.');
+    }
+  });
+
+  app.post('/api/auth/logout', async (req, res) => {
+    const kickSid = kickSessionStore.getSidFromRequest(req);
+    if (kickSid) {
+      const sess = kickSessionStore.getSession(kickSid);
+      if (sess?.accessToken) {
+        await kickOfficialApi.revokeToken(sess.accessToken, 'access_token');
+      }
+      if (sess?.refreshToken) {
+        await kickOfficialApi.revokeToken(sess.refreshToken, 'refresh_token');
+      }
+      kickSessionStore.deleteSession(kickSid);
+    }
+    clearAppAuthCookie(res);
+    return res.json({ ok: true, redirectTo: '/' });
+  });
+
+  app.get('/api/followed-feed', async (req, res) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader) {
+      return res.status(401).json({ error: 'Token do usuário não fornecido.' });
+    }
+
+    const userToken = authHeader.replace('Bearer ', '');
+    const days = parseInt(req.query.days, 10) || 1;
+    const sortBy = req.query.sort || 'velocity';
+
+    try {
+      const userRes = await fetchImpl('https://api.twitch.tv/helix/users', {
+        headers: {
+          'Client-ID': CLIENT_ID,
+          Authorization: `Bearer ${userToken}`
+        }
+      });
+      const userData = await userRes.json();
+      if (!userData.data || userData.data.length === 0) {
+        return res.status(401).json({ error: 'Sessão expirada. Conecte novamente.' });
+      }
+      const currentUser = userData.data[0];
+
+      const followedRes = await fetchImpl(
+        `https://api.twitch.tv/helix/channels/followed?user_id=${currentUser.id}&first=100`,
+        {
+          headers: {
+            'Client-ID': CLIENT_ID,
+            Authorization: `Bearer ${userToken}`
+          }
+        }
+      );
+      const followedData = await followedRes.json();
+      const followedChannels = followedData.data || [];
+
+      if (followedChannels.length === 0) {
+        return res.json({ user: currentUser, channels: [], clips: [], livestreams: [] });
+      }
+
+      const idsQuery = followedChannels.map((c) => `id=${c.broadcaster_id}`).join('&');
+      const profilesRes = await fetchImpl(`https://api.twitch.tv/helix/users?${idsQuery}`, {
+        headers: {
+          'Client-ID': CLIENT_ID,
+          Authorization: `Bearer ${userToken}`
+        }
+      });
+      const profilesData = await profilesRes.json();
+      const profilesMap = {};
+      (profilesData.data || []).forEach((p) => {
+        profilesMap[p.id] = p.profile_image_url;
+      });
+
+      const streamsQuery = followedChannels.slice(0, 100).map((c) => `user_id=${c.broadcaster_id}`).join('&');
+      const liveByUserId = new Map();
+      let livestreams = [];
+
+      try {
+        const streamsRes = await fetchImpl(`https://api.twitch.tv/helix/streams?${streamsQuery}`, {
+          headers: {
+            'Client-ID': CLIENT_ID,
+            Authorization: `Bearer ${userToken}`
+          }
+        });
+        if (streamsRes.ok) {
+          const streamsData = await streamsRes.json();
+          for (const st of streamsData.data || []) {
+            liveByUserId.set(st.user_id, st);
+            livestreams.push({
+              platform: 'twitch',
+              id: `twitch-live-${st.id}`,
+              broadcaster_user_id: st.user_id,
+              slug: st.user_login,
+              streamer_name: st.user_name,
+              profile_picture: profilesMap[st.user_id] || '',
+              thumbnail_url: (st.thumbnail_url || '').replace('{width}', '640').replace('{height}', '360'),
+              title: st.title || 'Ao vivo na Twitch',
+              category: st.game_name || '',
+              viewer_count: Number(st.viewer_count || 0),
+              is_live: true,
+              started_at: st.started_at || null,
+              stream_url: `https://twitch.tv/${st.user_login}`,
+              profile_url: `https://twitch.tv/${st.user_login}`,
+              is_followed: true
+            });
+          }
+        }
+      } catch (streamErr) {
+        console.warn('Falha ao buscar streams ao vivo da Twitch:', streamErr.message);
+      }
+
+      const enrichedChannels = followedChannels.map((ch) => ({
+        id: ch.broadcaster_id,
+        platform: 'twitch',
+        login: ch.broadcaster_login,
+        slug: ch.broadcaster_login,
+        name: ch.broadcaster_name,
+        avatar: profilesMap[ch.broadcaster_id] || '',
+        is_live: liveByUserId.has(ch.broadcaster_id),
+        viewer_count: liveByUserId.get(ch.broadcaster_id)?.viewer_count || 0,
+        profile_url: `https://twitch.tv/${ch.broadcaster_login}`
+      }));
+
+      const startedAt = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const channelsToFetch = enrichedChannels.slice(0, 25);
+      const now = Date.now();
+
+      const clipsPromises = channelsToFetch.map(async (channel) => {
+        const url = `https://api.twitch.tv/helix/clips?broadcaster_id=${channel.id}&first=5&started_at=${startedAt}`;
+        const r = await fetchImpl(url, {
+          headers: {
+            'Client-ID': CLIENT_ID,
+            Authorization: `Bearer ${userToken}`
+          }
+        });
+        const d = await r.json();
+        return (d.data || []).map((clip) => {
+          const createdAt = new Date(clip.created_at).getTime();
+          const hoursSinceCreation = Math.max((now - createdAt) / (1000 * 60 * 60), 0.1);
+          return {
+            id: clip.id,
+            platform: 'twitch',
+            title: clip.title,
+            url: clip.url,
+            channel_url: `https://twitch.tv/${channel.login}`,
+            broadcaster_name: clip.broadcaster_name,
+            broadcaster_slug: channel.login,
+            broadcaster_avatar: channel.avatar,
+            creator_name: clip.creator_name,
+            view_count: clip.view_count,
+            likes_count: 0,
+            thumbnail_url: clip.thumbnail_url,
+            duration: clip.duration,
+            created_at: clip.created_at,
+            views_per_hour: Math.round(clip.view_count / hoursSinceCreation)
+          };
+        });
+      });
+
+      const clipsArrays = await Promise.all(clipsPromises);
+      const allClips = sortClipsUnified(clipsArrays.flat(), sortBy);
+
+      res.json({
+        user: {
+          display_name: currentUser.display_name,
+          profile_image_url: currentUser.profile_image_url
+        },
+        channels: enrichedChannels,
+        livestreams,
+        clips: allClips.slice(0, 40)
+      });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ error: 'Erro ao carregar feed de seguidos.' });
+    }
+  });
+
+  // ==========================================
+  // 2. KICK OAUTH 2.1 + PKCE (TOKENS APENAS NO SERVIDOR)
+  // ==========================================
+  app.get('/auth/kick', (req, res) => {
+    if (!kickOfficialApi.isConfigured()) {
+      return res.redirect('/?kick_auth_error=not_configured');
+    }
+
+    const sid = kickSessionStore.ensureSid(req, res);
+    const state = crypto.randomBytes(24).toString('base64url');
+    const { codeVerifier, codeChallenge } = kickOfficialApi.generatePkcePair();
+
+    kickSessionStore.savePkceState(state, { codeVerifier, sid });
+    const authUrl = kickOfficialApi.buildAuthorizeUrl({ state, codeChallenge });
+    return res.redirect(authUrl);
+  });
+
+  app.get('/auth/kick/callback', async (req, res) => {
+    const { code, state, error } = req.query;
+
+    if (error || !code || !state) {
+      return res.redirect('/?kick_auth_error=access_denied');
+    }
+
+    const pkceEntry = kickSessionStore.consumePkceState(String(state));
+    if (!pkceEntry) {
+      return res.redirect('/?kick_auth_error=invalid_state');
+    }
+
+    try {
+      const tokenData = await kickOfficialApi.exchangeCodeForTokens({
+        code: String(code),
+        codeVerifier: pkceEntry.codeVerifier
+      });
+
+      if (!tokenData?.access_token) {
+        throw new Error('Token de acesso da Kick não retornado.');
+      }
+
+      const users = await kickOfficialApi.getUsers(tokenData.access_token);
+      const kickUser = users[0] || {};
+      const userSummary = {
+        user_id: kickUser.user_id || null,
+        name: kickUser.name || kickUser.username || 'Usuário Kick',
+        username: kickUser.username || kickUser.name || '',
+        profile_picture: kickUser.profile_picture || ''
+      };
+
+      const now = Date.now();
+      const expiresIn = Number(tokenData.expires_in) || 7200;
+      const refreshExpiresIn = Number(tokenData.refresh_expires_in) || 2592000;
+
+      const sid = pkceEntry.sid || kickSessionStore.ensureSid(req, res);
+      kickSessionStore.setSidCookie(res, sid);
+      kickSessionStore.setSession(sid, {
+        accessToken: tokenData.access_token,
+        refreshToken: tokenData.refresh_token || '',
+        scope: tokenData.scope || kickOfficialApi.scopes,
+        expiresAt: now + Math.max(expiresIn - 60, 30) * 1000,
+        refreshExpiresAt: now + refreshExpiresIn * 1000,
+        user: userSummary
+      });
+
+      if (userSummary.user_id) {
+        kickSessionStore.mergeAnonFollowsIntoUser(sid, userSummary.user_id);
+      }
+
+      setAppAuthCookie(res, { provider: 'kick', createdAt: Date.now() });
+      return res.redirect('/dashboard?kick_connected=1');
+    } catch (err) {
+      console.error('Erro no callback OAuth da Kick:', err);
+      return res.redirect('/?kick_auth_error=token_failed');
+    }
+  });
+
+  app.get('/api/kick/session', async (req, res) => {
+    const sid = kickSessionStore.getSidFromRequest(req);
+    const configured = kickOfficialApi.isConfigured();
+
+    if (!sid) {
+      return res.json({ configured, authenticated: false, expired: false, user: null });
+    }
+
+    const existing = kickSessionStore.getSession(sid);
+    if (!existing) {
+      return res.json({ configured, authenticated: false, expired: false, user: null });
+    }
+
+    try {
+      const validSession = await kickOfficialApi.ensureValidUserSession(sid, kickSessionStore);
+      if (!validSession) {
+        return res.json({ configured, authenticated: false, expired: false, user: null });
+      }
+      return res.json({
+        configured,
+        authenticated: true,
+        expired: false,
+        user: validSession.user
+      });
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 401) {
+        return res.json({
+          configured,
+          authenticated: false,
+          expired: true,
+          user: null,
+          message: err.message
+        });
+      }
+      return handleRouteError(res, err, 'Erro ao validar sessão da Kick.');
+    }
+  });
+
+  app.post('/api/kick/logout', async (req, res) => {
+    const sid = kickSessionStore.getSidFromRequest(req);
+    if (sid) {
+      const sess = kickSessionStore.getSession(sid);
+      if (sess?.accessToken) {
+        await kickOfficialApi.revokeToken(sess.accessToken, 'access_token');
+      }
+      if (sess?.refreshToken) {
+        await kickOfficialApi.revokeToken(sess.refreshToken, 'refresh_token');
+      }
+      kickSessionStore.deleteSession(sid);
+    }
+    return res.json({ ok: true });
+  });
+
+  // ==========================================
+  // 2.1 CANAIS SEGUIDOS DA KICK (PERSISTIDOS + AUTO-SYNC)
+  // ==========================================
+  function chunkArray(arr, size = 50) {
+    const chunks = [];
+    for (let i = 0; i < arr.length; i += size) {
+      chunks.push(arr.slice(i, i + size));
+    }
+    return chunks;
+  }
+
+  async function fetchOfficialChannelsBatched(token, slugs) {
+    const out = [];
+    for (const batch of chunkArray(slugs, 50)) {
+      if (batch.length === 0) continue;
+      const res = await kickOfficialApi.getChannels(token, { slugs: batch });
+      out.push(...res);
+    }
+    return out;
+  }
+
+  async function fetchOfficialUsersBatched(token, userIds) {
+    const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+    const out = [];
+    for (const batch of chunkArray(uniqueIds, 50)) {
+      if (batch.length === 0) continue;
+      const res = await kickOfficialApi.getUsers(token, batch);
+      out.push(...res);
+    }
+    return out;
+  }
+
+  app.get('/api/kick/follows', async (req, res) => {
+    try {
+      const sid = kickSessionStore.ensureSid(req, res);
+      const ownerKey = kickSessionStore.getOwnerKey(sid);
+      const webToken = kickSessionStore.getWebSessionToken(ownerKey);
+      let webAutoSyncConnected = Boolean(webToken);
+      let autoSyncError = null;
+
+      if (webToken) {
+        try {
+          const liveFollowed = await kickUnofficialApi.getFollowedChannelsWithWebToken(webToken, {
+            bypassCache: req.query.force_sync === '1'
+          });
+          if (liveFollowed.length > 0) {
+            kickSessionStore.addFollowedChannelsBulk(ownerKey, liveFollowed);
+          }
+        } catch (err) {
+          if (err instanceof HttpError && err.status === 401) {
+            kickSessionStore.deleteWebSessionToken(ownerKey);
+            webAutoSyncConnected = false;
+            autoSyncError = 'Token de sessão web da Kick expirou.';
+          } else {
+            autoSyncError = err.message || 'Falha temporária no auto-sync da Kick.';
+          }
+        }
+      }
+
+      const saved = kickSessionStore.listFollowedChannels(ownerKey);
+
+      if (saved.length === 0) {
+        return res.json({
+          channels: [],
+          officialFollowApiSupported: false,
+          webAutoSyncConnected,
+          autoSyncError
+        });
+      }
+
+      const authExec = await withKickOfficialAuth(sid, async (token) => {
+        const slugs = saved.map((c) => c.slug);
+        const officialChannels = await fetchOfficialChannelsBatched(token, slugs);
+        const userIds = officialChannels.map((c) => c.broadcaster_user_id).filter(Boolean);
+        const users = userIds.length > 0 ? await fetchOfficialUsersBatched(token, userIds) : [];
+        const userMap = new Map(users.map((u) => [u.user_id, u]));
+        const chMap = new Map(officialChannels.map((c) => [String(c.slug).toLowerCase(), c]));
+
+        return saved.map((item) => {
+          const ch = chMap.get(item.slug);
+          const u = ch ? userMap.get(ch.broadcaster_user_id) : null;
+          const isLive = Boolean(ch?.stream?.is_live);
+          return {
+            slug: item.slug,
+            platform: 'kick',
+            name: u?.name || item.name || item.slug,
+            avatar: u?.profile_picture || item.profile_picture || '',
+            broadcaster_user_id: ch?.broadcaster_user_id || item.broadcaster_user_id || null,
+            is_live: isLive,
+            viewer_count: isLive ? Number(ch?.stream?.viewer_count || 0) : 0,
+            profile_url: `https://kick.com/${item.slug}`
+          };
+        });
+      });
+
+      let enriched = authExec.result;
+
+      if (!authExec.usedAuth) {
+        const channelsData = await Promise.all(
+          saved.map((item) => kickUnofficialApi.getPublicChannel(item.slug).catch(() => null))
+        );
+        enriched = saved.map((item, idx) => {
+          const pub = channelsData[idx];
+          return {
+            slug: item.slug,
+            platform: 'kick',
+            name: pub?.name || item.name || item.slug,
+            avatar: pub?.profile_picture || item.profile_picture || '',
+            broadcaster_user_id: pub?.broadcaster_user_id || item.broadcaster_user_id || null,
+            is_live: Boolean(pub?.stream?.is_live),
+            viewer_count: pub?.stream?.is_live ? Number(pub.stream.viewer_count || 0) : 0,
+            profile_url: `https://kick.com/${item.slug}`
+          };
+        });
+      }
+
+      return res.json({
+        channels: enriched,
+        officialFollowApiSupported: false,
+        webAutoSyncConnected,
+        autoSyncError
+      });
+    } catch (err) {
+      return handleRouteError(res, err, 'Erro ao listar canais seguidos da Kick.');
+    }
+  });
+
+  app.post('/api/kick/follows', async (req, res) => {
+    try {
+      const rawUsername = String(req.body?.username || '').trim().toLowerCase();
+      if (!rawUsername) {
+        return res.status(400).json({ error: 'Informe o nome do canal da Kick.' });
+      }
+
+      const sid = kickSessionStore.ensureSid(req, res);
+      const ownerKey = kickSessionStore.getOwnerKey(sid);
+
+      const authExec = await withKickOfficialAuth(sid, async (token) => {
+        const officialChannels = await kickOfficialApi.getChannels(token, {
+          slugs: [rawUsername]
+        });
+        if (officialChannels.length === 0) return null;
+        const ch = officialChannels[0];
+        const users = ch.broadcaster_user_id
+          ? await kickOfficialApi.getUsers(token, [ch.broadcaster_user_id])
+          : [];
+        const u = users[0];
+        return {
+          slug: ch.slug || rawUsername,
+          name: u?.name || ch.slug || rawUsername,
+          profile_picture: u?.profile_picture || '',
+          broadcaster_user_id: ch.broadcaster_user_id || null
+        };
+      });
+
+      let channelRecord = authExec.result;
+
+      if (!channelRecord) {
+        const pub = await kickUnofficialApi.getPublicChannel(rawUsername);
+        if (!pub) {
+          return res.status(404).json({ error: `Canal "${rawUsername}" não encontrado na Kick.` });
+        }
+        channelRecord = {
+          slug: pub.slug,
+          name: pub.name,
+          profile_picture: pub.profile_picture,
+          broadcaster_user_id: pub.broadcaster_user_id
+        };
+      }
+
+      const updated = kickSessionStore.addFollowedChannel(ownerKey, channelRecord);
+      return res.status(201).json({ channel: channelRecord, channels: updated });
+    } catch (err) {
+      return handleRouteError(res, err, 'Erro ao seguir canal da Kick.');
+    }
+  });
+
+  app.delete('/api/kick/follows/:slug', (req, res) => {
+    const sid = kickSessionStore.ensureSid(req, res);
+    const ownerKey = kickSessionStore.getOwnerKey(sid);
+    const updated = kickSessionStore.removeFollowedChannel(ownerKey, req.params.slug);
+    return res.json({ channels: updated });
+  });
+
+  // Importação em lote de canais seguidos na Kick (Bookmarklet 1-clique, JSON oficial de kick.com ou lista de nomes)
+  app.post('/api/kick/follows/import', async (req, res) => {
+    try {
+      const sid = kickSessionStore.ensureSid(req, res);
+      const ownerKey = kickSessionStore.getOwnerKey(sid);
+      const rawPayload = req.body?.payload ?? req.body?.channels ?? req.body?.text ?? '';
+      const parsed = kickUnofficialApi.parseFollowedChannelsPayload(rawPayload);
+
+      if (parsed.length === 0) {
+        return res.status(400).json({
+          error: 'Nenhum canal válido encontrado nos dados enviados.'
+        });
+      }
+
+      // Se vieram apenas slugs sem avatar/nome completo, enriquece em lote via API Oficial v1
+      const needsEnrich = parsed.filter((c) => !c.profile_picture);
+      if (needsEnrich.length > 0) {
+        const authExec = await withKickOfficialAuth(sid, async (token) => {
+          const official = await fetchOfficialChannelsBatched(
+            token,
+            needsEnrich.map((c) => c.slug)
+          );
+          const uIds = official.map((c) => c.broadcaster_user_id).filter(Boolean);
+          const users = uIds.length > 0 ? await fetchOfficialUsersBatched(token, uIds) : [];
+          const uMap = new Map(users.map((u) => [u.user_id, u]));
+          return new Map(
+            official.map((c) => {
+              const u = uMap.get(c.broadcaster_user_id);
+              return [
+                String(c.slug).toLowerCase(),
+                {
+                  slug: String(c.slug).toLowerCase(),
+                  name: u?.name || c.slug,
+                  profile_picture: u?.profile_picture || '',
+                  broadcaster_user_id: c.broadcaster_user_id || null
+                }
+              ];
+            })
+          );
+        });
+
+        if (authExec.usedAuth && authExec.result) {
+          for (let i = 0; i < parsed.length; i += 1) {
+            const hit = authExec.result.get(parsed[i].slug);
+            if (hit) {
+              parsed[i] = { ...parsed[i], ...hit };
+            }
+          }
+        }
+      }
+
+      const { channels, addedCount } = kickSessionStore.addFollowedChannelsBulk(ownerKey, parsed);
+      return res.json({
+        ok: true,
+        importedCount: parsed.length,
+        addedCount,
+        totalCount: channels.length
+      });
+    } catch (err) {
+      return handleRouteError(res, err, 'Erro ao importar canais seguidos da Kick.');
+    }
+  });
+
+  // Ativa Auto-Sync contínuo via session_token web da Kick (armazenado criptografado apenas no servidor)
+  app.post('/api/kick/follows/sync-web-token', async (req, res) => {
+    try {
+      const rawToken = String(req.body?.sessionToken || '').trim();
+      if (!rawToken) {
+        return res.status(400).json({ error: 'Informe o token de sessão web da Kick.' });
+      }
+
+      const sid = kickSessionStore.ensureSid(req, res);
+      const ownerKey = kickSessionStore.getOwnerKey(sid);
+
+      const liveChannels = await kickUnofficialApi.getFollowedChannelsWithWebToken(rawToken, {
+        bypassCache: true
+      });
+      const cleanToken = kickUnofficialApi.normalizeWebSessionToken(rawToken);
+      kickSessionStore.setWebSessionToken(ownerKey, cleanToken);
+
+      const { channels, addedCount } = kickSessionStore.addFollowedChannelsBulk(
+        ownerKey,
+        liveChannels
+      );
+
+      return res.json({
+        ok: true,
+        webAutoSyncConnected: true,
+        syncedCount: liveChannels.length,
+        addedCount,
+        totalCount: channels.length
+      });
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 401 || err.status === 403)) {
+        return res.status(err.status).json({
+          error:
+            err.status === 401
+              ? 'Token de sessão inválido ou expirado na Kick.'
+              : 'A Kick bloqueou a consulta direta pelo servidor (403). Use a aba "Sincronizar 1-Clique" logo acima para importar direto pelo seu navegador!'
+        });
+      }
+      return handleRouteError(res, err, 'Erro ao sincronizar seguidos com token da Kick.');
+    }
+  });
+
+  app.delete('/api/kick/follows/sync-web-token', (req, res) => {
+    const sid = kickSessionStore.ensureSid(req, res);
+    const ownerKey = kickSessionStore.getOwnerKey(sid);
+    kickSessionStore.deleteWebSessionToken(ownerKey);
+    return res.json({ ok: true, webAutoSyncConnected: false });
+  });
+
+  // Espelha automaticamente na Kick todos os canais que o usuário já segue na Twitch e que existem na Kick
+  app.post('/api/kick/follows/sync-from-twitch', async (req, res) => {
+    try {
+      const authHeader = req.headers.authorization || '';
+      const twitchToken = authHeader.replace(/^Bearer\s+/i, '').trim() || String(req.body?.twitchToken || '').trim();
+      if (!twitchToken) {
+        return res.status(401).json({ error: 'Conecte sua conta da Twitch primeiro para espelhar os canais.' });
+      }
+
+      const userRes = await fetchImpl('https://api.twitch.tv/helix/users', {
+        headers: {
+          'Client-ID': CLIENT_ID,
+          Authorization: `Bearer ${twitchToken}`
+        }
+      });
+      if (!userRes.ok) {
+        return res.status(401).json({ error: 'Sessão da Twitch expirada. Reconecte sua conta Twitch.' });
+      }
+      const userData = await userRes.json();
+      const twitchUser = userData.data?.[0];
+      if (!twitchUser?.id) {
+        return res.status(400).json({ error: 'Usuário da Twitch não encontrado.' });
+      }
+
+      const followedLogins = [];
+      let afterCursor = '';
+      for (let page = 0; page < 3; page += 1) {
+        const qs = new URLSearchParams({
+          user_id: String(twitchUser.id),
+          first: '100'
+        });
+        if (afterCursor) qs.set('after', afterCursor);
+
+        const fRes = await fetchImpl(`https://api.twitch.tv/helix/channels/followed?${qs.toString()}`, {
+          headers: {
+            'Client-ID': CLIENT_ID,
+            Authorization: `Bearer ${twitchToken}`
+          }
+        });
+        if (!fRes.ok) break;
+        const fData = await fRes.json();
+        for (const item of fData.data || []) {
+          if (item.broadcaster_login) {
+            followedLogins.push(String(item.broadcaster_login).toLowerCase());
+          }
+        }
+        afterCursor = fData.pagination?.cursor || '';
+        if (!afterCursor) break;
+      }
+
+      if (followedLogins.length === 0) {
+        return res.json({ ok: true, checkedCount: 0, matchedCount: 0, addedCount: 0 });
+      }
+
+      const sid = kickSessionStore.ensureSid(req, res);
+      const ownerKey = kickSessionStore.getOwnerKey(sid);
+
+      let matchedRecords = [];
+      const authExec = await withKickOfficialAuth(sid, async (token) => {
+        const official = await fetchOfficialChannelsBatched(token, followedLogins);
+        const uIds = official.map((c) => c.broadcaster_user_id).filter(Boolean);
+        const users = uIds.length > 0 ? await fetchOfficialUsersBatched(token, uIds) : [];
+        const uMap = new Map(users.map((u) => [u.user_id, u]));
+        return official.map((c) => {
+          const u = uMap.get(c.broadcaster_user_id);
+          return {
+            slug: String(c.slug).toLowerCase(),
+            name: u?.name || c.slug,
+            profile_picture: u?.profile_picture || '',
+            broadcaster_user_id: c.broadcaster_user_id || null
+          };
+        });
+      });
+
+      if (authExec.usedAuth && Array.isArray(authExec.result)) {
+        matchedRecords = authExec.result;
+      } else {
+        const probed = await Promise.all(
+          followedLogins.slice(0, 60).map((slug) =>
+            kickUnofficialApi.getPublicChannel(slug).catch(() => null)
+          )
+        );
+        matchedRecords = probed.filter(Boolean).map((pub) => ({
+          slug: pub.slug,
+          name: pub.name,
+          profile_picture: pub.profile_picture,
+          broadcaster_user_id: pub.broadcaster_user_id
+        }));
+      }
+
+      const { channels, addedCount } = kickSessionStore.addFollowedChannelsBulk(
+        ownerKey,
+        matchedRecords
+      );
+
+      return res.json({
+        ok: true,
+        checkedCount: followedLogins.length,
+        matchedCount: matchedRecords.length,
+        addedCount,
+        totalCount: channels.length
+      });
+    } catch (err) {
+      return handleRouteError(res, err, 'Erro ao espelhar canais da Twitch na Kick.');
+    }
+  });
+
+  // ==========================================
+  // 3. TRANSMISSÕES AO VIVO DA KICK (OFICIAL v1)
+  // ==========================================
+  app.get('/api/kick/livestreams', async (req, res) => {
+    try {
+      const sid = kickSessionStore.ensureSid(req, res);
+      const ownerKey = kickSessionStore.getOwnerKey(sid);
+      const followed = kickSessionStore.listFollowedChannels(ownerKey);
+      const followedSlugs = new Set(followed.map((c) => c.slug));
+
+      const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
+      const sort = req.query.sort === 'started_at' ? 'started_at' : 'viewer_count';
+      const categoryId = req.query.category_id ? Number(req.query.category_id) : null;
+      const language = req.query.language ? String(req.query.language) : null;
+      const followedOnly =
+        req.query.followed_only === '1' || req.query.followed_only === 'true';
+
+      if (followedOnly && followed.length === 0) {
+        return res.json({
+          source: 'followed-only',
+          authMode: 'none',
+          livestreams: []
+        });
+      }
+
+      const authExec = await withKickOfficialAuth(sid, async (token) => {
+        const followedStreams = [];
+        if (followed.length > 0) {
+          const officialFollowed = await fetchOfficialChannelsBatched(
+            token,
+            followed.map((c) => c.slug)
+          );
+          const fUserIds = officialFollowed.map((c) => c.broadcaster_user_id).filter(Boolean);
+          const fUsers = fUserIds.length > 0
+            ? await fetchOfficialUsersBatched(token, fUserIds)
+            : [];
+          const fUserMap = new Map(fUsers.map((u) => [u.user_id, u]));
+
+          for (const ch of officialFollowed) {
+            followedStreams.push(
+              kickOfficialApi.normalizeChannelToStream(ch, fUserMap.get(ch.broadcaster_user_id), true)
+            );
+          }
+        }
+
+        followedStreams.sort((a, b) => {
+          if (a.is_live !== b.is_live) return a.is_live ? -1 : 1;
+          return b.viewer_count - a.viewer_count;
+        });
+
+        if (followedOnly) {
+          return followedStreams.slice(0, limit);
+        }
+
+        const generalRaw = await kickOfficialApi.getLivestreams(token, {
+          categoryId,
+          language,
+          limit,
+          sort
+        });
+        const gUserIds = generalRaw.map((s) => s.broadcaster_user_id).filter(Boolean);
+        const gUsers = gUserIds.length > 0
+          ? await kickOfficialApi.getUsers(token, gUserIds)
+          : [];
+        const gUserMap = new Map(gUsers.map((u) => [u.user_id, u]));
+
+        const seenSlugs = new Set(followedStreams.map((s) => s.slug));
+        const generalStreams = [];
+        for (const item of generalRaw) {
+          const slug = String(item.slug || '').toLowerCase();
+          if (seenSlugs.has(slug)) continue;
+          seenSlugs.add(slug);
+          generalStreams.push(
+            kickOfficialApi.normalizeOfficialLivestream(item, gUserMap, followedSlugs.has(slug))
+          );
+        }
+
+        return [...followedStreams, ...generalStreams];
+      });
+
+      if (authExec.usedAuth) {
+        return res.json({
+          source: 'official',
+          authMode: authExec.mode,
+          livestreams: authExec.result
+        });
+      }
+
+      // Fallback público quando credenciais oficiais da Kick ainda não foram configuradas
+      const followedChannels = await Promise.all(
+        followed.map((c) => kickUnofficialApi.getPublicChannel(c.slug).catch(() => null))
+      );
+
+      const livestreams = followedChannels
+        .filter(Boolean)
+        .map((ch) => ({ ...ch.stream, is_followed: true }))
+        .sort((a, b) => {
+          if (a.is_live !== b.is_live) return a.is_live ? -1 : 1;
+          return b.viewer_count - a.viewer_count;
+        });
+
+      return res.json({
+        source: 'followed-public-fallback',
+        authMode: authExec.mode,
+        officialAuthRequired: !kickOfficialApi.isConfigured(),
+        livestreams
+      });
+    } catch (err) {
+      return handleRouteError(res, err, 'Erro ao buscar transmissões ao vivo da Kick.');
+    }
+  });
+
+  // ==========================================
+  // 4. CLIPES E FEED PERSONALIZADO DA KICK (ISOLADO v2)
+  // ==========================================
+  app.get('/api/kick/clips', async (req, res) => {
+    try {
+      const days = parseInt(req.query.days, 10) || 7;
+      const sortBy = req.query.sort || 'velocity';
+      const cursor = req.query.cursor || null;
+
+      const data = await kickUnofficialApi.getGeneralClips({ days, sortBy, cursor });
+      return res.json({
+        platform: 'kick',
+        clips: data.clips,
+        nextCursor: data.nextCursor
+      });
+    } catch (err) {
+      return handleRouteError(res, err, 'Erro ao buscar clipes gerais da Kick.');
+    }
+  });
+
+  app.get('/api/kick/feed', async (req, res) => {
+    try {
+      const sid = kickSessionStore.ensureSid(req, res);
+      const ownerKey = kickSessionStore.getOwnerKey(sid);
+      const followed = kickSessionStore.listFollowedChannels(ownerKey);
+
+      const days = parseInt(req.query.days, 10) || 7;
+      const sortBy = req.query.sort || 'velocity';
+      const scope = req.query.scope || 'all';
+      const cursor = req.query.cursor || null;
+
+      const clipMap = new Map();
+      let nextCursor = null;
+
+      if (followed.length > 0 && scope !== 'discover') {
+        const perChannelResults = await Promise.all(
+          followed.slice(0, 15).map((ch) =>
+            kickUnofficialApi
+              .getChannelClips(ch.slug, { days, sortBy })
+              .catch(() => null)
+          )
+        );
+
+        for (const result of perChannelResults) {
+          for (const clip of result?.clips || []) {
+            if (!clipMap.has(clip.id)) {
+              clipMap.set(clip.id, { ...clip, is_followed: true });
+            }
+          }
+        }
+      }
+
+      if (scope === 'discover' || (scope === 'all' && clipMap.size < 12)) {
+        const general = await kickUnofficialApi.getGeneralClips({ days, sortBy, cursor });
+        nextCursor = general.nextCursor;
+        const followedSlugs = new Set(followed.map((c) => c.slug));
+        for (const clip of general.clips) {
+          if (!clipMap.has(clip.id)) {
+            clipMap.set(clip.id, {
+              ...clip,
+              is_followed: followedSlugs.has(String(clip.broadcaster_slug || '').toLowerCase())
+            });
+          }
+        }
+      }
+
+      const clips = sortClipsUnified(Array.from(clipMap.values()), sortBy).slice(0, 40);
+      return res.json({
+        platform: 'kick',
+        followedCount: followed.length,
+        clips,
+        nextCursor
+      });
+    } catch (err) {
+      return handleRouteError(res, err, 'Erro ao carregar feed da Kick.');
+    }
+  });
+
+  app.get('/api/kick/clip/:clipId', async (req, res) => {
+    try {
+      const clip = await kickUnofficialApi.getClipDetail(req.params.clipId);
+      if (!clip) {
+        return res.status(404).json({ error: 'Clipe não encontrado na Kick.' });
+      }
+      return res.json({ clip });
+    } catch (err) {
+      return handleRouteError(res, err, 'Erro ao buscar detalhes do clipe da Kick.');
+    }
+  });
+
+  // ==========================================
+  // 5. BUSCA AVULSA DE STREAMER (TWITCH OU KICK)
+  // ==========================================
+  app.get('/api/clips/:username', async (req, res) => {
+    try {
+      const { username } = req.params;
+      const days = parseInt(req.query.days, 10) || 1;
+      const sortBy = req.query.sort || 'views';
+      const cursor = req.query.cursor || null;
+      const platform = req.query.platform === 'kick' ? 'kick' : 'twitch';
+
+      if (platform === 'kick') {
+        const kickData = await kickUnofficialApi.getChannelClips(username, {
+          days,
+          sortBy,
+          cursor
+        });
+        if (!kickData) {
+          return res.status(404).json({ error: 'Streamer não encontrado na Kick.' });
+        }
+        return res.json({
+          platform: 'kick',
+          streamer: kickData.streamer,
+          clips: kickData.clips,
+          nextCursor: kickData.nextCursor
+        });
+      }
+
+      const token = await getTwitchAppToken();
+      const streamer = await getTwitchBroadcaster(username.trim().toLowerCase(), token);
+
+      if (!streamer) {
+        return res.status(404).json({ error: 'Streamer não encontrado na Twitch.' });
+      }
+
+      const startedAt = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const clipsUrl = `https://api.twitch.tv/helix/clips?broadcaster_id=${streamer.id}&first=20&started_at=${startedAt}`;
+      const clipsResponse = await fetchImpl(clipsUrl, {
+        headers: {
+          'Client-ID': CLIENT_ID,
+          Authorization: `Bearer ${token}`
+        }
+      });
+
+      const clipsData = await clipsResponse.json();
+      const now = Date.now();
+
+      const mapped = (clipsData.data || []).map((clip) => {
+        const createdAt = new Date(clip.created_at).getTime();
+        const hoursSinceCreation = Math.max((now - createdAt) / (1000 * 60 * 60), 0.1);
+        return {
+          id: clip.id,
+          platform: 'twitch',
+          title: clip.title,
+          url: clip.url,
+          channel_url: `https://twitch.tv/${streamer.login}`,
+          broadcaster_name: streamer.display_name,
+          broadcaster_slug: streamer.login,
+          broadcaster_avatar: streamer.profile_image_url,
+          creator_name: clip.creator_name,
+          view_count: clip.view_count,
+          likes_count: 0,
+          thumbnail_url: clip.thumbnail_url,
+          duration: clip.duration,
+          created_at: clip.created_at,
+          views_per_hour: Math.round(clip.view_count / hoursSinceCreation)
+        };
+      });
+
+      const clips = sortClipsUnified(mapped, sortBy);
+
+      return res.json({
+        platform: 'twitch',
+        streamer: {
+          display_name: streamer.display_name,
+          slug: streamer.login,
+          profile_image_url: streamer.profile_image_url
+        },
+        clips
+      });
+    } catch (error) {
+      return handleRouteError(res, error, 'Erro interno ao buscar clipes.');
+    }
+  });
+
+  // ==========================================
+  // 6. EXTRAÇÃO MP4, DOWNLOAD E STREAM PROXY (TWITCH + KICK)
+  // ==========================================
+  app.get('/api/clip-mp4/:slug', async (req, res) => {
+    try {
+      const slug = req.params.slug;
+      const platform = detectPlatform(slug, req.query.platform);
+
+      if (platform === 'kick') {
+        const mp4Path = await kickMediaService.ensureMp4File(slug);
+        if (!mp4Path) {
+          return res.status(404).json({ error: 'Não foi possível localizar o vídeo deste clipe na Kick.' });
+        }
+        return res.json({
+          mp4_url: `/api/download-mp4/${encodeURIComponent(slug)}?platform=kick`,
+          quality: 'source'
+        });
+      }
+
+      const result = await resolveTwitchClipMp4Url(slug);
+      if (!result) {
+        return res.status(404).json({ error: 'Não foi possível localizar o arquivo MP4 deste clipe.' });
+      }
+      return res.json({ mp4_url: result.url, quality: result.quality });
+    } catch (error) {
+      return handleRouteError(res, error, 'Erro ao gerar link de download.');
+    }
+  });
+
+  app.get('/api/download-mp4/:slug', async (req, res) => {
+    try {
+      const slug = req.params.slug;
+      const platform = detectPlatform(slug, req.query.platform);
+      const filename = `${sanitizeSlugForFilename(slug)}.mp4`;
+
+      if (platform === 'kick') {
+        const mp4Path = await kickMediaService.ensureMp4File(slug);
+        if (!mp4Path) {
+          return res.status(404).send('Clipe da Kick não encontrado.');
+        }
+        return streamLocalMp4WithRange(mp4Path, req, res, filename);
+      }
+
+      const result = await resolveTwitchClipMp4Url(slug);
+      if (!result) {
+        return res.status(404).send('Clipe não encontrado.');
+      }
+      return res.redirect(result.url);
+    } catch (error) {
+      console.error('Erro em /api/download-mp4:', error);
+      if (!res.headersSent) {
+        res.status(500).send('Erro ao baixar MP4.');
+      }
+    }
+  });
+
+  app.get('/api/stream-mp4/:slug', async (req, res) => {
+    try {
+      const slug = req.params.slug;
+      const platform = detectPlatform(slug, req.query.platform);
+
+      if (platform === 'kick') {
+        const mp4Path = await kickMediaService.ensureMp4File(slug);
+        if (!mp4Path) {
+          return res.status(404).send('Clipe da Kick não encontrado.');
+        }
+        return streamLocalMp4WithRange(mp4Path, req, res);
+      }
+
+      const result = await resolveTwitchClipMp4Url(slug);
+      if (!result) {
+        return res.status(404).send('Clipe não encontrado.');
+      }
+
+      const fetchHeaders = {
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Referer: 'https://clips.twitch.tv/',
+        Origin: 'https://clips.twitch.tv'
+      };
+
+      if (req.headers.range) {
+        fetchHeaders.Range = req.headers.range;
+      }
+
+      const videoResponse = await fetchImpl(result.url, { headers: fetchHeaders });
+
+      if (!videoResponse.ok && videoResponse.status !== 206) {
+        console.error('CDN Twitch retornou status:', videoResponse.status, result.url);
+        return res.status(videoResponse.status).send('CDN recusou o stream.');
+      }
+
+      res.status(videoResponse.status);
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      if (videoResponse.headers.get('content-length')) {
+        res.setHeader('Content-Length', videoResponse.headers.get('content-length'));
+      }
+      if (videoResponse.headers.get('content-range')) {
+        res.setHeader('Content-Range', videoResponse.headers.get('content-range'));
+      }
+      res.setHeader('Accept-Ranges', 'bytes');
+
+      Readable.fromWeb(videoResponse.body).pipe(res);
+    } catch (error) {
+      console.error('Erro no stream proxy:', error);
+      if (!res.headersSent) {
+        res.status(500).send('Erro ao carregar stream do vídeo.');
+      }
+    }
+  });
+
+  if (nextHandler) {
+    app.use((req, res) => nextHandler(req, res));
+  }
+
+  return app;
+}
+
+if (require.main === module) {
+  const next = require('next');
+  const dev = process.env.NODE_ENV === 'development';
+  const nextApp = next({ dev, dir: __dirname });
+  const nextHandler = nextApp.getRequestHandler();
+  const PORT = process.env.PORT || 3000;
+
+  nextApp
+    .prepare()
+    .then(() => {
+      const app = createApp({ nextHandler });
+      app.listen(PORT, () => {
+        console.log(`Servidor rodando em http://localhost:${PORT} (Next.js ${dev ? 'dev' : 'prod'})`);
+      });
+    })
+    .catch((err) => {
+      console.error('Erro ao inicializar Next.js:', err);
+      process.exit(1);
+    });
+}
+
+module.exports = {
+  createApp,
+  detectPlatform,
+  sortClipsUnified
+};
