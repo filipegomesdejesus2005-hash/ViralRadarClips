@@ -152,9 +152,9 @@ export async function stageVideoFromStream(params: {
     }
   } catch (err) {
     for (const p of [rawPath, finalPath]) {
-      if (fs.existsSync(p)) {
+      if (fs.existsSync(/* turbopackIgnore: true */ p)) {
         try {
-          fs.unlinkSync(p);
+          fs.unlinkSync(/* turbopackIgnore: true */ p);
         } catch {
           // ignore
         }

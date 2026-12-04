@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type {
   PublicSocialAccount,
@@ -8,7 +9,9 @@ import type {
   SocialProvider
 } from './types';
 
-const DEFAULT_STORE_PATH = path.join(process.cwd(), '.data', 'social-integrations.json');
+const DEFAULT_STORE_PATH = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'viral-radar-data', 'social-integrations.json')
+  : path.join(process.cwd(), '.data', 'social-integrations.json');
 const MAX_STORED_JOBS = 200;
 
 interface PersistedData {

@@ -42,7 +42,7 @@ class KickOfficialApi {
     return { codeVerifier, codeChallenge };
   }
 
-  buildAuthorizeUrl({ state, codeChallenge }) {
+  buildAuthorizeUrl({ state, codeChallenge, redirectUri }) {
     if (!this.isConfigured()) {
       throw new Error('KICK_CLIENT_ID e KICK_CLIENT_SECRET não configurados no ambiente.');
     }
@@ -50,7 +50,7 @@ class KickOfficialApi {
     const params = new URLSearchParams({
       response_type: 'code',
       client_id: this.clientId,
-      redirect_uri: this.redirectUri,
+      redirect_uri: redirectUri || this.redirectUri,
       scope: this.scopes,
       state,
       code_challenge: codeChallenge,
@@ -85,11 +85,11 @@ class KickOfficialApi {
     );
   }
 
-  async exchangeCodeForTokens({ code, codeVerifier }) {
+  async exchangeCodeForTokens({ code, codeVerifier, redirectUri }) {
     return this.postTokenForm({
       grant_type: 'authorization_code',
       code,
-      redirect_uri: this.redirectUri,
+      redirect_uri: redirectUri || this.redirectUri,
       code_verifier: codeVerifier
     });
   }

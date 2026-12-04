@@ -1,10 +1,38 @@
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-const DEFAULT_STORE_PATH = path.join(__dirname, '..', '.data', 'kick-store.json');
+const DEFAULT_STORE_PATH = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'viral-radar-data', 'kick-store.json')
+  : path.join(__dirname, '..', '.data', 'kick-store.json');
 const COOKIE_NAME = 'radar_kick_sid';
+const PKCE_COOKIE_NAME = 'radar_kick_pkce';
+const SESS_COOKIE_NAME = 'radar_kick_sess';
+const FOLLOWS_COOKIE_NAME = 'radar_kick_follows';
 const PKCE_TTL_MS = 10 * 60 * 1000;
+
+function shouldUseSecureCookies(req) {
+  if (process.env.VERCEL === '1') return true;
+  const proto = req?.headers?.['x-forwarded-proto'];
+  if (typeof proto === 'string' && proto.split(',')[0].trim() === 'https') return true;
+  return false;
+}
+
+function appendCookieHeader(res, cookieStr) {
+  if (typeof res.append === 'function') {
+    res.append('Set-Cookie', cookieStr);
+    return;
+  }
+  const prev = res.getHeader?.('Set-Cookie');
+  if (!prev) {
+    res.setHeader('Set-Cookie', [cookieStr]);
+  } else if (Array.isArray(prev)) {
+    res.setHeader('Set-Cookie', [...prev, cookieStr]);
+  } else {
+    res.setHeader('Set-Cookie', [String(prev), cookieStr]);
+  }
+}
 
 function parseCookies(cookieHeader) {
   const result = {};
@@ -35,6 +63,7 @@ class KickSessionStore {
 
     this.pkceStates = new Map();
     this.sessions = new Map();
+    this.revokedSids = new Set();
     this.followsByOwner = new Map();
     this.webTokensByOwner = new Map();
     this.lastOwnerBySid = new Map();
@@ -144,12 +173,12 @@ class KickSessionStore {
     let sid = this.getSidFromRequest(req);
     if (!sid) {
       sid = crypto.randomBytes(24).toString('base64url');
-      this.setSidCookie(res, sid);
+      this.setSidCookie(res, sid, req);
     }
     return sid;
   }
 
-  setSidCookie(res, sid) {
+  setSidCookie(res, sid, req = null) {
     const signed = this.signSid(sid);
     const cookieParts = [
       `${COOKIE_NAME}=${encodeURIComponent(signed)}`,
@@ -158,14 +187,129 @@ class KickSessionStore {
       'SameSite=Lax',
       `Max-Age=${30 * 24 * 60 * 60}`
     ];
-    if (process.env.NODE_ENV === 'production') {
+    if (shouldUseSecureCookies(req)) {
       cookieParts.push('Secure');
     }
-    res.setHeader('Set-Cookie', cookieParts.join('; '));
+    appendCookieHeader(res, cookieParts.join('; '));
   }
 
   clearSidCookie(res) {
-    res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+    appendCookieHeader(res, `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  }
+
+  setPkceCookie(res, entry, req = null) {
+    const encrypted = this.encryptValue(JSON.stringify(entry));
+    const parts = [
+      `${PKCE_COOKIE_NAME}=${encodeURIComponent(encrypted)}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      'Max-Age=600'
+    ];
+    if (shouldUseSecureCookies(req)) parts.push('Secure');
+    appendCookieHeader(res, parts.join('; '));
+  }
+
+  clearPkceCookie(res) {
+    appendCookieHeader(res, `${PKCE_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  }
+
+  consumePkceFromRequest(req, res, expectedState) {
+    const fromMem = this.consumePkceState(expectedState);
+    this.clearPkceCookie(res);
+    if (fromMem) return fromMem;
+
+    const cookies = parseCookies(req?.headers?.cookie);
+    const raw = cookies[PKCE_COOKIE_NAME];
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(this.decryptValue(raw));
+      if (!parsed || parsed.state !== expectedState) return null;
+      if (Date.now() - Number(parsed.createdAt || 0) > PKCE_TTL_MS) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  setSessionCookie(res, sessionData, req = null) {
+    if (!sessionData) return;
+    const encrypted = this.encryptValue(JSON.stringify(sessionData));
+    if (encrypted.length > 3800) return;
+    const parts = [
+      `${SESS_COOKIE_NAME}=${encodeURIComponent(encrypted)}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      `Max-Age=${30 * 24 * 60 * 60}`
+    ];
+    if (shouldUseSecureCookies(req)) parts.push('Secure');
+    appendCookieHeader(res, parts.join('; '));
+  }
+
+  clearSessionCookie(res) {
+    appendCookieHeader(res, `${SESS_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  }
+
+  setFollowsCookie(res, channels, req = null) {
+    if (!Array.isArray(channels)) return;
+    const compact = channels.slice(0, 80).map((c) => c.slug).filter(Boolean);
+    const signed = this.signSid(Buffer.from(JSON.stringify(compact), 'utf8').toString('base64url'));
+    if (signed.length > 3800) return;
+    const parts = [
+      `${FOLLOWS_COOKIE_NAME}=${encodeURIComponent(signed)}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      `Max-Age=${90 * 24 * 60 * 60}`
+    ];
+    if (shouldUseSecureCookies(req)) parts.push('Secure');
+    appendCookieHeader(res, parts.join('; '));
+  }
+
+  hydrateFromRequest(req) {
+    const sid = this.getSidFromRequest(req);
+    if (!sid) return;
+    const cookies = parseCookies(req?.headers?.cookie);
+
+    if (!this.sessions.has(sid) && !this.revokedSids.has(sid) && cookies[SESS_COOKIE_NAME]) {
+      try {
+        const sess = JSON.parse(this.decryptValue(cookies[SESS_COOKIE_NAME]));
+        if (sess && sess.accessToken) {
+          this.sessions.set(sid, sess);
+          if (sess.user?.user_id) {
+            this.lastOwnerBySid.set(sid, `kick:${sess.user.user_id}`);
+          }
+        }
+      } catch {
+        // ignore invalid cookie
+      }
+    }
+
+    const ownerKey = this.getOwnerKey(sid);
+    const existingFollows = this.followsByOwner.get(ownerKey);
+    if ((!existingFollows || existingFollows.length === 0) && cookies[FOLLOWS_COOKIE_NAME]) {
+      const verified = this.verifySignedSid(cookies[FOLLOWS_COOKIE_NAME]);
+      if (verified) {
+        try {
+          const slugs = JSON.parse(Buffer.from(verified, 'base64url').toString('utf8'));
+          if (Array.isArray(slugs) && slugs.length > 0) {
+            this.followsByOwner.set(
+              ownerKey,
+              slugs.map((s) => ({
+                slug: String(s).toLowerCase(),
+                name: String(s),
+                profile_picture: '',
+                broadcaster_user_id: null,
+                added_at: new Date().toISOString()
+              }))
+            );
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
   }
 
   savePkceState(state, data) {
@@ -194,6 +338,7 @@ class KickSessionStore {
   }
 
   setSession(sid, sessionData) {
+    this.revokedSids.delete(sid);
     this.sessions.set(sid, sessionData);
     if (sessionData?.user?.user_id) {
       this.lastOwnerBySid.set(sid, `kick:${sessionData.user.user_id}`);
@@ -203,6 +348,7 @@ class KickSessionStore {
 
   deleteSession(sid) {
     if (!sid) return;
+    this.revokedSids.add(sid);
     this.sessions.delete(sid);
     this.saveToDisk();
   }

@@ -62,6 +62,51 @@ function createApp(deps = {}) {
 
   const APP_COOKIE_NAME = 'radar_app_sid';
 
+  app.use((req, _res, next) => {
+    kickSessionStore.hydrateFromRequest(req);
+    next();
+  });
+
+  function resolveRequestOrigin(req) {
+    const forwardedOrigin = req.headers?.['x-forwarded-origin'];
+    if (typeof forwardedOrigin === 'string' && forwardedOrigin.startsWith('http')) {
+      return forwardedOrigin.replace(/\/+$/, '');
+    }
+    const rawHost = req.headers?.['x-forwarded-host'] || req.headers?.host || 'localhost:3000';
+    const host = String(rawHost).split(',')[0].trim();
+    const rawProto = req.headers?.['x-forwarded-proto'];
+    const isLocal = host.startsWith('localhost') || host.startsWith('127.0.0.1');
+    const proto = typeof rawProto === 'string' && rawProto
+      ? rawProto.split(',')[0].trim()
+      : (isLocal ? 'http' : 'https');
+    return `${proto}://${host}`;
+  }
+
+  function resolveTwitchRedirectUri(req) {
+    if (deps.twitchRedirectUri) return deps.twitchRedirectUri;
+    const origin = resolveRequestOrigin(req);
+    const isRemote = !origin.includes('localhost') && !origin.includes('127.0.0.1');
+    if (isRemote && (!process.env.REDIRECT_URI || process.env.REDIRECT_URI.includes('localhost'))) {
+      return `${origin}/auth/callback`;
+    }
+    return REDIRECT_URI;
+  }
+
+  function resolveKickRedirectUri(req) {
+    const origin = resolveRequestOrigin(req);
+    const isRemote = !origin.includes('localhost') && !origin.includes('127.0.0.1');
+    if (isRemote && (!process.env.KICK_REDIRECT_URI || process.env.KICK_REDIRECT_URI.includes('localhost'))) {
+      return `${origin}/auth/kick/callback`;
+    }
+    return kickOfficialApi.redirectUri;
+  }
+
+  function isSecureRequest(req) {
+    if (process.env.VERCEL === '1') return true;
+    const proto = req?.headers?.['x-forwarded-proto'];
+    return typeof proto === 'string' && proto.split(',')[0].trim() === 'https';
+  }
+
   function parseCookieMap(cookieHeader) {
     const out = {};
     if (!cookieHeader) return out;
@@ -75,7 +120,7 @@ function createApp(deps = {}) {
     return out;
   }
 
-  function setAppAuthCookie(res, payloadObj) {
+  function setAppAuthCookie(res, payloadObj, req = null) {
     const encoded = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
     const signed = kickSessionStore.signSid(encoded);
     const parts = [
@@ -85,7 +130,7 @@ function createApp(deps = {}) {
       'SameSite=Lax',
       `Max-Age=${30 * 24 * 60 * 60}`
     ];
-    if (process.env.NODE_ENV === 'production') {
+    if (isSecureRequest(req)) {
       parts.push('Secure');
     }
     res.append('Set-Cookie', parts.join('; '));
@@ -132,11 +177,11 @@ function createApp(deps = {}) {
     if (nextHandler) {
       return nextHandler(req, res);
     }
-    return res.sendFile(path.join(__dirname, 'public', 'dashboard.html'));
+    return res.sendFile(path.join(__dirname, 'legacy-public', 'dashboard.html'));
   });
 
-  if (!nextHandler) {
-    app.use(express.static(path.join(__dirname, 'public')));
+  if (!nextHandler && !deps.serverlessMode) {
+    app.use(express.static(path.join(__dirname, 'legacy-public')));
   }
 
   let cachedAppToken = null;
@@ -279,7 +324,8 @@ function createApp(deps = {}) {
   // ==========================================
   app.get('/auth/twitch', (req, res) => {
     const scope = 'user:read:follows';
-    const authUrl = `https://id.twitch.tv/oauth2/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&response_type=code&scope=${scope}`;
+    const redirectUri = resolveTwitchRedirectUri(req);
+    const authUrl = `https://id.twitch.tv/oauth2/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scope}`;
     res.redirect(authUrl);
   });
 
@@ -291,7 +337,8 @@ function createApp(deps = {}) {
     }
 
     try {
-      const tokenUrl = `https://id.twitch.tv/oauth2/token?client_id=${CLIENT_ID}&client_secret=${CLIENT_SECRET}&code=${code}&grant_type=authorization_code&redirect_uri=${encodeURIComponent(REDIRECT_URI)}`;
+      const redirectUri = resolveTwitchRedirectUri(req);
+      const tokenUrl = `https://id.twitch.tv/oauth2/token?client_id=${CLIENT_ID}&client_secret=${CLIENT_SECRET}&code=${code}&grant_type=authorization_code&redirect_uri=${encodeURIComponent(redirectUri)}`;
       const tokenRes = await fetchImpl(tokenUrl, { method: 'POST' });
       const tokenData = await tokenRes.json();
 
@@ -299,7 +346,7 @@ function createApp(deps = {}) {
         throw new Error('Não foi possível obter o token do usuário.');
       }
 
-      setAppAuthCookie(res, { provider: 'twitch', createdAt: Date.now() });
+      setAppAuthCookie(res, { provider: 'twitch', createdAt: Date.now() }, req);
       res.redirect(`/dashboard?token=${tokenData.access_token}`);
     } catch (err) {
       console.error(err);
@@ -336,7 +383,7 @@ function createApp(deps = {}) {
         provider: 'quick',
         username: username || 'Criador',
         createdAt: Date.now()
-      });
+      }, req);
 
       if (username && platform === 'kick') {
         const ownerKey = kickSessionStore.getOwnerKey(sid);
@@ -373,6 +420,7 @@ function createApp(deps = {}) {
       }
       kickSessionStore.deleteSession(kickSid);
     }
+    kickSessionStore.clearSessionCookie(res);
     clearAppAuthCookie(res);
     return res.json({ ok: true, redirectTo: '/' });
   });
@@ -544,9 +592,15 @@ function createApp(deps = {}) {
     const sid = kickSessionStore.ensureSid(req, res);
     const state = crypto.randomBytes(24).toString('base64url');
     const { codeVerifier, codeChallenge } = kickOfficialApi.generatePkcePair();
+    const redirectUri = resolveKickRedirectUri(req);
 
-    kickSessionStore.savePkceState(state, { codeVerifier, sid });
-    const authUrl = kickOfficialApi.buildAuthorizeUrl({ state, codeChallenge });
+    kickSessionStore.savePkceState(state, { codeVerifier, sid, redirectUri });
+    kickSessionStore.setPkceCookie(
+      res,
+      { state, codeVerifier, sid, redirectUri, createdAt: Date.now() },
+      req
+    );
+    const authUrl = kickOfficialApi.buildAuthorizeUrl({ state, codeChallenge, redirectUri });
     return res.redirect(authUrl);
   });
 
@@ -557,15 +611,17 @@ function createApp(deps = {}) {
       return res.redirect('/?kick_auth_error=access_denied');
     }
 
-    const pkceEntry = kickSessionStore.consumePkceState(String(state));
+    const pkceEntry = kickSessionStore.consumePkceFromRequest(req, res, String(state));
     if (!pkceEntry) {
       return res.redirect('/?kick_auth_error=invalid_state');
     }
 
     try {
+      const redirectUri = pkceEntry.redirectUri || resolveKickRedirectUri(req);
       const tokenData = await kickOfficialApi.exchangeCodeForTokens({
         code: String(code),
-        codeVerifier: pkceEntry.codeVerifier
+        codeVerifier: pkceEntry.codeVerifier,
+        redirectUri
       });
 
       if (!tokenData?.access_token) {
@@ -586,21 +642,23 @@ function createApp(deps = {}) {
       const refreshExpiresIn = Number(tokenData.refresh_expires_in) || 2592000;
 
       const sid = pkceEntry.sid || kickSessionStore.ensureSid(req, res);
-      kickSessionStore.setSidCookie(res, sid);
-      kickSessionStore.setSession(sid, {
+      const sessionPayload = {
         accessToken: tokenData.access_token,
         refreshToken: tokenData.refresh_token || '',
         scope: tokenData.scope || kickOfficialApi.scopes,
         expiresAt: now + Math.max(expiresIn - 60, 30) * 1000,
         refreshExpiresAt: now + refreshExpiresIn * 1000,
         user: userSummary
-      });
+      };
+      kickSessionStore.setSidCookie(res, sid, req);
+      kickSessionStore.setSession(sid, sessionPayload);
+      kickSessionStore.setSessionCookie(res, sessionPayload, req);
 
       if (userSummary.user_id) {
         kickSessionStore.mergeAnonFollowsIntoUser(sid, userSummary.user_id);
       }
 
-      setAppAuthCookie(res, { provider: 'kick', createdAt: Date.now() });
+      setAppAuthCookie(res, { provider: 'kick', createdAt: Date.now() }, req);
       return res.redirect('/dashboard?kick_connected=1');
     } catch (err) {
       console.error('Erro no callback OAuth da Kick:', err);
@@ -658,6 +716,7 @@ function createApp(deps = {}) {
       }
       kickSessionStore.deleteSession(sid);
     }
+    kickSessionStore.clearSessionCookie(res);
     return res.json({ ok: true });
   });
 
@@ -832,6 +891,7 @@ function createApp(deps = {}) {
       }
 
       const updated = kickSessionStore.addFollowedChannel(ownerKey, channelRecord);
+      kickSessionStore.setFollowsCookie(res, updated, req);
       return res.status(201).json({ channel: channelRecord, channels: updated });
     } catch (err) {
       return handleRouteError(res, err, 'Erro ao seguir canal da Kick.');
@@ -842,6 +902,7 @@ function createApp(deps = {}) {
     const sid = kickSessionStore.ensureSid(req, res);
     const ownerKey = kickSessionStore.getOwnerKey(sid);
     const updated = kickSessionStore.removeFollowedChannel(ownerKey, req.params.slug);
+    kickSessionStore.setFollowsCookie(res, updated, req);
     return res.json({ channels: updated });
   });
 
@@ -897,6 +958,7 @@ function createApp(deps = {}) {
       }
 
       const { channels, addedCount } = kickSessionStore.addFollowedChannelsBulk(ownerKey, parsed);
+      kickSessionStore.setFollowsCookie(res, channels, req);
       return res.json({
         ok: true,
         importedCount: parsed.length,
@@ -929,6 +991,7 @@ function createApp(deps = {}) {
         ownerKey,
         liveChannels
       );
+      kickSessionStore.setFollowsCookie(res, channels, req);
 
       return res.json({
         ok: true,
@@ -1051,6 +1114,7 @@ function createApp(deps = {}) {
         ownerKey,
         matchedRecords
       );
+      kickSessionStore.setFollowsCookie(res, channels, req);
 
       return res.json({
         ok: true,
@@ -1470,7 +1534,7 @@ function createApp(deps = {}) {
 }
 
 if (require.main === module) {
-  const next = require('next');
+  const next = require(/* turbopackIgnore: true */ 'next');
   const dev = process.env.NODE_ENV === 'development';
   const nextApp = next({ dev, dir: __dirname });
   const nextHandler = nextApp.getRequestHandler();
