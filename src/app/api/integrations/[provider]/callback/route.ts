@@ -68,6 +68,7 @@ export async function GET(
 
     const profile = await adapter.fetchProfile(tokenBundle.accessToken, tokenBundle);
     const store = getSocialIntegrationsStore();
+    store.hydrateFromRequestCookie(req, user.userId);
 
     store.upsertAccount({
       userId: user.userId,
@@ -87,6 +88,7 @@ export async function GET(
       `${baseUrl}/dashboard?tab=integrations&connected=${encodeURIComponent(provider)}`
     );
     clearOAuthStateCookie(res, provider);
+    store.syncAccountsToResponseCookie(res, user.userId);
     return res;
   } catch (err) {
     const msg =

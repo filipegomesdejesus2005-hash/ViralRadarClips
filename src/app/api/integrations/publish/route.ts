@@ -31,6 +31,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Sessão não autenticada.' }, { status: 401 });
   }
 
+  getSocialIntegrationsStore().hydrateFromRequestCookie(req, user.userId);
+
   const body = (await req.json().catch(() => ({}))) as {
     providers?: string[];
     stagedMediaId?: string;

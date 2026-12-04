@@ -18,7 +18,7 @@ const TIKTOK_USER_INFO_URL =
 const TIKTOK_PUBLISH_INIT_URL = 'https://open.tiktokapis.com/v2/post/publish/video/init/';
 const TIKTOK_PUBLISH_STATUS_URL = 'https://open.tiktokapis.com/v2/post/publish/status/fetch/';
 
-const TIKTOK_SCOPES = ['user.info.basic', 'video.publish', 'video.upload'];
+const TIKTOK_SCOPES = ['user.info.basic', 'video.publish'];
 const TIKTOK_MAX_DURATION_SEC = 600; // 10 min
 const TIKTOK_CHUNK_SIZE = 10 * 1024 * 1024; // 10 MB
 
@@ -243,33 +243,49 @@ export const tiktokAdapter: SocialProviderAdapter = {
     const chunkSize = totalSize <= TIKTOK_CHUNK_SIZE ? totalSize : TIKTOK_CHUNK_SIZE;
     const totalChunkCount = Math.max(1, Math.ceil(totalSize / chunkSize));
 
-    const initRes = await fetch(TIKTOK_PUBLISH_INIT_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json; charset=UTF-8'
-      },
-      body: JSON.stringify({
-        post_info: {
-          title: caption.slice(0, 2200),
-          privacy_level: tk?.privacy || 'PUBLIC_TO_EVERYONE',
-          disable_comment: Boolean(tk?.disableComment),
-          disable_duet: Boolean(tk?.disableDuet),
-          disable_stitch: Boolean(tk?.disableStitch)
-        },
-        source_info: {
-          source: 'FILE_UPLOAD',
-          video_size: totalSize,
-          chunk_size: chunkSize,
-          total_chunk_count: totalChunkCount
-        }
-      })
-    });
+    const isSandboxApp = getClientKey().startsWith('sbaw');
+    const requestedPrivacy = isSandboxApp
+      ? 'SELF_ONLY'
+      : tk?.privacy || 'PUBLIC_TO_EVERYONE';
 
-    const initJson = (await initRes.json().catch(() => ({}))) as {
-      data?: { publish_id?: string; upload_url?: string };
-      error?: { code?: string; message?: string };
+    const requestPublishInit = async (privacyLevel: string) => {
+      const r = await fetch(TIKTOK_PUBLISH_INIT_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8'
+        },
+        body: JSON.stringify({
+          post_info: {
+            title: caption.slice(0, 2200),
+            privacy_level: privacyLevel,
+            disable_comment: Boolean(tk?.disableComment),
+            disable_duet: Boolean(tk?.disableDuet),
+            disable_stitch: Boolean(tk?.disableStitch)
+          },
+          source_info: {
+            source: 'FILE_UPLOAD',
+            video_size: totalSize,
+            chunk_size: chunkSize,
+            total_chunk_count: totalChunkCount
+          }
+        })
+      });
+      const j = (await r.json().catch(() => ({}))) as {
+        data?: { publish_id?: string; upload_url?: string };
+        error?: { code?: string; message?: string };
+      };
+      return { res: r, json: j };
     };
+
+    let { res: initRes, json: initJson } = await requestPublishInit(requestedPrivacy);
+
+    if (
+      requestedPrivacy !== 'SELF_ONLY' &&
+      initJson.error?.code === 'unaudited_client_can_only_post_to_private_accounts'
+    ) {
+      ({ res: initRes, json: initJson } = await requestPublishInit('SELF_ONLY'));
+    }
 
     if (!initRes.ok || !initJson.data?.upload_url || !initJson.data?.publish_id) {
       throw new ProviderHttpError(

@@ -2,12 +2,15 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import type { NextRequest, NextResponse } from 'next/server';
 import type {
   PublicSocialAccount,
   PublishJobRecord,
   SocialAccountRecord,
   SocialProvider
 } from './types';
+
+const SOCIAL_ACCOUNTS_COOKIE = 'vr_social_accs';
 
 const DEFAULT_STORE_PATH = process.env.VERCEL
   ? path.join(os.tmpdir(), 'viral-radar-data', 'social-integrations.json')
@@ -212,6 +215,74 @@ export class SocialIntegrationsStore {
       .filter((job) => job.userId === userId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit);
+  }
+
+  /**
+   * Hidrata contas conectadas a partir de cookie HttpOnly criptografado (AES-256-GCM)
+   * quando uma nova instância serverless da Vercel sobe com /tmp vazio.
+   */
+  hydrateFromRequestCookie(req: NextRequest, userId: string): void {
+    const rawCookie = req.cookies.get(SOCIAL_ACCOUNTS_COOKIE)?.value;
+    if (!rawCookie) return;
+    const decrypted = decryptSecret(rawCookie);
+    if (!decrypted) return;
+
+    try {
+      const list = JSON.parse(decrypted) as SocialAccountRecord[];
+      if (!Array.isArray(list) || list.length === 0) return;
+
+      const data = this.readDisk();
+      let changed = false;
+      for (const acc of list) {
+        if (!acc || acc.userId !== userId || !acc.provider || !acc.accessToken) continue;
+        const key = accountKey(userId, acc.provider);
+        if (!data.accounts[key]) {
+          data.accounts[key] = this.dehydrateAccount(acc);
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.writeDisk(data);
+      }
+    } catch {
+      // ignore invalid cookie
+    }
+  }
+
+  /**
+   * Sincroniza as contas conectadas do usuário em cookie HttpOnly criptografado (AES-256-GCM)
+   * para persistir entre cold starts serverless sem expor tokens ao cliente.
+   */
+  syncAccountsToResponseCookie(res: NextResponse, userId: string): void {
+    const accounts = this.listUserAccounts(userId);
+    const isSecure =
+      process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
+
+    if (accounts.length === 0) {
+      res.cookies.set({
+        name: SOCIAL_ACCOUNTS_COOKIE,
+        value: '',
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: isSecure,
+        path: '/',
+        maxAge: 0
+      });
+      return;
+    }
+
+    const encrypted = encryptSecret(JSON.stringify(accounts));
+    if (encrypted.length > 3800) return;
+
+    res.cookies.set({
+      name: SOCIAL_ACCOUNTS_COOKIE,
+      value: encrypted,
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: isSecure,
+      path: '/',
+      maxAge: 90 * 24 * 60 * 60
+    });
   }
 }
 

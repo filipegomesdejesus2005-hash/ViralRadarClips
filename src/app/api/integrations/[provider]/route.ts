@@ -22,6 +22,7 @@ export async function DELETE(
   }
 
   const store = getSocialIntegrationsStore();
+  store.hydrateFromRequestCookie(req, user.userId);
   const existing = store.getAccount(user.userId, provider);
   if (existing) {
     const adapter = getProviderAdapter(provider);
@@ -31,5 +32,7 @@ export async function DELETE(
     store.deleteAccount(user.userId, provider);
   }
 
-  return NextResponse.json({ ok: true, provider });
+  const res = NextResponse.json({ ok: true, provider });
+  store.syncAccountsToResponseCookie(res, user.userId);
+  return res;
 }
