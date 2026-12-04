@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Gauge, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface UsageData {
@@ -16,9 +16,10 @@ interface UsageData {
 
 interface UsageQuotaBadgeProps {
   forceQuotaExceeded?: boolean;
+  onClick?: () => void;
 }
 
-export function UsageQuotaBadge({ forceQuotaExceeded = false }: UsageQuotaBadgeProps) {
+export function UsageQuotaBadge({ forceQuotaExceeded = false, onClick }: UsageQuotaBadgeProps) {
   const [usage, setUsage] = useState<UsageData | null>(null);
 
   useEffect(() => {
@@ -29,7 +30,7 @@ export function UsageQuotaBadge({ forceQuotaExceeded = false }: UsageQuotaBadgeP
         const json: UsageData = await res.json();
         if (!cancelled) setUsage(json);
       } catch {
-        // graceful degradation: keep badge silent on network failure
+        // silent fallback
       }
     }
     load();
@@ -39,53 +40,80 @@ export function UsageQuotaBadge({ forceQuotaExceeded = false }: UsageQuotaBadgeP
   }, []);
 
   const isExceeded = forceQuotaExceeded || Boolean(usage?.quotaExceeded);
+  const configured = Boolean(usage?.configured);
   const percent = isExceeded ? 100 : Math.min(100, Math.max(0, usage?.percentUsed ?? 0));
 
   return (
-    <div
+    <button
+      type="button"
+      onClick={onClick}
+      title={
+        isExceeded
+          ? 'Limite diário TREG atingido'
+          : configured
+            ? `TREG IA ativo (${usage?.calls ?? 0} consultas · ${percent}% da cota diária)`
+            : 'TREG IA em modo demonstração'
+      }
       className={cn(
-        'rounded-lg border px-2.5 py-2 text-[11px] transition',
+        'relative flex h-9 w-full items-center justify-between gap-2 overflow-hidden rounded-lg border px-2.5 text-left transition cursor-pointer',
         isExceeded
           ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-          : 'border-white/[0.08] bg-[#121216] text-zinc-300'
+          : 'border-white/[0.08] bg-[#121216] text-zinc-200 hover:border-[#9146ff]/40 hover:bg-[#16161c]'
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-200">
-          <Gauge className="h-3.5 w-3.5 text-[#bf94ff]" />
-          Cota Diária IA
-        </span>
-        <span className="font-mono text-[10px] tabular-nums text-zinc-400">
-          {usage?.configured ? `${percent}%` : 'Demo'}
-        </span>
-      </div>
-
-      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-        <div
-          style={{ width: `${usage?.configured ? percent : 12}%` }}
+      <div className="flex min-w-0 items-center gap-2">
+        <span
           className={cn(
-            'h-full rounded-full transition-all',
+            'flex h-6 w-6 shrink-0 items-center justify-center rounded-full border',
+            isExceeded
+              ? 'border-amber-400/50 bg-amber-500/20 text-amber-300'
+              : 'border-[#9146ff]/50 bg-[#9146ff]/15 text-[#bf94ff]'
+          )}
+        >
+          <Sparkles className="h-3 w-3" />
+        </span>
+        <span className="truncate text-xs font-semibold text-white">TREG</span>
+        <span
+          className={cn(
+            'h-1.5 w-1.5 shrink-0 rounded-full',
             isExceeded
               ? 'bg-amber-400'
-              : percent > 80
-                ? 'bg-rose-500'
-                : 'bg-gradient-to-r from-[#9146ff] to-[#00e676]'
+              : configured
+                ? 'bg-[#00e676]'
+                : 'bg-zinc-600'
           )}
         />
       </div>
 
-      {isExceeded ? (
-        <div className="mt-1.5 flex items-center gap-1 text-[10px] font-medium text-amber-300">
-          <Sparkles className="h-3 w-3 shrink-0" />
-          <span>Limite diário atingido. Faça upgrade para o plano Pro.</span>
-        </div>
-      ) : (
-        <p className="mt-1 text-[10px] text-zinc-500">
-          {usage?.configured
-            ? `${usage.calls ?? 0} consultas nos últimos 30d`
-            : 'Conecte TREG_TOKEN para medir cota real'}
-        </p>
+      <span
+        className={cn(
+          'shrink-0 font-mono text-[10px] font-medium tabular-nums',
+          isExceeded
+            ? 'text-amber-300'
+            : configured
+              ? 'text-zinc-400'
+              : 'text-zinc-500'
+        )}
+      >
+        {isExceeded ? 'Limite' : configured ? (percent > 0 ? `${percent}%` : 'Ativo') : 'Off'}
+      </span>
+
+      {/* Barra inferior minimalista de 1.5px */}
+      {configured && (
+        <span className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] bg-white/[0.04]">
+          <span
+            style={{ width: `${Math.max(percent, 6)}%` }}
+            className={cn(
+              'block h-full transition-all',
+              isExceeded
+                ? 'bg-amber-400'
+                : percent > 80
+                  ? 'bg-rose-500'
+                  : 'bg-gradient-to-r from-[#9146ff] to-[#00e676]'
+            )}
+          />
+        </span>
       )}
-    </div>
+    </button>
   );
 }

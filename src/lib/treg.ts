@@ -72,9 +72,30 @@ export function isTregConfigured(): boolean {
   return Boolean(token && token !== 'trg_live_seu_token_aqui');
 }
 
+export function resolveTregOrgId(): string {
+  const explicit = process.env.TREG_ORG_ID?.trim();
+  if (explicit && explicit !== 'seu_org_id_aqui') {
+    return explicit;
+  }
+  const token = process.env.TREG_TOKEN?.trim();
+  if (token && token.includes('.')) {
+    try {
+      const payloadSegment = token.split('.')[0];
+      const parsed = JSON.parse(Buffer.from(payloadSegment, 'base64url').toString('utf8')) as {
+        org?: string;
+      };
+      if (typeof parsed.org === 'string' && parsed.org.trim()) {
+        return parsed.org.trim();
+      }
+    } catch {
+      // ignore non-JWT tokens
+    }
+  }
+  return '';
+}
+
 export function isTregOrgConfigured(): boolean {
-  const orgId = process.env.TREG_ORG_ID?.trim();
-  return Boolean(orgId && orgId !== 'seu_org_id_aqui');
+  return Boolean(resolveTregOrgId());
 }
 
 /**
@@ -376,9 +397,9 @@ export async function callTregOrgApi<T = unknown>(options: {
   feature: string;
 }): Promise<TregCallResult<T>> {
   const token = process.env.TREG_TOKEN?.trim();
-  const orgId = process.env.TREG_ORG_ID?.trim();
+  const orgId = resolveTregOrgId();
 
-  if (!token || token === 'trg_live_seu_token_aqui' || !orgId || orgId === 'seu_org_id_aqui') {
+  if (!token || token === 'trg_live_seu_token_aqui' || !orgId) {
     throw new TregClientError({
       code: 'TREG_NOT_CONFIGURED',
       message: 'Configure TREG_TOKEN e TREG_ORG_ID no servidor para consultar consumo e cotas.',

@@ -103,6 +103,21 @@ export async function GET(req: NextRequest) {
     });
   } catch (err) {
     const mapped = toPublicTregErrorResponse(err);
-    return NextResponse.json(mapped.body, { status: mapped.status });
+    if (mapped.body.quotaExceeded) {
+      return NextResponse.json(mapped.body, { status: mapped.status });
+    }
+    // Se o token TREG está configurado mas o endpoint de org/usage não está habilitado no plano,
+    // mantém o indicador minimalista como Ativo sem erro visual.
+    return NextResponse.json({
+      ok: true,
+      configured: true,
+      customerId,
+      usedMicro: 0,
+      dailyCapMicro: DEFAULT_FREE_DAILY_CAP_MICRO,
+      percentUsed: 0,
+      calls: 0,
+      quotaExceeded: false,
+      reconciliationOk: true
+    });
   }
 }

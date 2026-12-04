@@ -120,9 +120,9 @@ export function DashboardSidebar({
   ];
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-[#0e0e12] border-r border-white/[0.08] text-zinc-100">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#0e0e12] border-r border-white/[0.08] text-zinc-100">
       {/* Topo: Logo */}
-      <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/[0.08] px-4">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/[0.08] px-4">
         <Link
           href="/dashboard"
           onClick={() => {
@@ -155,11 +155,11 @@ export function DashboardSidebar({
       </div>
 
       {/* Menu de Navegação */}
-      <div className="px-3 pt-4 pb-3">
-        <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+      <div className="shrink-0 px-3 pt-3 pb-2.5">
+        <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
           Navegação
         </p>
-        <nav className="flex flex-col gap-1">
+        <nav className="flex flex-col gap-0.5">
           {navItems.map((item) => {
             const active = activeTab === item.id && !activeFollowedKey;
             return (
@@ -171,7 +171,7 @@ export function DashboardSidebar({
                   onCloseMobile();
                 }}
                 className={cn(
-                  'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition cursor-pointer',
+                  'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition cursor-pointer',
                   active
                     ? 'bg-[#9146ff]/15 text-white border border-[#9146ff]/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
                     : 'text-zinc-400 border border-transparent hover:bg-white/[0.04] hover:text-zinc-100'
@@ -188,7 +188,7 @@ export function DashboardSidebar({
       </div>
 
       {/* Canais Seguidos / Acompanhados */}
-      <div className="flex min-h-0 flex-1 flex-col border-t border-white/[0.06] px-3 pt-3.5">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-white/[0.06] px-3 pt-3">
         <div className="mb-2 flex items-center justify-between px-1">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
             Canais ({followedChannels.length})
@@ -252,8 +252,8 @@ export function DashboardSidebar({
           </button>
         )}
 
-        {/* Lista Rolável de Canais */}
-        <div className="flex-1 space-y-1 overflow-y-auto pr-0.5 pb-3 [scrollbar-width:thin]">
+        {/* Lista Rolável de Canais (isolada com min-h-0 para nunca sobrepor o rodapé) */}
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain pr-1 pb-3 [scrollbar-width:thin]">
           {followedChannels.length === 0 ? (
             <p className="px-2 py-4 text-center text-xs text-zinc-500 leading-relaxed">
               {platformFilter === 'twitch'
@@ -350,83 +350,84 @@ export function DashboardSidebar({
         </div>
       </div>
 
-      {/* Rodapé da Sidebar: Cota IA + Contas Conectadas + Sair */}
-      <div className="shrink-0 border-t border-white/[0.08] bg-[#0a0a0e] p-3 space-y-2">
-        <UsageQuotaBadge forceQuotaExceeded={quotaExceeded} />
-        {/* Conta Twitch */}
+      {/* Rodapé Minimalista da Sidebar: TREG + Contas Conectadas + Sair */}
+      <div className="relative z-10 shrink-0 border-t border-white/[0.08] bg-[#0a0a0e] p-2.5 space-y-1.5">
+        <UsageQuotaBadge
+          forceQuotaExceeded={quotaExceeded}
+          onClick={() => {
+            onSelectTab('trends');
+            onCloseMobile();
+          }}
+        />
+
+        {/* Conta Twitch Minimalista */}
         {twitchUser ? (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#121216] px-2.5 py-2">
+          <div className="flex h-9 items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#121216] px-2.5">
             <div className="flex min-w-0 items-center gap-2">
               <img
                 src={twitchUser.profile_image_url}
                 alt={twitchUser.display_name}
-                className="h-8 w-8 shrink-0 rounded-full border border-[#9146ff] object-cover"
+                className="h-6 w-6 shrink-0 rounded-full border border-[#9146ff] object-cover"
               />
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-white">
-                  {twitchUser.display_name}
-                </div>
-                <div className="flex items-center gap-1 text-[10px] text-[#bf94ff]">
-                  <SiTwitch className="h-2.5 w-2.5" /> Twitch
-                </div>
-              </div>
+              <span className="truncate text-xs font-semibold text-white">
+                {twitchUser.display_name}
+              </span>
+              <SiTwitch className="h-3 w-3 shrink-0 text-[#9146ff]" title="Twitch conectada" />
             </div>
             <button
               type="button"
               onClick={onDisconnectTwitch}
               title="Desconectar Twitch"
-              className="shrink-0 rounded px-1.5 py-1 text-[10px] font-medium text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400 transition cursor-pointer"
+              aria-label="Desconectar Twitch"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 hover:bg-rose-500/15 hover:text-rose-400 transition cursor-pointer"
             >
-              Desconectar
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         ) : (
           <a
             href="/auth/twitch"
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#9146ff]/35 bg-[#9146ff]/15 px-3 py-2 text-xs font-semibold text-[#e9d5ff] hover:bg-[#9146ff]/25 transition"
+            className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-[#9146ff]/35 bg-[#9146ff]/15 px-3 text-xs font-semibold text-[#e9d5ff] hover:bg-[#9146ff]/25 transition"
           >
             <SiTwitch className="h-3.5 w-3.5 text-[#9146ff]" />
             Conectar Twitch
           </a>
         )}
 
-        {/* Conta Kick */}
+        {/* Conta Kick Minimalista */}
         {kickSession.authenticated && kickSession.user ? (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#121216] px-2.5 py-2">
+          <div className="flex h-9 items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#121216] px-2.5">
             <div className="flex min-w-0 items-center gap-2">
               {kickSession.user.profile_picture ? (
                 <img
                   src={kickSession.user.profile_picture}
                   alt={kickSession.user.name}
-                  className="h-8 w-8 shrink-0 rounded-full border border-[#00e676] object-cover"
+                  className="h-6 w-6 shrink-0 rounded-full border border-[#00e676] object-cover"
                 />
               ) : (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#00e676]/20 text-xs font-bold text-[#53fc18]">
+                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#00e676]/20 text-[10px] font-bold text-[#53fc18]">
                   K
                 </div>
               )}
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-white">
-                  {kickSession.user.name || kickSession.user.username}
-                </div>
-                <div className="flex items-center gap-1 text-[10px] text-[#53fc18]">
-                  <SiKick className="h-2.5 w-2.5" /> Kick
-                </div>
-              </div>
+              <span className="truncate text-xs font-semibold text-white">
+                {kickSession.user.name || kickSession.user.username}
+              </span>
+              <SiKick className="h-3 w-3 shrink-0 text-[#53fc18]" title="Kick conectada" />
             </div>
             <button
               type="button"
               onClick={onDisconnectKick}
               title="Desconectar Kick"
-              className="shrink-0 rounded px-1.5 py-1 text-[10px] font-medium text-zinc-400 hover:bg-rose-500/15 hover:text-rose-400 transition cursor-pointer"
+              aria-label="Desconectar Kick"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 hover:bg-rose-500/15 hover:text-rose-400 transition cursor-pointer"
             >
-              Desconectar
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         ) : (
           <a
             href="/auth/kick"
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#00e676]/30 bg-[#00e676]/10 px-3 py-2 text-xs font-semibold text-[#53fc18] hover:bg-[#00e676]/20 transition"
+            className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-[#00e676]/30 bg-[#00e676]/10 px-3 text-xs font-semibold text-[#53fc18] hover:bg-[#00e676]/20 transition"
           >
             <SiKick className="h-3.5 w-3.5" />
             Conectar Kick
@@ -438,9 +439,9 @@ export function DashboardSidebar({
           type="button"
           id="global-logout-btn"
           onClick={onGlobalLogout}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-transparent px-3 py-1.5 text-xs font-medium text-zinc-400 hover:border-rose-500/35 hover:bg-rose-500/10 hover:text-rose-300 transition cursor-pointer"
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-transparent px-3 text-[11px] font-medium text-zinc-400 hover:border-rose-500/35 hover:bg-rose-500/10 hover:text-rose-300 transition cursor-pointer"
         >
-          <LogOut className="h-3.5 w-3.5" />
+          <LogOut className="h-3 w-3" />
           Sair da conta
         </button>
       </div>
@@ -450,7 +451,7 @@ export function DashboardSidebar({
   return (
     <>
       {/* Desktop Fixed Sidebar */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64">
+      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:h-dvh lg:w-64 lg:flex-col overflow-hidden">
         {sidebarContent}
       </aside>
 
@@ -465,7 +466,7 @@ export function DashboardSidebar({
             className="fixed inset-0 bg-black/75 backdrop-blur-sm"
             onClick={onCloseMobile}
           />
-          <aside className="relative z-10 w-64 max-w-[82vw] h-full shadow-2xl">
+          <aside className="relative z-10 flex h-dvh w-64 max-w-[82vw] flex-col overflow-hidden shadow-2xl">
             {sidebarContent}
           </aside>
         </div>
