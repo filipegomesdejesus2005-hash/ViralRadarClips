@@ -323,6 +323,9 @@ function createApp(deps = {}) {
   // 1. TWITCH OAUTH & FEED DE SEGUIDOS (INALTERADO + LIVESTREAMS)
   // ==========================================
   app.get('/auth/twitch', (req, res) => {
+    if (!CLIENT_ID || !CLIENT_SECRET) {
+      return res.redirect('/?auth_error=not_configured');
+    }
     const scope = 'user:read:follows';
     const redirectUri = resolveTwitchRedirectUri(req);
     const authUrl = `https://id.twitch.tv/oauth2/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scope}`;
