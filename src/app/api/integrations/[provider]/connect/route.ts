@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getProviderAdapter } from '@/lib/integrations/providers';
 import {
+  createBrowserSessionUser,
   generateOAuthState,
   generatePkcePair,
   getAppBaseUrl,
@@ -25,10 +26,6 @@ export async function GET(
   if (provider === 'instagram') {
     return NextResponse.redirect(`${baseUrl}/api/auth/instagram`);
   }
-  const user = getAuthenticatedUser(req);
-  if (!user) {
-    return NextResponse.redirect(`${baseUrl}/?error=auth_required`);
-  }
 
   const adapter = getProviderAdapter(provider);
   const cfg = adapter.isConfigured();
@@ -52,6 +49,8 @@ export async function GET(
   });
 
   const res = NextResponse.redirect(authUrl);
+  const user = getAuthenticatedUser(req) || createBrowserSessionUser(res);
+
   setOAuthStateCookie(res, {
     state,
     provider,

@@ -5,6 +5,7 @@ import type { SocialProvider } from './types';
 const APP_COOKIE_NAME = 'radar_app_sid';
 const KICK_COOKIE_NAME = 'radar_kick_sid';
 const IG_UID_COOKIE_NAME = 'vr_ig_uid';
+const BROWSER_UID_COOKIE_NAME = 'vr_browser_uid';
 const OAUTH_STATE_TTL_SECONDS = 10 * 60; // 10 minutes
 
 export interface AuthenticatedUser {
@@ -129,7 +130,35 @@ export function getAuthenticatedUser(req: NextRequest): AuthenticatedUser | null
     }
   }
 
+  const browserUidCookie = req.cookies.get(BROWSER_UID_COOKIE_NAME)?.value;
+  if (browserUidCookie) {
+    const verifiedBrowserUid = verifySignedValue(browserUidCookie);
+    if (verifiedBrowserUid) {
+      return {
+        userId: safeId(`web:${verifiedBrowserUid}`),
+        provider: 'web'
+      };
+    }
+  }
+
   return null;
+}
+
+export function createBrowserSessionUser(res: NextResponse): AuthenticatedUser {
+  const rawId = crypto.randomBytes(16).toString('hex');
+  res.cookies.set({
+    name: BROWSER_UID_COOKIE_NAME,
+    value: signValue(rawId),
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production' || process.env.VERCEL === '1',
+    path: '/',
+    maxAge: 90 * 24 * 60 * 60
+  });
+  return {
+    userId: safeId(`web:${rawId}`),
+    provider: 'web'
+  };
 }
 
 export function getAppBaseUrl(req?: NextRequest): string {

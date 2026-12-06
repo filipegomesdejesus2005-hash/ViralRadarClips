@@ -26,7 +26,7 @@ import { InstagramPublishModal } from './InstagramPublishModal';
 import { IntegrationsPanel } from './IntegrationsPanel';
 import { SocialPublishModal } from './SocialPublishModal';
 import { KickFollowsSyncModal } from './KickFollowsSyncModal';
-import type { ProviderConfigStatus } from '@/lib/integrations/types';
+import type { ProviderConfigStatus, SocialProvider } from '@/lib/integrations/types';
 
 interface ActiveSearchState {
   username: string;
@@ -124,6 +124,7 @@ export function DashboardClient() {
     message: string;
   } | null>(null);
   const [socialPublishClip, setSocialPublishClip] = useState<{
+    provider: SocialProvider;
     title: string;
     videoUrl: string;
     previewUrl: string;
@@ -863,29 +864,32 @@ export function DashboardClient() {
                 const found = displayedClips.find((c) => c.id === id);
                 setEditorClip({ id, platform, title: found?.title });
               }}
-              onPublishSocial={(clip) => {
+              onSendToTikTok={(clip) => {
                 const qs = `platform=${encodeURIComponent(clip.platform)}`;
                 const encodedId = encodeURIComponent(clip.id);
                 setSocialPublishClip({
+                  provider: 'tiktok',
                   title: clip.title,
                   videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
                   previewUrl: `/api/stream-mp4/${encodedId}?${qs}`,
                   durationSeconds: clip.duration || null
                 });
               }}
-              onSendToTikTok={(clip) => {
-                const qs = `platform=${encodeURIComponent(clip.platform)}`;
-                const encodedId = encodeURIComponent(clip.id);
-                setTiktokClip({
-                  title: clip.title,
-                  videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
-                  previewUrl: `/api/stream-mp4/${encodedId}?${qs}`
-                });
-              }}
               onSendToInstagram={(clip) => {
                 const qs = `platform=${encodeURIComponent(clip.platform)}`;
                 const encodedId = encodeURIComponent(clip.id);
                 setInstagramClip({
+                  title: clip.title,
+                  videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
+                  previewUrl: `/api/stream-mp4/${encodedId}?${qs}`,
+                  durationSeconds: clip.duration || null
+                });
+              }}
+              onSendToYouTube={(clip) => {
+                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const encodedId = encodeURIComponent(clip.id);
+                setSocialPublishClip({
+                  provider: 'youtube',
                   title: clip.title,
                   videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
                   previewUrl: `/api/stream-mp4/${encodedId}?${qs}`,
@@ -977,11 +981,13 @@ export function DashboardClient() {
         onConnectionChanged={() => void fetchSocialProviders()}
       />
 
-      {/* Modal Multi-Plataforma Nativo (TikTok, YouTube Shorts, Instagram Reels) */}
+      {/* Modal Individual por Plataforma (TikTok ou YouTube Shorts) */}
       <SocialPublishModal
         isOpen={Boolean(socialPublishClip)}
         onClose={() => setSocialPublishClip(null)}
         providers={socialProviders}
+        targetProvider={socialPublishClip?.provider || null}
+        onRefreshProviders={() => void fetchSocialProviders()}
         onOpenIntegrations={() => {
           setSocialPublishClip(null);
           setActiveSearch(null);

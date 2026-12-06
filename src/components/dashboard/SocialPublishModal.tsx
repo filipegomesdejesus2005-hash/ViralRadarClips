@@ -10,6 +10,7 @@ import {
   Link2,
   Loader2,
   Send,
+  Unlink,
   X
 } from 'lucide-react';
 import { SiInstagram, SiTiktok, SiYoutube } from 'react-icons/si';
@@ -26,7 +27,10 @@ export interface SocialPublishModalProps {
   isOpen: boolean;
   onClose: () => void;
   providers: ProviderConfigStatus[];
+  /** Quando informado, abre o modal exclusivamente para uma única plataforma (ex.: 'tiktok' ou 'youtube') */
+  targetProvider?: SocialProvider | null;
   onOpenIntegrations: () => void;
+  onRefreshProviders?: () => void;
   videoBlob?: Blob | null;
   videoUrl?: string;
   previewUrl?: string;
@@ -46,12 +50,51 @@ const PROVIDER_LABEL: Record<SocialProvider, string> = {
   instagram: 'Instagram Reels'
 };
 
+const PROVIDER_THEME: Record<
+  SocialProvider,
+  {
+    headerBadge: string;
+    subtitle: string;
+    submitBtn: string;
+    defaultTags: string;
+    quickTags: string[];
+    connectHref: string;
+  }
+> = {
+  tiktok: {
+    headerBadge: 'bg-gradient-to-r from-[#ff0050] to-[#00f2ea] text-zinc-950',
+    subtitle: 'TikTok Content Posting API v2 · OAuth 2.0',
+    submitBtn:
+      'bg-gradient-to-r from-[#ff0050] to-[#00f2ea] text-zinc-950 font-bold hover:opacity-90',
+    defaultTags: '#tiktok #clips #gaming #viral',
+    quickTags: ['#tiktok', '#clips', '#gaming', '#fyp', '#viral'],
+    connectHref: '/api/integrations/tiktok/connect'
+  },
+  youtube: {
+    headerBadge: 'bg-red-600 text-white',
+    subtitle: 'YouTube Data API v3 · Shorts OAuth 2.0',
+    submitBtn: 'bg-red-600 text-white font-bold hover:bg-red-500',
+    defaultTags: '#Shorts #clips #gaming #viral',
+    quickTags: ['#Shorts', '#clips', '#gaming', '#live', '#viral'],
+    connectHref: '/api/integrations/youtube/connect'
+  },
+  instagram: {
+    headerBadge: 'bg-gradient-to-tr from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white',
+    subtitle: 'Meta Graph API v21.0 · Unified Login',
+    submitBtn:
+      'bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white font-bold hover:opacity-95',
+    defaultTags: '#reels #clips #gaming #viral',
+    quickTags: ['#reels', '#clips', '#gaming', '#fyp', '#viral'],
+    connectHref: '/api/auth/instagram'
+  }
+};
+
 const STATUS_BADGE: Record<
   PublishTargetState,
   { label: string; className: string; icon: React.ReactNode }
 > = {
   pending: {
-    label: 'Pendente',
+    label: 'Na fila',
     className: 'border-zinc-700 bg-zinc-800/80 text-zinc-300',
     icon: <Clock className="h-3.5 w-3.5" />
   },
@@ -76,13 +119,20 @@ export function SocialPublishModal({
   isOpen,
   onClose,
   providers,
+  targetProvider = null,
   onOpenIntegrations,
+  onRefreshProviders,
   videoBlob = null,
   videoUrl,
   previewUrl,
   defaultTitle = '',
   durationSeconds = null
 }: SocialPublishModalProps) {
+  const singleConfig = useMemo(
+    () => (targetProvider ? providers.find((p) => p.provider === targetProvider) || null : null),
+    [providers, targetProvider]
+  );
+
   const connectedProviders = useMemo(
     () => providers.filter((p) => Boolean(p.account)),
     [providers]
@@ -97,6 +147,7 @@ export function SocialPublishModal({
   >('PUBLIC_TO_EVERYONE');
   const [youtubePrivacy, setYoutubePrivacy] = useState<'public' | 'unlisted' | 'private'>('public');
   const [instagramShareToFeed, setInstagramShareToFeed] = useState(true);
+  const [disconnecting, setDisconnecting] = useState(false);
 
   const [phase, setPhase] = useState<'idle' | 'staging' | 'tracking'>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -115,14 +166,19 @@ export function SocialPublishModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setSelected(connectedProviders.map((p) => p.provider));
+    if (targetProvider) {
+      setSelected([targetProvider]);
+      setHashtags(PROVIDER_THEME[targetProvider].defaultTags);
+    } else {
+      setSelected(connectedProviders.length > 0 ? [connectedProviders[0].provider] : []);
+      setHashtags('#clips #gaming #viral');
+    }
     setTitle(defaultTitle.slice(0, 100));
     setCaption(defaultTitle);
-    setHashtags('#clips #gaming #viral');
     setPhase('idle');
     setError(null);
     setJob(null);
-  }, [isOpen, defaultTitle, connectedProviders]);
+  }, [isOpen, defaultTitle, targetProvider, connectedProviders]);
 
   // Poll job status while pending or publishing
   useEffect(() => {
@@ -157,42 +213,70 @@ export function SocialPublishModal({
 
   if (!isOpen) return null;
 
+  const activeProviders = targetProvider ? [targetProvider] : selected;
   const previewSrc = blobUrl || previewUrl || videoUrl || '';
   const hasVideo = Boolean(videoBlob || videoUrl);
+  const singleTheme = targetProvider ? PROVIDER_THEME[targetProvider] : null;
+  const singleAccount = singleConfig?.account || null;
+  const canSubmit = targetProvider
+    ? Boolean(singleAccount) && hasVideo && phase !== 'staging'
+    : connectedProviders.length > 0 && activeProviders.length > 0 && hasVideo && phase !== 'staging';
 
-  // Client-side pre-flight validation warnings
   const warnings: string[] = [];
   if (durationSeconds != null) {
-    if (selected.includes('instagram') && durationSeconds > 90) {
+    if (activeProviders.includes('instagram') && durationSeconds > 90) {
       warnings.push('Instagram Reels aceita até 90 segundos.');
     }
-    if (selected.includes('youtube') && durationSeconds > 180) {
+    if (activeProviders.includes('youtube') && durationSeconds > 180) {
       warnings.push('Vídeos acima de 3 minutos não entram como YouTube Shorts.');
     }
-    if (durationSeconds < 3) {
-      warnings.push('TikTok e Instagram exigem vídeos com no mínimo 3 segundos.');
+    if (durationSeconds > 0 && durationSeconds < 3) {
+      warnings.push('Vídeos curtos exigem no mínimo 3 segundos.');
     }
   }
-  if (!videoBlob && selected.length > 0) {
+  if (!videoBlob && hasVideo) {
     warnings.push(
-      'Dica: para melhor alcance em Shorts/Reels/TikTok, use o Editor Vertical 9:16 antes de publicar.'
+      'Dica: use o botão 9:16 do clipe se quiser enquadrar Webcam + Gameplay na vertical antes de postar.'
     );
   }
 
+  function toggleTag(tag: string) {
+    setHashtags((prev) => {
+      const list = prev.split(/\s+/).filter(Boolean);
+      const next = list.includes(tag) ? list.filter((t) => t !== tag) : [...list, tag];
+      return next.join(' ');
+    });
+  }
+
   function toggleProvider(provider: SocialProvider) {
+    if (targetProvider) return;
     setSelected((prev) =>
       prev.includes(provider) ? prev.filter((p) => p !== provider) : [...prev, provider]
     );
   }
 
+  async function handleDisconnectSingle() {
+    if (!targetProvider) return;
+    setDisconnecting(true);
+    try {
+      const res =
+        targetProvider === 'instagram'
+          ? await fetch('/api/auth/instagram/disconnect', { method: 'POST' })
+          : await fetch(`/api/integrations/${targetProvider}`, { method: 'DELETE' });
+      if (res.ok) {
+        onRefreshProviders?.();
+      }
+    } finally {
+      setDisconnecting(false);
+    }
+  }
+
   async function handlePublish() {
-    if (!hasVideo || selected.length === 0 || phase === 'staging') return;
+    if (!canSubmit) return;
     setError(null);
     setPhase('staging');
 
     try {
-      // 1. Stage video: upload direto do navegador para o Vercel Blob (sem limite de 4.5 MB),
-      // com fallback automático para multipart local quando Vercel Blob não estiver ativo.
       let stageRes: Response;
       if (videoBlob) {
         const ext = videoBlob.type.includes('webm') ? 'webm' : 'mp4';
@@ -253,18 +337,17 @@ export function SocialPublishModal({
         throw new Error(stageJson.error || 'Não foi possível preparar o vídeo para publicação.');
       }
 
-      // 2. Start async publish job
       const tagArray = hashtags.split(/\s+/).filter(Boolean);
       const metadata: PublishMetadataByProvider = {};
 
-      if (selected.includes('tiktok')) {
+      if (activeProviders.includes('tiktok')) {
         metadata.tiktok = {
           caption: caption.trim() || title.trim(),
           hashtags: tagArray,
           privacy: tiktokPrivacy
         };
       }
-      if (selected.includes('youtube')) {
+      if (activeProviders.includes('youtube')) {
         metadata.youtube = {
           title: (title.trim() || caption.trim() || 'Clipe Viral').slice(0, 100),
           description: `${caption.trim()}${tagArray.length ? `\n\n${tagArray.join(' ')}` : ''}`,
@@ -272,7 +355,7 @@ export function SocialPublishModal({
           privacy: youtubePrivacy
         };
       }
-      if (selected.includes('instagram')) {
+      if (activeProviders.includes('instagram')) {
         metadata.instagram = {
           caption: caption.trim() || title.trim(),
           hashtags: tagArray,
@@ -284,7 +367,7 @@ export function SocialPublishModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          providers: selected,
+          providers: activeProviders,
           stagedMediaId: stageJson.media.id,
           stagedMedia: stageJson.media,
           clipTitle: title.trim() || caption.trim() || 'Clipe Viral',
@@ -308,21 +391,37 @@ export function SocialPublishModal({
     }
   }
 
+  const tagTokens = hashtags.split(/\s+/).filter(Boolean);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#121216] text-zinc-100 shadow-2xl">
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && phase !== 'staging') onClose();
+      }}
+    >
+      <div className="relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#121216] text-zinc-100 shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#9146ff]/20 text-[#b78bff]">
-              <Send className="h-4 w-4" />
+            <span
+              className={cn(
+                'flex h-8 w-8 items-center justify-center rounded-lg shadow-sm',
+                singleTheme ? singleTheme.headerBadge : 'bg-[#9146ff]/20 text-[#b78bff]'
+              )}
+            >
+              {targetProvider ? PROVIDER_ICON[targetProvider] : <Send className="h-4 w-4" />}
             </span>
             <div>
               <h3 className="text-sm font-semibold text-zinc-100">
-                Publicar Clipe nas Redes Conectadas
+                {targetProvider
+                  ? `Publicar no ${PROVIDER_LABEL[targetProvider]}`
+                  : 'Publicar Clipe'}
               </h3>
-              <p className="text-xs text-zinc-400">
-                TikTok, YouTube Shorts e Instagram Reels via OAuth oficial
+              <p className="font-mono text-[11px] text-zinc-400">
+                {singleTheme ? singleTheme.subtitle : 'Selecione a conta de destino'}
               </p>
             </div>
           </div>
@@ -330,21 +429,24 @@ export function SocialPublishModal({
             type="button"
             onClick={onClose}
             disabled={phase === 'staging'}
-            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100 disabled:opacity-40"
+            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Body */}
-        <div className="grid grid-cols-1 gap-5 overflow-y-auto p-5 md:grid-cols-12">
+        <div className="grid grid-cols-1 gap-5 overflow-y-auto p-5 sm:grid-cols-[auto_1fr]">
           {/* Preview Column */}
-          <div className="space-y-3 md:col-span-4">
-            <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-black aspect-[9/16] max-h-[340px] mx-auto flex items-center justify-center">
+          <div className="flex flex-col items-center gap-2">
+            <div className="flex aspect-[9/16] max-h-72 items-center justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-black">
               {previewSrc ? (
                 <video
+                  key={previewSrc}
                   src={previewSrc}
                   controls
+                  loop
+                  muted
                   playsInline
                   className="h-full w-full object-contain"
                 />
@@ -352,35 +454,18 @@ export function SocialPublishModal({
                 <p className="px-4 text-center text-xs text-zinc-500">Preview indisponível</p>
               )}
             </div>
-            {durationSeconds != null && (
-              <p className="text-center font-mono text-[11px] text-zinc-400">
-                Duração estimada: {Math.round(durationSeconds)}s
-              </p>
-            )}
+            <span className="rounded border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-zinc-300">
+              {videoBlob
+                ? `9:16 MP4 · ${(videoBlob.size / (1024 * 1024)).toFixed(1)} MB`
+                : durationSeconds != null
+                  ? `Clipe · ${Math.round(durationSeconds)}s`
+                  : 'Clipe selecionado'}
+            </span>
           </div>
 
           {/* Form / Job Tracking Column */}
-          <div className="space-y-4 md:col-span-8">
-            {connectedProviders.length === 0 ? (
-              <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.08] p-4 text-sm text-amber-200">
-                <p className="font-semibold">Nenhuma conta social conectada ainda</p>
-                <p className="mt-1 text-xs text-amber-200/80">
-                  Conecte sua conta de TikTok, YouTube ou Instagram na aba Integrações para
-                  publicar clipes diretamente daqui.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenIntegrations();
-                  }}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
-                >
-                  <Link2 className="h-3.5 w-3.5" />
-                  Ir para Integrações
-                </button>
-              </div>
-            ) : phase === 'tracking' && job ? (
+          <div className="space-y-4">
+            {phase === 'tracking' && job ? (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -425,9 +510,9 @@ export function SocialPublishModal({
                             href={target.externalUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="mt-2 inline-flex items-center gap-1 text-xs text-purple-300 hover:text-purple-200"
+                            className="mt-2 inline-flex items-center gap-1 text-xs text-emerald-400 hover:underline"
                           >
-                            Ver publicação
+                            Abrir publicação no {PROVIDER_LABEL[target.provider]}
                             <ExternalLink className="h-3 w-3" />
                           </a>
                         )}
@@ -442,56 +527,126 @@ export function SocialPublishModal({
               </div>
             ) : (
               <>
-                {/* Account Selection */}
-                <div>
-                  <div className="mb-2 flex items-center justify-between">
-                    <label className="text-xs font-medium text-zinc-300">
-                      Contas de destino
-                    </label>
+                {/* Single-Platform Account Header OR Multi-Platform Selector */}
+                {targetProvider && singleTheme ? (
+                  singleAccount ? (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3.5 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {singleAccount.avatarUrl ? (
+                          <img
+                            src={singleAccount.avatarUrl}
+                            alt={singleAccount.displayName}
+                            className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-white/15"
+                          />
+                        ) : (
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-zinc-200">
+                            {PROVIDER_ICON[targetProvider]}
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-emerald-300">
+                            Conectado como {singleAccount.handle}
+                          </p>
+                          <p className="truncate text-[11px] text-zinc-400">
+                            {singleAccount.displayName}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleDisconnectSingle}
+                        disabled={disconnecting || phase === 'staging'}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-red-500/25 bg-red-500/10 px-2.5 py-1.5 text-[11px] font-medium text-red-300 transition hover:bg-red-500/20 disabled:opacity-50 cursor-pointer"
+                      >
+                        {disconnecting ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Unlink className="h-3 w-3" />
+                        )}
+                        Desconectar
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.08] p-3.5 text-xs text-zinc-200">
+                      <p className="font-semibold text-amber-200">
+                        Conecte sua conta do {PROVIDER_LABEL[targetProvider]}
+                      </p>
+                      <p className="mt-1 text-[11px] text-zinc-400">
+                        Autorize o acesso via OAuth 2.0 oficial para publicar apenas no{' '}
+                        {PROVIDER_LABEL[targetProvider]}.
+                      </p>
+                      {singleConfig && !singleConfig.configured && singleConfig.missingEnvVars.length > 0 && (
+                        <p className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 font-mono text-[10px] text-amber-200">
+                          Variáveis pendentes: {singleConfig.missingEnvVars.join(', ')}
+                        </p>
+                      )}
+                      <a
+                        href={singleTheme.connectHref}
+                        className={cn(
+                          'mt-3 inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs transition',
+                          singleTheme.submitBtn
+                        )}
+                      >
+                        <Link2 className="h-3.5 w-3.5" />
+                        Conectar {PROVIDER_LABEL[targetProvider]}
+                      </a>
+                    </div>
+                  )
+                ) : connectedProviders.length === 0 ? (
+                  <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.08] p-4 text-sm text-amber-200">
+                    <p className="font-semibold">Nenhuma conta social conectada ainda</p>
                     <button
                       type="button"
                       onClick={() => {
                         onClose();
                         onOpenIntegrations();
                       }}
-                      className="text-[11px] text-purple-300 hover:text-purple-200"
+                      className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
                     >
-                      Gerenciar contas
+                      <Link2 className="h-3.5 w-3.5" />
+                      Ir para Integrações
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    {connectedProviders.map((p) => {
-                      const active = selected.includes(p.provider);
-                      return (
-                        <button
-                          key={p.provider}
-                          type="button"
-                          onClick={() => toggleProvider(p.provider)}
-                          className={cn(
-                            'flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition',
-                            active
-                              ? 'border-purple-500/60 bg-purple-500/15 text-zinc-100'
-                              : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:bg-white/[0.04]'
-                          )}
-                        >
-                          {PROVIDER_ICON[p.provider]}
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-medium">{p.label}</p>
-                            <p className="truncate font-mono text-[10px] opacity-75">
-                              {p.account?.handle}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
+                ) : (
+                  <div>
+                    <label className="mb-2 block text-xs font-medium text-zinc-300">
+                      Conta de destino
+                    </label>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      {connectedProviders.map((p) => {
+                        const active = selected.includes(p.provider);
+                        return (
+                          <button
+                            key={p.provider}
+                            type="button"
+                            onClick={() => toggleProvider(p.provider)}
+                            className={cn(
+                              'flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition',
+                              active
+                                ? 'border-purple-500/60 bg-purple-500/15 text-zinc-100'
+                                : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:bg-white/[0.04]'
+                            )}
+                          >
+                            {PROVIDER_ICON[p.provider]}
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-medium">{p.label}</p>
+                              <p className="truncate font-mono text-[10px] opacity-75">
+                                {p.account?.handle}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* YouTube Title */}
-                {selected.includes('youtube') && (
+                {activeProviders.includes('youtube') && (
                   <div>
                     <label className="mb-1 flex items-center justify-between text-xs font-medium text-zinc-300">
-                      <span>Título (YouTube Shorts)</span>
+                      <span>Título do Short</span>
                       <span className="font-mono text-[10px] text-zinc-500">
                         {title.length}/100
                       </span>
@@ -502,7 +657,7 @@ export function SocialPublishModal({
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       placeholder="Jogada absurda ao vivo! #Shorts"
-                      className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b0f] px-3 py-2 text-xs text-zinc-100 outline-none focus:border-purple-500/60"
+                      className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b0f] px-3 py-2 text-xs text-zinc-100 outline-none focus:border-red-500/60"
                     />
                   </div>
                 )}
@@ -510,7 +665,9 @@ export function SocialPublishModal({
                 {/* Caption / Description */}
                 <div>
                   <label className="mb-1 flex items-center justify-between text-xs font-medium text-zinc-300">
-                    <span>Legenda / Descrição</span>
+                    <span>
+                      {targetProvider === 'youtube' ? 'Descrição do Short' : 'Legenda'}
+                    </span>
                     <span className="font-mono text-[10px] text-zinc-500">
                       {caption.length}/2200
                     </span>
@@ -534,58 +691,78 @@ export function SocialPublishModal({
                     type="text"
                     value={hashtags}
                     onChange={(e) => setHashtags(e.target.value)}
-                    placeholder="#twitch #kick #clips #viral"
+                    placeholder="#clips #gaming #viral"
                     className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b0f] px-3 py-2 font-mono text-xs text-zinc-200 outline-none focus:border-purple-500/60"
                   />
+                  {singleTheme && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {singleTheme.quickTags.map((tag) => {
+                        const active = tagTokens.includes(tag);
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => toggleTag(tag)}
+                            className={cn(
+                              'rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition cursor-pointer',
+                              active
+                                ? 'border-purple-400/50 bg-purple-500/15 text-purple-200'
+                                : 'border-white/[0.08] bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                            )}
+                          >
+                            {tag}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {/* Platform Specific Options */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {selected.includes('tiktok') && (
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-zinc-400">
-                        Privacidade TikTok
-                      </label>
-                      <select
-                        value={tiktokPrivacy}
-                        onChange={(e) =>
-                          setTiktokPrivacy(
-                            e.target.value as
-                              | 'PUBLIC_TO_EVERYONE'
-                              | 'MUTUAL_FOLLOW_FRIENDS'
-                              | 'SELF_ONLY'
-                          )
-                        }
-                        className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b0f] px-3 py-2 text-xs text-zinc-200 outline-none"
-                      >
-                        <option value="PUBLIC_TO_EVERYONE">Público</option>
-                        <option value="MUTUAL_FOLLOW_FRIENDS">Amigos</option>
-                        <option value="SELF_ONLY">Somente eu</option>
-                      </select>
-                    </div>
-                  )}
+                {activeProviders.includes('tiktok') && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                      Privacidade no TikTok
+                    </label>
+                    <select
+                      value={tiktokPrivacy}
+                      onChange={(e) =>
+                        setTiktokPrivacy(
+                          e.target.value as
+                            | 'PUBLIC_TO_EVERYONE'
+                            | 'MUTUAL_FOLLOW_FRIENDS'
+                            | 'SELF_ONLY'
+                        )
+                      }
+                      className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b0f] px-3 py-2 text-xs text-zinc-200 outline-none"
+                    >
+                      <option value="PUBLIC_TO_EVERYONE">Público</option>
+                      <option value="MUTUAL_FOLLOW_FRIENDS">Amigos</option>
+                      <option value="SELF_ONLY">Somente eu (Privado)</option>
+                    </select>
+                  </div>
+                )}
 
-                  {selected.includes('youtube') && (
-                    <div>
-                      <label className="mb-1 block text-[11px] font-medium text-zinc-400">
-                        Visibilidade YouTube
-                      </label>
-                      <select
-                        value={youtubePrivacy}
-                        onChange={(e) =>
-                          setYoutubePrivacy(e.target.value as 'public' | 'unlisted' | 'private')
-                        }
-                        className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b0f] px-3 py-2 text-xs text-zinc-200 outline-none"
-                      >
-                        <option value="public">Público</option>
-                        <option value="unlisted">Não listado</option>
-                        <option value="private">Privado</option>
-                      </select>
-                    </div>
-                  )}
-                </div>
+                {activeProviders.includes('youtube') && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-zinc-400">
+                      Visibilidade no YouTube Shorts
+                    </label>
+                    <select
+                      value={youtubePrivacy}
+                      onChange={(e) =>
+                        setYoutubePrivacy(e.target.value as 'public' | 'unlisted' | 'private')
+                      }
+                      className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b0f] px-3 py-2 text-xs text-zinc-200 outline-none"
+                    >
+                      <option value="public">Público</option>
+                      <option value="unlisted">Não listado</option>
+                      <option value="private">Privado</option>
+                    </select>
+                  </div>
+                )}
 
-                {selected.includes('instagram') && (
+                {activeProviders.includes('instagram') && (
                   <label className="flex items-center gap-2 text-xs text-zinc-300">
                     <input
                       type="checkbox"
@@ -613,43 +790,38 @@ export function SocialPublishModal({
                     <span>{error}</span>
                   </div>
                 )}
+
+                {/* Submit Button inside right column (matching InstagramPublishModal) */}
+                <button
+                  type="button"
+                  onClick={handlePublish}
+                  disabled={!canSubmit}
+                  className={cn(
+                    'inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl text-xs transition disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer',
+                    singleTheme
+                      ? singleTheme.submitBtn
+                      : 'bg-gradient-to-r from-[#9146ff] to-[#6d28d9] font-semibold text-white hover:brightness-110'
+                  )}
+                >
+                  {phase === 'staging' ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Preparando e enviando MP4...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-3.5 w-3.5" />
+                      {targetProvider
+                        ? `Publicar no ${PROVIDER_LABEL[targetProvider]}`
+                        : `Publicar em ${activeProviders.length} ${
+                            activeProviders.length === 1 ? 'conta' : 'contas'
+                          }`}
+                    </>
+                  )}
+                </button>
               </>
             )}
           </div>
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] px-5 py-3.5">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={phase === 'staging'}
-            className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.06] disabled:opacity-40"
-          >
-            {phase === 'tracking' ? 'Fechar' : 'Cancelar'}
-          </button>
-
-          {connectedProviders.length > 0 && phase !== 'tracking' && (
-            <button
-              type="button"
-              onClick={handlePublish}
-              disabled={!hasVideo || selected.length === 0 || phase === 'staging'}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#9146ff] to-[#6d28d9] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(145,70,255,0.35)] transition hover:brightness-110 disabled:opacity-40"
-            >
-              {phase === 'staging' ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Preparando vídeo MP4...
-                </>
-              ) : (
-                <>
-                  <Send className="h-3.5 w-3.5" />
-                  Publicar em {selected.length}{' '}
-                  {selected.length === 1 ? 'conta' : 'contas'}
-                </>
-              )}
-            </button>
-          )}
         </div>
       </div>
     </div>

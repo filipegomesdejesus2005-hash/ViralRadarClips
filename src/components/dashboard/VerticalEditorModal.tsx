@@ -7,8 +7,8 @@ import { DirectPublishModal } from '@/components/treg/DirectPublishModal';
 import { TikTokPublishModal } from '@/components/treg/TikTokPublishModal';
 import { InstagramPublishModal } from './InstagramPublishModal';
 import { SocialPublishModal } from './SocialPublishModal';
-import type { ProviderConfigStatus } from '@/lib/integrations/types';
-import { SiInstagram, SiTiktok } from 'react-icons/si';
+import type { ProviderConfigStatus, SocialProvider } from '@/lib/integrations/types';
+import { SiInstagram, SiTiktok, SiYoutube } from 'react-icons/si';
 
 interface CropRect {
   x: number;
@@ -125,7 +125,7 @@ export function VerticalEditorModal({
   const [exportedBlob, setExportedBlob] = useState<Blob | null>(null);
   const [tiktokModalOpen, setTiktokModalOpen] = useState(false);
   const [instagramModalOpen, setInstagramModalOpen] = useState(false);
-  const [socialModalOpen, setSocialModalOpen] = useState(false);
+  const [socialTargetProvider, setSocialTargetProvider] = useState<SocialProvider | null>(null);
 
   const camRectRef = useRef(camRect);
   const gameRectRef = useRef(gameRect);
@@ -293,6 +293,7 @@ export function VerticalEditorModal({
     setExportedBlob(null);
     setTiktokModalOpen(false);
     setInstagramModalOpen(false);
+    setSocialTargetProvider(null);
 
     const video = videoRef.current;
     if (!video) return;
@@ -561,13 +562,13 @@ export function VerticalEditorModal({
 
   async function handleSendToTikTok() {
     if (exportedBlob) {
-      setTiktokModalOpen(true);
+      setSocialTargetProvider('tiktok');
       return;
     }
     const blob = await renderVerticalBlob();
     if (blob) {
       setExportStatus('✅ Vídeo 9:16 renderizado! Revise e publique no TikTok.');
-      setTiktokModalOpen(true);
+      setSocialTargetProvider('tiktok');
     }
   }
 
@@ -583,15 +584,15 @@ export function VerticalEditorModal({
     }
   }
 
-  async function handleOpenSocialPublish() {
+  async function handleSendToYouTube() {
     if (exportedBlob) {
-      setSocialModalOpen(true);
+      setSocialTargetProvider('youtube');
       return;
     }
     const blob = await renderVerticalBlob();
     if (blob) {
-      setExportStatus('✅ Vídeo 9:16 renderizado! Escolha as contas para publicar.');
-      setSocialModalOpen(true);
+      setExportStatus('✅ Vídeo 9:16 renderizado! Revise e publique no YouTube Shorts.');
+      setSocialTargetProvider('youtube');
     }
   }
 
@@ -817,11 +818,26 @@ export function VerticalEditorModal({
               <button
                 type="button"
                 disabled={isExporting || !isVideoReady}
+                onClick={handleSendToTikTok}
+                title={
+                  exportedBlob
+                    ? 'Publicar o vídeo 9:16 já renderizado apenas no TikTok'
+                    : 'Renderiza o 9:16 e abre a publicação apenas no TikTok'
+                }
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#ff0050] to-[#00f2ea] py-2.5 text-xs font-bold text-zinc-950 shadow-[0_6px_20px_rgba(0,242,234,0.22)] hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
+              >
+                <SiTiktok className="h-3.5 w-3.5" />
+                Publicar no TikTok
+              </button>
+
+              <button
+                type="button"
+                disabled={isExporting || !isVideoReady}
                 onClick={handleSendToInstagram}
                 title={
                   exportedBlob
-                    ? 'Publicar o vídeo 9:16 já renderizado no Instagram Reels'
-                    : 'Renderiza o 9:16 e abre a publicação no Instagram Reels'
+                    ? 'Publicar o vídeo 9:16 já renderizado apenas no Instagram Reels'
+                    : 'Renderiza o 9:16 e abre a publicação apenas no Instagram Reels'
                 }
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] py-2.5 text-xs font-bold text-white shadow-[0_6px_20px_rgba(221,42,123,0.3)] hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
               >
@@ -832,35 +848,17 @@ export function VerticalEditorModal({
               <button
                 type="button"
                 disabled={isExporting || !isVideoReady}
-                onClick={handleOpenSocialPublish}
-                title="Publicar 9:16 nas suas contas conectadas de TikTok, YouTube Shorts e Instagram Reels"
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#9146ff] to-[#6d28d9] py-2.5 text-xs font-bold text-white shadow-[0_6px_20px_rgba(145,70,255,0.35)] hover:brightness-110 transition disabled:opacity-50 cursor-pointer"
+                onClick={handleSendToYouTube}
+                title={
+                  exportedBlob
+                    ? 'Publicar o vídeo 9:16 já renderizado apenas no YouTube Shorts'
+                    : 'Renderiza o 9:16 e abre a publicação apenas no YouTube Shorts'
+                }
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 py-2.5 text-xs font-bold text-white shadow-[0_6px_20px_rgba(220,38,38,0.3)] hover:bg-red-500 transition disabled:opacity-50 cursor-pointer"
               >
-                <Send className="h-3.5 w-3.5" />
-                Publicar (TikTok / Shorts / Reels)
+                <SiYoutube className="h-3.5 w-3.5" />
+                Publicar no YouTube Shorts
               </button>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={isExporting || !isVideoReady}
-                  onClick={handleSendToTikTok}
-                  title={exportedBlob ? 'Publicar o vídeo 9:16 já renderizado' : 'Renderiza o 9:16 e abre a publicação'}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 transition disabled:opacity-50 cursor-pointer"
-                >
-                  <SiTiktok className="h-3.5 w-3.5" />
-                  Enviar para o TikTok
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPublishModalOpen(true)}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#9146ff]/45 bg-[#9146ff]/15 py-2.5 text-xs font-bold text-[#e9d5ff] hover:bg-[#9146ff]/25 transition cursor-pointer"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  Publicar Direto
-                </button>
-              </div>
             </div>
 
             {exportStatus && (
@@ -897,11 +895,13 @@ export function VerticalEditorModal({
       />
 
       <SocialPublishModal
-        isOpen={socialModalOpen}
-        onClose={() => setSocialModalOpen(false)}
+        isOpen={Boolean(socialTargetProvider)}
+        onClose={() => setSocialTargetProvider(null)}
         providers={socialProviders}
+        targetProvider={socialTargetProvider}
+        onRefreshProviders={onRefreshIntegrations}
         onOpenIntegrations={() => {
-          setSocialModalOpen(false);
+          setSocialTargetProvider(null);
           onClose();
           onOpenIntegrations?.();
         }}
