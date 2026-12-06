@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
   }
 
   const store = getSocialIntegrationsStore();
-  const jobs = store.listUserJobs(user.userId, 20);
+  const jobs = await store.listUserJobsPersisted(user.userId, 20);
   return NextResponse.json({ jobs });
 }
 
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Sessão não autenticada.' }, { status: 401 });
   }
 
-  getSocialIntegrationsStore().hydrateFromRequestCookie(req, user.userId);
+  await getSocialIntegrationsStore().hydrateUser(req, user.userId);
 
   const body = (await req.json().catch(() => ({}))) as {
     providers?: string[];

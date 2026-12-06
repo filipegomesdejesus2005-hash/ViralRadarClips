@@ -122,7 +122,7 @@ export function KickFollowsSyncModal({
   }
 
   async function handleSyncFromTwitch() {
-    if (!twitchToken) {
+    if (!twitchConnected && !twitchToken) {
       setError('Conecte sua conta da Twitch na barra lateral primeiro.');
       return;
     }
@@ -130,12 +130,15 @@ export function KickFollowsSyncModal({
     setError(null);
     setSuccess(null);
     try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json'
+      };
+      if (twitchToken && twitchToken !== 'cookie') {
+        headers.Authorization = `Bearer ${twitchToken}`;
+      }
       const res = await fetch('/api/kick/follows/sync-from-twitch', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${twitchToken}`
-        }
+        headers
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

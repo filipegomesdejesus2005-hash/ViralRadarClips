@@ -62,8 +62,9 @@ function createApp(deps = {}) {
 
   const APP_COOKIE_NAME = 'radar_app_sid';
 
-  app.use((req, _res, next) => {
+  app.use(async (req, _res, next) => {
     kickSessionStore.hydrateFromRequest(req);
+    await kickSessionStore.syncRequestFromDb(req);
     next();
   });
 
@@ -322,21 +323,84 @@ function createApp(deps = {}) {
   // ==========================================
   // 1. TWITCH OAUTH & FEED DE SEGUIDOS (INALTERADO + LIVESTREAMS)
   // ==========================================
+  async function resolveActiveTwitchToken(req, res) {
+    const authHeader = req.headers?.authorization || '';
+    const bearer = authHeader.replace(/^Bearer\s+/i, '').trim();
+    if (bearer && bearer !== 'cookie') {
+      return bearer;
+    }
+
+    const sid = kickSessionStore.getSidFromRequest(req);
+    if (!sid) return '';
+    const twSess = kickSessionStore.getTwitchSession(sid);
+    if (!twSess?.accessToken) return '';
+
+    // Renova automaticamente caso faltem menos de 2 min para expirar e exista refreshToken
+    if (
+      twSess.expiresAt &&
+      Date.now() > twSess.expiresAt - 120000 &&
+      twSess.refreshToken &&
+      CLIENT_ID &&
+      CLIENT_SECRET
+    ) {
+      try {
+        const refreshBody = new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: twSess.refreshToken,
+          client_id: CLIENT_ID,
+          client_secret: CLIENT_SECRET
+        });
+        const r = await fetchImpl('https://id.twitch.tv/oauth2/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: refreshBody.toString()
+        });
+        if (r.ok) {
+          const data = await r.json();
+          if (data?.access_token) {
+            const updated = {
+              ...twSess,
+              accessToken: data.access_token,
+              refreshToken: data.refresh_token || twSess.refreshToken,
+              expiresAt: data.expires_in ? Date.now() + Number(data.expires_in) * 1000 : twSess.expiresAt
+            };
+            kickSessionStore.setTwitchSession(sid, updated);
+            kickSessionStore.setTwitchSessionCookie(res, updated, req);
+            await kickSessionStore.flushDb();
+            return updated.accessToken;
+          }
+        }
+      } catch {
+        // fallback to current token
+      }
+    }
+
+    return twSess.accessToken;
+  }
+
   app.get('/auth/twitch', (req, res) => {
     if (!CLIENT_ID || !CLIENT_SECRET) {
       return res.redirect('/?auth_error=not_configured');
     }
+    kickSessionStore.ensureSid(req, res);
+    const state = crypto.randomBytes(24).toString('base64url');
+    kickSessionStore.setTwitchOauthStateCookie(res, state, req);
     const scope = 'user:read:follows';
     const redirectUri = resolveTwitchRedirectUri(req);
-    const authUrl = `https://id.twitch.tv/oauth2/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scope}`;
+    const authUrl = `https://id.twitch.tv/oauth2/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scope}&state=${encodeURIComponent(state)}`;
     res.redirect(authUrl);
   });
 
   app.get('/auth/callback', async (req, res) => {
-    const { code, error } = req.query;
+    const { code, error, state } = req.query;
 
     if (error || !code) {
       return res.redirect('/?auth_error=access_denied');
+    }
+
+    const expectedState = kickSessionStore.consumeTwitchOauthState(req, res);
+    if (expectedState && (!state || String(state) !== expectedState)) {
+      return res.redirect('/?auth_error=invalid_state');
     }
 
     try {
@@ -349,12 +413,77 @@ function createApp(deps = {}) {
         throw new Error('Não foi possível obter o token do usuário.');
       }
 
-      setAppAuthCookie(res, { provider: 'twitch', createdAt: Date.now() }, req);
-      res.redirect(`/dashboard?token=${tokenData.access_token}`);
+      let twitchUser = null;
+      try {
+        const uRes = await fetchImpl('https://api.twitch.tv/helix/users', {
+          headers: {
+            'Client-ID': CLIENT_ID,
+            Authorization: `Bearer ${tokenData.access_token}`
+          }
+        });
+        if (uRes.ok) {
+          const uJson = await uRes.json();
+          twitchUser = uJson.data?.[0] || null;
+        }
+      } catch {
+        // user profile will still be fetched on /api/followed-feed
+      }
+
+      const sid = kickSessionStore.ensureSid(req, res);
+      const twPayload = {
+        accessToken: tokenData.access_token,
+        refreshToken: tokenData.refresh_token || null,
+        expiresAt: tokenData.expires_in ? Date.now() + Number(tokenData.expires_in) * 1000 : null,
+        user: twitchUser
+          ? {
+              id: twitchUser.id,
+              login: twitchUser.login,
+              display_name: twitchUser.display_name,
+              profile_image_url: twitchUser.profile_image_url
+            }
+          : null
+      };
+      kickSessionStore.setTwitchSession(sid, twPayload);
+      kickSessionStore.setTwitchSessionCookie(res, twPayload, req);
+      await kickSessionStore.flushDb();
+
+      setAppAuthCookie(
+        res,
+        {
+          provider: 'twitch',
+          userId: twitchUser?.id || undefined,
+          username: twitchUser?.display_name || undefined,
+          createdAt: Date.now()
+        },
+        req
+      );
+      res.redirect('/dashboard?twitch_connected=1');
     } catch (err) {
       console.error(err);
       res.redirect('/?auth_error=token_failed');
     }
+  });
+
+  app.post('/api/twitch/logout', async (req, res) => {
+    const sid = kickSessionStore.getSidFromRequest(req);
+    if (sid) {
+      const twSess = kickSessionStore.getTwitchSession(sid);
+      if (twSess?.accessToken && CLIENT_ID) {
+        const revokeBody = new URLSearchParams({
+          client_id: CLIENT_ID,
+          token: twSess.accessToken
+        });
+        await fetchImpl('https://id.twitch.tv/oauth2/revoke', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: revokeBody.toString()
+        }).catch(() => {});
+      }
+      kickSessionStore.deleteTwitchSession(sid);
+      await kickSessionStore.flushDb();
+    }
+    kickSessionStore.clearTwitchSessionCookie(res);
+    return res.json({ ok: true });
   });
 
   // ==========================================
@@ -364,13 +493,15 @@ function createApp(deps = {}) {
     const appSess = getAppAuthSession(req);
     const kickSid = kickSessionStore.getSidFromRequest(req);
     const kickSess = kickSid ? kickSessionStore.getSession(kickSid) : null;
-    const authenticated = Boolean(appSess || kickSess);
+    const twitchSess = kickSid ? kickSessionStore.getTwitchSession(kickSid) : null;
+    const authenticated = Boolean(appSess || kickSess || twitchSess);
 
     return res.json({
       authenticated,
-      provider: appSess?.provider || (kickSess ? 'kick' : null),
+      provider: appSess?.provider || (kickSess ? 'kick' : twitchSess ? 'twitch' : null),
       quickUser: appSess?.username || null,
-      kickAuthenticated: Boolean(kickSess)
+      kickAuthenticated: Boolean(kickSess),
+      twitchAuthenticated: Boolean(twitchSess)
     });
   });
 
@@ -422,19 +553,21 @@ function createApp(deps = {}) {
         await kickOfficialApi.revokeToken(sess.refreshToken, 'refresh_token');
       }
       kickSessionStore.deleteSession(kickSid);
+      kickSessionStore.deleteTwitchSession(kickSid);
+      await kickSessionStore.flushDb();
     }
     kickSessionStore.clearSessionCookie(res);
+    kickSessionStore.clearTwitchSessionCookie(res);
     clearAppAuthCookie(res);
     return res.json({ ok: true, redirectTo: '/' });
   });
 
   app.get('/api/followed-feed', async (req, res) => {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
+    const userToken = await resolveActiveTwitchToken(req, res);
+    if (!userToken) {
       return res.status(401).json({ error: 'Token do usuário não fornecido.' });
     }
 
-    const userToken = authHeader.replace('Bearer ', '');
     const days = parseInt(req.query.days, 10) || 1;
     const sortBy = req.query.sort || 'velocity';
 
@@ -1026,8 +1159,8 @@ function createApp(deps = {}) {
   // Espelha automaticamente na Kick todos os canais que o usuário já segue na Twitch e que existem na Kick
   app.post('/api/kick/follows/sync-from-twitch', async (req, res) => {
     try {
-      const authHeader = req.headers.authorization || '';
-      const twitchToken = authHeader.replace(/^Bearer\s+/i, '').trim() || String(req.body?.twitchToken || '').trim();
+      const twitchToken =
+        (await resolveActiveTwitchToken(req, res)) || String(req.body?.twitchToken || '').trim();
       if (!twitchToken) {
         return res.status(401).json({ error: 'Conecte sua conta da Twitch primeiro para espelhar os canais.' });
       }

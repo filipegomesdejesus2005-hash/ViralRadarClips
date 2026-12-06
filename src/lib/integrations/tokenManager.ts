@@ -32,12 +32,12 @@ export async function ensureFreshAccountToken(
   const adapter = getProviderAdapter(provider);
   const refreshed = await adapter.refreshAccessToken(account);
   const updated =
-    store.updateAccountTokens(userId, provider, {
+    (await store.updateAccountTokensPersisted(userId, provider, {
       accessToken: refreshed.accessToken,
       refreshToken: refreshed.refreshToken,
       expiresAt: refreshed.expiresAt,
       scopes: refreshed.scopes
-    }) || account;
+    })) || account;
 
   return { account: updated, accessToken: updated.accessToken };
 }

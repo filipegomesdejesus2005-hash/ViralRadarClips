@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   }
 
   const store = getSocialIntegrationsStore();
-  store.hydrateFromRequestCookie(req, user.userId);
+  await store.hydrateUser(req, user.userId);
   const userAccounts = store.listUserAccounts(user.userId);
   const byProvider = new Map(userAccounts.map((acc) => [acc.provider, acc]));
 

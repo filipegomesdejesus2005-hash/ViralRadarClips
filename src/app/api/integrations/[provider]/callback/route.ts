@@ -68,9 +68,9 @@ export async function GET(
 
     const profile = await adapter.fetchProfile(tokenBundle.accessToken, tokenBundle);
     const store = getSocialIntegrationsStore();
-    store.hydrateFromRequestCookie(req, user.userId);
+    await store.hydrateUser(req, user.userId);
 
-    store.upsertAccount({
+    await store.upsertAccountPersisted({
       userId: user.userId,
       provider,
       providerAccountId: profile.providerAccountId,

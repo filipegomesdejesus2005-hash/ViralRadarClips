@@ -273,19 +273,25 @@ export function DashboardClient() {
 
   const fetchTwitchFollowed = useCallback(
     async (tokenOverride?: string | null, targetDays = days, targetSort = sortBy) => {
-      const activeToken = tokenOverride ?? twitchToken;
-      if (!activeToken) {
-        setTwitchUser(null);
-        setTwitchChannels([]);
-        setTwitchLivestreams([]);
-        setTwitchClips([]);
-        return;
-      }
+      const activeToken = tokenOverride !== undefined ? tokenOverride : twitchToken;
 
       try {
+        const headers: Record<string, string> = {};
+        if (activeToken && activeToken !== 'cookie') {
+          headers.Authorization = `Bearer ${activeToken}`;
+        }
         const res = await fetch(`/api/followed-feed?days=${targetDays}&sort=${targetSort}`, {
-          headers: { Authorization: `Bearer ${activeToken}` }
+          headers
         });
+        if (res.status === 401) {
+          localStorage.removeItem('twitch_user_token');
+          setTwitchToken(null);
+          setTwitchUser(null);
+          setTwitchChannels([]);
+          setTwitchLivestreams([]);
+          setTwitchClips([]);
+          return;
+        }
         const data = await res.json();
         if (!res.ok) {
           throw new Error(data.error || 'Erro ao carregar seguidos da Twitch');
@@ -420,16 +426,22 @@ export function DashboardClient() {
       const initialSearch = params.get('search')?.trim() || '';
       const initialPlatformParam = params.get('platform') || 'all';
 
+      const justConnectedKick = params.has('kick_connected');
+      const justConnectedTwitch = params.has('twitch_connected');
+
       let storedToken = localStorage.getItem('twitch_user_token');
       if (urlToken) {
         storedToken = urlToken;
         localStorage.setItem('twitch_user_token', urlToken);
+      } else if (justConnectedTwitch) {
+        // Sessão da Twitch agora fica segura em cookie HttpOnly + PostgreSQL no servidor
+        localStorage.removeItem('twitch_user_token');
+        storedToken = 'cookie';
       }
-
-      const justConnectedKick = params.has('kick_connected');
 
       if (
         urlToken ||
+        justConnectedTwitch ||
         justConnectedKick ||
         params.has('kick_auth_error') ||
         params.has('search')
@@ -501,8 +513,9 @@ export function DashboardClient() {
     window.location.href = '/';
   }
 
-  function handleDisconnectTwitch() {
+  async function handleDisconnectTwitch() {
     localStorage.removeItem('twitch_user_token');
+    await fetch('/api/twitch/logout', { method: 'POST' }).catch(() => {});
     setTwitchToken(null);
     setTwitchUser(null);
     setTwitchChannels([]);
@@ -955,7 +968,7 @@ export function DashboardClient() {
         isOpen={kickSyncModalOpen}
         onClose={() => setKickSyncModalOpen(false)}
         twitchToken={twitchToken}
-        twitchConnected={Boolean(twitchUser && twitchToken)}
+        twitchConnected={Boolean(twitchUser)}
         webAutoSyncConnected={kickWebAutoSync}
         onSynced={async (msg) => {
           setStatusMessage(msg);

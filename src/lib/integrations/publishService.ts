@@ -45,10 +45,11 @@ export async function readJobWithRemoteFallback(
   userId: string
 ): Promise<PublishJobRecord | null> {
   const store = getSocialIntegrationsStore();
-  const local = store.getJob(jobId, userId);
+  const persisted = await store.getJobPersisted(jobId, userId);
+  if (persisted) return persisted;
 
   if (!process.env.BLOB_READ_WRITE_TOKEN) {
-    return local;
+    return null;
   }
 
   try {
@@ -63,10 +64,10 @@ export async function readJobWithRemoteFallback(
       }
     }
   } catch {
-    // fallback to local
+    // fallback to null
   }
 
-  return local;
+  return null;
 }
 
 export async function validatePublishRequest(params: {
@@ -158,6 +159,7 @@ export function startAsyncPublishJob(params: {
 
   // Usa waitUntil do @vercel/functions para manter a Function viva no Fluid Compute até concluir todos os uploads
   const backgroundPromise = (async () => {
+    await store.saveJobToPostgres(job);
     await syncJobToRemoteBlob(job);
     await executePublishJob(job.id, params.userId, params.media, params.metadata);
   })();
@@ -192,6 +194,7 @@ async function executePublishJob(
       };
     });
     if (updated) {
+      await store.saveJobToPostgres(updated);
       await syncJobToRemoteBlob(updated);
     }
   };

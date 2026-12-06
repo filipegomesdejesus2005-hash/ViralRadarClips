@@ -22,14 +22,14 @@ export async function DELETE(
   }
 
   const store = getSocialIntegrationsStore();
-  store.hydrateFromRequestCookie(req, user.userId);
+  await store.hydrateUser(req, user.userId);
   const existing = store.getAccount(user.userId, provider);
   if (existing) {
     const adapter = getProviderAdapter(provider);
     if (adapter.revokeToken) {
       await adapter.revokeToken(existing).catch(() => {});
     }
-    store.deleteAccount(user.userId, provider);
+    await store.deleteAccountPersisted(user.userId, provider);
   }
 
   const res = NextResponse.json({ ok: true, provider });

@@ -815,3 +815,106 @@ test('Kick follows bulk import, encrypted web token auto-sync, and Twitch-to-Kic
   assert.equal(listData.channels.length, 4);
   assert.ok(!JSON.stringify(listData).includes('valid_kick_web_token'));
 });
+
+test('Twitch OAuth uses CSRF state, stores encrypted token server-side without URL exposure, and serves followed-feed via HttpOnly cookie', async (t) => {
+  const { dir, file } = makeTempStorePath();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  let revokedTwitch = false;
+  const mockFetch = async (url) => {
+    const u = String(url);
+    if (u.startsWith('https://id.twitch.tv/oauth2/token')) {
+      return new Response(
+        JSON.stringify({
+          access_token: 'secret_tw_access_999',
+          refresh_token: 'secret_tw_refresh_999',
+          expires_in: 14400
+        }),
+        { status: 200 }
+      );
+    }
+    if (u === 'https://id.twitch.tv/oauth2/revoke') {
+      revokedTwitch = true;
+      return new Response('', { status: 200 });
+    }
+    if (u === 'https://api.twitch.tv/helix/users') {
+      return new Response(
+        JSON.stringify({
+          data: [{ id: '777', login: 'clipperbr', display_name: 'ClipperBR', profile_image_url: 'https://img/tw.png' }]
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.startsWith('https://api.twitch.tv/helix/channels/followed')) {
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ data: [] }), { status: 200 });
+  };
+
+  const sessionStore = new KickSessionStore({ storePath: file, secret: 'tw-test-secret' });
+  const app = createApp({
+    twitchClientId: 'tw_cid',
+    twitchClientSecret: 'tw_csec',
+    kickSessionStore: sessionStore,
+    fetchImpl: mockFetch
+  });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  // 1) Start Twitch OAuth -> verify state & HttpOnly cookies
+  const startRes = await fetch(`${baseUrl}/auth/twitch`, { redirect: 'manual' });
+  assert.equal(startRes.status, 302);
+  const authLoc = new URL(startRes.headers.get('location'));
+  const state = authLoc.searchParams.get('state');
+  assert.ok(state, 'Twitch OAuth authorize URL must include CSRF state');
+  let cookie = extractCookie(startRes.headers.getSetCookie?.() || startRes.headers.get('set-cookie'));
+
+  // 2) Wrong state is rejected
+  const badCbRes = await fetch(`${baseUrl}/auth/callback?code=abc&state=wrong_state`, {
+    headers: { Cookie: cookie },
+    redirect: 'manual'
+  });
+  assert.equal(badCbRes.status, 302);
+  assert.equal(badCbRes.headers.get('location'), '/?auth_error=invalid_state');
+
+  // Re-initiate for valid callback
+  const startRes2 = await fetch(`${baseUrl}/auth/twitch`, { redirect: 'manual' });
+  const state2 = new URL(startRes2.headers.get('location')).searchParams.get('state');
+  cookie = extractCookie(startRes2.headers.getSetCookie?.() || startRes2.headers.get('set-cookie'));
+
+  const okCbRes = await fetch(`${baseUrl}/auth/callback?code=valid_code&state=${encodeURIComponent(state2)}`, {
+    headers: { Cookie: cookie },
+    redirect: 'manual'
+  });
+  assert.equal(okCbRes.status, 302);
+  const redirectLoc = okCbRes.headers.get('location');
+  assert.equal(redirectLoc, '/dashboard?twitch_connected=1');
+  assert.ok(!redirectLoc.includes('secret_tw_access_999'), 'Twitch access_token must never appear in URL');
+
+  const cbCookies = extractCookie(okCbRes.headers.getSetCookie?.() || okCbRes.headers.get('set-cookie'));
+  const mergedCookies = `${cookie}; ${cbCookies}`;
+
+  // Verify encrypted at rest on disk
+  const rawDisk = fs.readFileSync(file, 'utf8');
+  assert.ok(!rawDisk.includes('secret_tw_access_999'), 'Twitch token must be encrypted on disk');
+
+  // 3) /api/followed-feed works via server-side session cookie without Authorization header
+  const feedRes = await fetch(`${baseUrl}/api/followed-feed`, {
+    headers: { Cookie: mergedCookies }
+  });
+  assert.equal(feedRes.status, 200);
+  const feedData = await feedRes.json();
+  assert.equal(feedData.user.display_name, 'ClipperBR');
+
+  // 4) /api/twitch/logout revokes token and ends Twitch session
+  const logoutRes = await fetch(`${baseUrl}/api/twitch/logout`, {
+    method: 'POST',
+    headers: { Cookie: mergedCookies }
+  });
+  assert.equal(logoutRes.status, 200);
+  assert.equal(revokedTwitch, true);
+});
