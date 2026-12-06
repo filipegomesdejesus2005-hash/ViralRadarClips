@@ -342,3 +342,162 @@ export async function cleanupRemoteBlobIfTemporary(publicUrl: string): Promise<v
     await del(publicUrl).catch(() => {});
   }
 }
+
+/**
+ * Garante que o arquivo MP4 esteja estritamente na proporção vertical 9:16 (720x1280, SAR 1:1, DAR 9:16)
+ * com átomo `moov` (+faststart) válido — requisito obrigatório para o YouTube classificar o upload como YouTube Short.
+ * - Se o vídeo de entrada for horizontal/quadrado (ex.: clipe 16:9 vindo direto do card), compõe automaticamente
+ *   um quadro vertical 9:16 com fundo desfocado suave + vídeo centralizado nítido.
+ * - Se já vier vertical do Editor 9:16 (ex.: fMP4 do MediaRecorder sem header de duração), normaliza container,
+ *   SAR 1:1 e duração (incluindo corte seguro em 59.5s quando o clipe de 60s da Twitch vier com 60.03s).
+ */
+export async function ensureVerticalShortMedia(
+  media: StagedMediaRecord,
+  options?: {
+    maxDurationSeconds?: number;
+    trimNearSixtySeconds?: boolean;
+    syncPublicBlob?: boolean;
+  }
+): Promise<StagedMediaRecord> {
+  const probe = await probeVideo(media.filePath);
+  const width = probe.width ?? media.width;
+  const height = probe.height ?? media.height;
+  const duration = probe.durationSeconds ?? media.durationSeconds;
+
+  const isNotVertical = !width || !height || width >= height;
+  const missingDuration = duration == null;
+  const trim60 = Boolean(
+    options?.trimNearSixtySeconds && duration != null && duration >= 59.5 && duration <= 62.5
+  );
+  const trimMax = Boolean(
+    options?.maxDurationSeconds && duration != null && duration > options.maxDurationSeconds
+  );
+
+  if (!isNotVertical && !missingDuration && !trim60 && !trimMax) {
+    return {
+      ...media,
+      width,
+      height,
+      durationSeconds: duration
+    };
+  }
+
+  ensureStageDir();
+  const outPath = path.join(STAGE_DIR, `${media.id}_vertical_${Date.now()}.mp4`);
+  const ffmpegBin = resolveFfmpegBin();
+
+  const durationArgs: string[] = [];
+  if (trim60) {
+    durationArgs.push('-t', '59.5');
+  } else if (trimMax && options?.maxDurationSeconds) {
+    durationArgs.push('-t', String(options.maxDurationSeconds));
+  }
+
+  try {
+    if (isNotVertical) {
+      const filterComplex =
+        '[0:v]scale=180:320:force_original_aspect_ratio=increase,crop=180:320,boxblur=8:2,eq=brightness=-0.16,scale=720:1280[bg];' +
+        '[0:v]scale=720:-2:force_original_aspect_ratio=decrease[fg];' +
+        '[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]';
+
+      await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
+        '-y',
+        '-i',
+        media.filePath,
+        ...durationArgs,
+        '-filter_complex',
+        filterComplex,
+        '-map',
+        '[v]',
+        '-map',
+        '0:a?',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-crf',
+        '22',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-movflags',
+        '+faststart',
+        outPath
+      ]);
+    } else {
+      await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
+        '-y',
+        '-i',
+        media.filePath,
+        ...durationArgs,
+        '-vf',
+        'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1',
+        '-map',
+        '0:v:0',
+        '-map',
+        '0:a?',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-crf',
+        '22',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-movflags',
+        '+faststart',
+        outPath
+      ]);
+    }
+
+    fs.renameSync(outPath, media.filePath);
+  } catch (err) {
+    if (fs.existsSync(/* turbopackIgnore: true */ outPath)) {
+      try {
+        fs.unlinkSync(/* turbopackIgnore: true */ outPath);
+      } catch {
+        // ignore
+      }
+    }
+    throw err;
+  }
+
+  const stat = fs.statSync(media.filePath);
+  const nextProbe = await probeVideo(media.filePath);
+  let nextPublicUrl = media.publicUrl;
+
+  if (options?.syncPublicBlob && process.env.BLOB_READ_WRITE_TOKEN) {
+    const uploaded = await put(
+      `social-staged/${media.id}.mp4`,
+      fs.createReadStream(media.filePath),
+      {
+        access: 'public',
+        addRandomSuffix: false,
+        allowOverwrite: true,
+        contentType: 'video/mp4'
+      }
+    );
+    nextPublicUrl = uploaded.url;
+  }
+
+  const updated: StagedMediaRecord = {
+    ...media,
+    sizeBytes: stat.size,
+    width: nextProbe.width ?? 720,
+    height: nextProbe.height ?? 1280,
+    durationSeconds: nextProbe.durationSeconds ?? duration,
+    publicUrl: nextPublicUrl
+  };
+
+  const index = readIndex();
+  index[media.id] = updated;
+  writeIndex(index);
+  return updated;
+}

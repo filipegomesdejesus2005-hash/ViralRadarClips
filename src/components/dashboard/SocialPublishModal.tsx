@@ -173,8 +173,17 @@ export function SocialPublishModal({
       setSelected(connectedProviders.length > 0 ? [connectedProviders[0].provider] : []);
       setHashtags('#clips #gaming #viral');
     }
-    setTitle(defaultTitle.slice(0, 100));
-    setCaption(defaultTitle);
+    const cleanDefault = defaultTitle.trim();
+    if (targetProvider === 'youtube') {
+      const ytTitle =
+        cleanDefault && !/#shorts\b/i.test(cleanDefault)
+          ? `${cleanDefault.slice(0, 91).trim()} #Shorts`
+          : (cleanDefault || 'Clipe Viral #Shorts').slice(0, 100);
+      setTitle(ytTitle);
+    } else {
+      setTitle(cleanDefault.slice(0, 100));
+    }
+    setCaption(cleanDefault);
     setPhase('idle');
     setError(null);
     setJob(null);

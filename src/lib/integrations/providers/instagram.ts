@@ -1,3 +1,4 @@
+import { ensureVerticalShortMedia } from '../mediaPipeline';
 import type {
   ClipValidationResult,
   OAuthTokenBundle,
@@ -161,21 +162,26 @@ export const instagramAdapter: SocialProviderAdapter = {
       throw new ProviderHttpError('instagram', 400, 'ID da conta Instagram Business ausente.');
     }
 
+    const verticalMedia = await ensureVerticalShortMedia(media, {
+      maxDurationSeconds: 89.5,
+      syncPublicBlob: true
+    });
+
     const igMeta = metadata.instagram;
     const caption = buildInstagramCaption(igMeta).slice(0, 2200);
 
     const hasHttpsUrl =
-      media.publicUrl.startsWith('https://') &&
-      !media.publicUrl.includes('localhost') &&
-      !media.publicUrl.includes('127.0.0.1');
+      verticalMedia.publicUrl.startsWith('https://') &&
+      !verticalMedia.publicUrl.includes('localhost') &&
+      !verticalMedia.publicUrl.includes('127.0.0.1');
 
     const result = await publishInstagramReel({
       accessToken,
       igUserId,
       caption,
       shareToFeed: igMeta?.shareToFeed === false ? false : true,
-      publicVideoUrl: hasHttpsUrl ? media.publicUrl : undefined,
-      localFilePath: media.filePath
+      publicVideoUrl: hasHttpsUrl ? verticalMedia.publicUrl : undefined,
+      localFilePath: verticalMedia.filePath
     });
 
     return {

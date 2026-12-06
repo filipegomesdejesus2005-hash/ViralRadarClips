@@ -11,6 +11,7 @@ import {
 } from '@/lib/integrations/instagramUnified';
 import {
   cleanupRemoteBlobIfTemporary,
+  ensureVerticalShortMedia,
   stageVideoFromStream,
   stageVideoFromUrl
 } from '@/lib/integrations/mediaPipeline';
@@ -208,11 +209,15 @@ export async function POST(req: NextRequest) {
     }
 
     // Caso seja WebM, rota local /api/stream ou localhost, converte/baixa para MP4 H.264/AAC e publica
-    const staged = await stageVideoFromUrl({
+    const stagedRaw = await stageVideoFromUrl({
       userId: ownerId,
       videoUrl: resolvedUrl,
       cookieHeader: req.headers.get('cookie') || undefined,
       publicBaseUrl
+    });
+    const staged = await ensureVerticalShortMedia(stagedRaw, {
+      maxDurationSeconds: 89.5,
+      syncPublicBlob: true
     });
 
     try {

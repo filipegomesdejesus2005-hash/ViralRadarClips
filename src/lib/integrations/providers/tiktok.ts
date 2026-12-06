@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { ensureVerticalShortMedia } from '../mediaPipeline';
 import type {
   ClipValidationResult,
   OAuthTokenBundle,
@@ -237,9 +238,12 @@ export const tiktokAdapter: SocialProviderAdapter = {
   },
 
   async publishVideo({ accessToken, media, metadata }): Promise<PublishOutcome> {
+    const verticalMedia = await ensureVerticalShortMedia(media, {
+      maxDurationSeconds: 599
+    });
     const tk = metadata.tiktok;
     const caption = buildTikTokCaption(tk);
-    const totalSize = media.sizeBytes;
+    const totalSize = verticalMedia.sizeBytes;
     const chunkSize = totalSize <= TIKTOK_CHUNK_SIZE ? totalSize : TIKTOK_CHUNK_SIZE;
     const totalChunkCount = Math.max(1, Math.ceil(totalSize / chunkSize));
 
@@ -298,7 +302,7 @@ export const tiktokAdapter: SocialProviderAdapter = {
     const { upload_url: uploadUrl, publish_id: publishId } = initJson.data;
 
     // Upload em chunks lendo direto do disco sem carregar todo o arquivo na RAM
-    const handle = await fs.promises.open(media.filePath, 'r');
+    const handle = await fs.promises.open(verticalMedia.filePath, 'r');
     try {
       let offset = 0;
       while (offset < totalSize) {

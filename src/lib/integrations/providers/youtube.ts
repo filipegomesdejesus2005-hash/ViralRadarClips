@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { Readable } from 'stream';
+import { ensureVerticalShortMedia } from '../mediaPipeline';
 import type {
   ClipValidationResult,
   OAuthTokenBundle,
@@ -210,25 +211,42 @@ export const youtubeAdapter: SocialProviderAdapter = {
       );
     }
     if (media.width && media.height && media.width > media.height) {
-      warnings.push('Para ser classificado como YouTube Short, o vídeo precisa ser vertical (9:16) ou quadrado.');
+      warnings.push(
+        'Clipe 16:9 detectado: será convertido automaticamente para vertical 9:16 para subir como YouTube Short.'
+      );
     }
     return { valid: errors.length === 0, errors, warnings };
   },
 
   async publishVideo({ accessToken, media, metadata }): Promise<PublishOutcome> {
+    // Garante formato vertical 9:16 real (720x1280, SAR 1:1, DAR 9:16) e duração <= 59.5s (quando clipe ~60s) / <= 179s
+    const verticalMedia = await ensureVerticalShortMedia(media, {
+      maxDurationSeconds: 179,
+      trimNearSixtySeconds: true
+    });
+
     const yt = metadata.youtube;
-    const rawTitle = (yt?.title || 'Clipe Viral').trim().slice(0, 100);
+    const baseTitle = (yt?.title || 'Clipe Viral').trim();
+    const title = /#shorts\b/i.test(baseTitle)
+      ? baseTitle.slice(0, 100)
+      : `${baseTitle.slice(0, 91).trim()} #Shorts`;
+
     const rawDesc = (yt?.description || '').trim();
-    const hasShortsTag = /#shorts\b/i.test(rawTitle) || /#shorts\b/i.test(rawDesc);
-    const description = hasShortsTag ? rawDesc : `${rawDesc}${rawDesc ? '\n\n' : ''}#Shorts`;
+    const description = /#shorts\b/i.test(rawDesc)
+      ? rawDesc
+      : `${rawDesc}${rawDesc ? '\n\n' : ''}#Shorts`;
 
     const tags = Array.from(
-      new Set([...(yt?.tags || []).map((t) => t.replace(/^#/, '').trim()).filter(Boolean), 'Shorts'])
+      new Set([
+        ...(yt?.tags || []).map((t) => t.replace(/^#/, '').trim()).filter(Boolean),
+        'Shorts',
+        'YouTubeShorts'
+      ])
     );
 
     const videoResource = {
       snippet: {
-        title: rawTitle,
+        title,
         description: description.slice(0, 5000),
         tags,
         categoryId: '20' // Gaming
@@ -244,8 +262,8 @@ export const youtubeAdapter: SocialProviderAdapter = {
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json; charset=UTF-8',
-        'X-Upload-Content-Length': String(media.sizeBytes),
-        'X-Upload-Content-Type': media.mimeType || 'video/mp4'
+        'X-Upload-Content-Length': String(verticalMedia.sizeBytes),
+        'X-Upload-Content-Type': 'video/mp4'
       },
       body: JSON.stringify(videoResource)
     });
@@ -260,14 +278,14 @@ export const youtubeAdapter: SocialProviderAdapter = {
       );
     }
 
-    const fileStream = fs.createReadStream(media.filePath);
+    const fileStream = fs.createReadStream(verticalMedia.filePath);
     const webStream = Readable.toWeb(fileStream) as unknown as BodyInit;
 
     const uploadRes = await fetch(uploadUrl, {
       method: 'PUT',
       headers: {
-        'Content-Type': media.mimeType || 'video/mp4',
-        'Content-Length': String(media.sizeBytes)
+        'Content-Type': 'video/mp4',
+        'Content-Length': String(verticalMedia.sizeBytes)
       },
       body: webStream,
       // @ts-expect-error Node fetch requires duplex='half' when streaming request body
