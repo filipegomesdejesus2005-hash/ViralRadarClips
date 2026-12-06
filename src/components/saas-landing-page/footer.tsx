@@ -27,8 +27,9 @@ const footerLinks = {
     { label: "Contato", href: "#contact" },
   ],
   Legal: [
-    { label: "Termos de Uso", href: "#" },
-    { label: "Privacidade", href: "#" },
+    { label: "Termos de Uso", href: "/terms" },
+    { label: "Política de Privacidade", href: "/privacy" },
+    { label: "Exclusão de Dados", href: "/privacy#exclusao-de-dados" },
     { label: "Segurança OAuth", href: "#faq" },
   ],
 };
