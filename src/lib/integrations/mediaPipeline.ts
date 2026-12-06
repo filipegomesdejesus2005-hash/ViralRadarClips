@@ -6,6 +6,7 @@ import path from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
+import { del, put } from '@vercel/blob';
 import type { StagedMediaRecord } from './types';
 
 const execFileAsync = promisify(execFile);
@@ -14,6 +15,20 @@ const STAGE_DIR = path.join(os.tmpdir(), 'viral-radar-social-media');
 const META_INDEX_PATH = path.join(STAGE_DIR, 'index.json');
 const TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 const MAX_VIDEO_BYTES = 250 * 1024 * 1024; // 250 MB
+
+function resolveFfmpegBin(): string {
+  if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const staticBin = require('ffmpeg-static') as string | null;
+    if (staticBin && fs.existsSync(/* turbopackIgnore: true */ staticBin)) {
+      return staticBin;
+    }
+  } catch {
+    // fallback para ffmpeg do sistema
+  }
+  return 'ffmpeg';
+}
 
 function ensureStageDir(): void {
   fs.mkdirSync(STAGE_DIR, { recursive: true });
@@ -41,9 +56,11 @@ export function cleanupExpiredStagedMedia(): void {
   const now = Date.now();
   let changed = false;
   for (const [id, rec] of Object.entries(index)) {
-    if (rec.expiresAt <= now || !fs.existsSync(rec.filePath)) {
+    if (rec.expiresAt <= now || !fs.existsSync(/* turbopackIgnore: true */ rec.filePath)) {
       try {
-        if (fs.existsSync(rec.filePath)) fs.unlinkSync(rec.filePath);
+        if (fs.existsSync(/* turbopackIgnore: true */ rec.filePath)) {
+          fs.unlinkSync(/* turbopackIgnore: true */ rec.filePath);
+        }
       } catch {
         // ignore
       }
@@ -59,48 +76,57 @@ export function getPublicMediaBaseUrl(fallbackBaseUrl: string): string {
   return (envBase || fallbackBaseUrl).replace(/\/+$/, '');
 }
 
+/**
+ * Extrai duração e resolução usando a saída stderr do próprio ffmpeg (funciona com ffmpeg-static sem precisar de ffprobe).
+ */
 async function probeVideo(filePath: string): Promise<{
   durationSeconds: number | null;
   width: number | null;
   height: number | null;
 }> {
   try {
-    const { stdout } = await execFileAsync('ffprobe', [
-      '-v',
-      'error',
-      '-select_streams',
-      'v:0',
-      '-show_entries',
-      'stream=width,height:format=duration',
-      '-of',
-      'json',
-      filePath
-    ]);
-    const parsed = JSON.parse(stdout) as {
-      streams?: Array<{ width?: number; height?: number }>;
-      format?: { duration?: string };
-    };
-    const stream = parsed.streams?.[0];
-    const duration = parsed.format?.duration ? Number(parsed.format.duration) : null;
-    return {
-      durationSeconds: duration && Number.isFinite(duration) ? Math.round(duration * 10) / 10 : null,
-      width: stream?.width || null,
-      height: stream?.height || null
-    };
+    const ffmpegBin = resolveFfmpegBin();
+    let stderr = '';
+    try {
+      await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, ['-hide_banner', '-i', filePath]);
+    } catch (e) {
+      stderr = String((e as { stderr?: string })?.stderr || '');
+    }
+
+    let durationSeconds: number | null = null;
+    const durMatch = /Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(stderr);
+    if (durMatch) {
+      const total =
+        Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3]);
+      if (Number.isFinite(total)) {
+        durationSeconds = Math.round(total * 10) / 10;
+      }
+    }
+
+    let width: number | null = null;
+    let height: number | null = null;
+    const dimMatch = /Stream\s+#\d+:\d+.*Video:.*?\b(\d{2,5})x(\d{2,5})\b/.exec(stderr);
+    if (dimMatch) {
+      width = Number(dimMatch[1]) || null;
+      height = Number(dimMatch[2]) || null;
+    }
+
+    return { durationSeconds, width, height };
   } catch {
     return { durationSeconds: null, width: null, height: null };
   }
 }
 
 async function transcodeToMp4(inputPath: string, outputPath: string): Promise<void> {
-  await execFileAsync('ffmpeg', [
+  const ffmpegBin = resolveFfmpegBin();
+  await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
     '-y',
     '-i',
     inputPath,
     '-c:v',
     'libx264',
     '-preset',
-    'veryfast',
+    'ultrafast',
     '-crf',
     '23',
     '-pix_fmt',
@@ -121,6 +147,7 @@ export async function stageVideoFromStream(params: {
   originalName: string;
   mimeType: string;
   publicBaseUrl: string;
+  existingPublicBlobUrl?: string;
 }): Promise<StagedMediaRecord> {
   cleanupExpiredStagedMedia();
   ensureStageDir();
@@ -146,7 +173,7 @@ export async function stageVideoFromStream(params: {
 
     if (isWebm) {
       await transcodeToMp4(rawPath, finalPath);
-      fs.unlinkSync(rawPath);
+      fs.unlinkSync(/* turbopackIgnore: true */ rawPath);
     } else {
       fs.renameSync(rawPath, finalPath);
     }
@@ -166,6 +193,28 @@ export async function stageVideoFromStream(params: {
   const stat = fs.statSync(finalPath);
   const probe = await probeVideo(finalPath);
   const now = Date.now();
+
+  let publicUrl = `${params.publicBaseUrl.replace(/\/+$/, '')}/api/integrations/media/${id}`;
+
+  // Se já veio como MP4 direto do Vercel Blob, reaproveita a URL CDN; se precisou converter WebM->MP4
+  // ou veio de stream local e o Vercel Blob está ativo, sobe o MP4 final para o Vercel Blob.
+  if (!isWebm && params.existingPublicBlobUrl?.includes('.blob.vercel-storage.com')) {
+    publicUrl = params.existingPublicBlobUrl;
+  } else if (process.env.BLOB_READ_WRITE_TOKEN) {
+    const uploaded = await put(`social-staged/${id}.mp4`, fs.createReadStream(finalPath), {
+      access: 'public',
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: 'video/mp4'
+    });
+    publicUrl = uploaded.url;
+
+    // Se havia um blob temporário .webm anterior, remove para não acumular storage
+    if (isWebm && params.existingPublicBlobUrl?.includes('.blob.vercel-storage.com')) {
+      await del(params.existingPublicBlobUrl).catch(() => {});
+    }
+  }
+
   const record: StagedMediaRecord = {
     id,
     userId: params.userId,
@@ -176,7 +225,7 @@ export async function stageVideoFromStream(params: {
     durationSeconds: probe.durationSeconds,
     width: probe.width,
     height: probe.height,
-    publicUrl: `${params.publicBaseUrl.replace(/\/+$/, '')}/api/integrations/media/${id}`,
+    publicUrl,
     createdAt: now,
     expiresAt: now + TTL_MS
   };
@@ -209,13 +258,18 @@ export async function stageVideoFromUrl(params: {
   }
 
   const contentType = res.headers.get('content-type') || 'video/mp4';
+  const pathnameLower = parsed.pathname.toLowerCase();
+  const originalName = pathnameLower.endsWith('.webm') ? 'clip.webm' : 'clip.mp4';
+  const isBlobUrl = parsed.hostname.endsWith('.blob.vercel-storage.com');
+
   const nodeStream = Readable.fromWeb(res.body as unknown as import('stream/web').ReadableStream);
   return stageVideoFromStream({
     userId: params.userId,
     stream: nodeStream,
-    originalName: 'clip.mp4',
+    originalName,
     mimeType: contentType,
-    publicBaseUrl: params.publicBaseUrl
+    publicBaseUrl: params.publicBaseUrl,
+    existingPublicBlobUrl: isBlobUrl ? params.videoUrl : undefined
   });
 }
 
@@ -224,8 +278,67 @@ export function getStagedMedia(id: string): StagedMediaRecord | null {
   const index = readIndex();
   const rec = index[id];
   if (!rec) return null;
-  if (rec.expiresAt <= Date.now() || !fs.existsSync(rec.filePath)) {
+  if (rec.expiresAt <= Date.now() || !fs.existsSync(/* turbopackIgnore: true */ rec.filePath)) {
     return null;
   }
   return rec;
+}
+
+/**
+ * Re-hidrata o arquivo MP4 em /tmp a partir do Vercel Blob caso a rota /publish rode em outra instância serverless.
+ */
+export async function ensureStagedMediaAvailable(
+  id: string,
+  userId: string,
+  fallbackMedia?: Partial<StagedMediaRecord>
+): Promise<StagedMediaRecord | null> {
+  const local = getStagedMedia(id);
+  if (local && local.userId === userId) return local;
+
+  const blobUrl = fallbackMedia?.publicUrl;
+  if (
+    !blobUrl ||
+    !blobUrl.startsWith('https://') ||
+    !blobUrl.includes('.blob.vercel-storage.com/')
+  ) {
+    return null;
+  }
+
+  ensureStageDir();
+  const finalPath = path.join(STAGE_DIR, `${id}.mp4`);
+  const res = await fetch(blobUrl);
+  if (!res.ok || !res.body) return null;
+
+  await pipeline(
+    Readable.fromWeb(res.body as unknown as import('stream/web').ReadableStream),
+    fs.createWriteStream(finalPath)
+  );
+  const stat = fs.statSync(finalPath);
+  const now = Date.now();
+  const hydrated: StagedMediaRecord = {
+    id,
+    userId,
+    filePath: finalPath,
+    fileName: `${id}.mp4`,
+    mimeType: 'video/mp4',
+    sizeBytes: stat.size,
+    durationSeconds: fallbackMedia?.durationSeconds ?? null,
+    width: fallbackMedia?.width ?? null,
+    height: fallbackMedia?.height ?? null,
+    publicUrl: blobUrl,
+    createdAt: now,
+    expiresAt: now + TTL_MS
+  };
+
+  const index = readIndex();
+  index[id] = hydrated;
+  writeIndex(index);
+  return hydrated;
+}
+
+export async function cleanupRemoteBlobIfTemporary(publicUrl: string): Promise<void> {
+  if (!process.env.BLOB_READ_WRITE_TOKEN) return;
+  if (publicUrl.includes('.blob.vercel-storage.com/social-staged/')) {
+    await del(publicUrl).catch(() => {});
+  }
 }

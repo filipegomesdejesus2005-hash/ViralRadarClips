@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readJobWithRemoteFallback } from '@/lib/integrations/publishService';
 import { getAuthenticatedUser } from '@/lib/integrations/session';
-import { getSocialIntegrationsStore } from '@/lib/integrations/store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,8 +15,7 @@ export async function GET(
   }
 
   const { jobId } = await context.params;
-  const store = getSocialIntegrationsStore();
-  const job = store.getJob(jobId, user.userId);
+  const job = await readJobWithRemoteFallback(jobId, user.userId);
   if (!job) {
     return NextResponse.json({ error: 'Job de publicação não encontrado.' }, { status: 404 });
   }

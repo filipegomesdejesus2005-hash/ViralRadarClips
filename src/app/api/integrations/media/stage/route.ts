@@ -9,6 +9,7 @@ import { getAppBaseUrl, getAuthenticatedUser } from '@/lib/integrations/session'
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
 
 export async function POST(req: NextRequest) {
   const user = getAuthenticatedUser(req);
@@ -37,8 +38,8 @@ export async function POST(req: NextRequest) {
       const staged = await stageVideoFromStream({
         userId: user.userId,
         stream: nodeStream,
-        originalName: file.name || 'clip.webm',
-        mimeType: file.type || 'video/webm',
+        originalName: file.name || 'clip.mp4',
+        mimeType: file.type || 'video/mp4',
         publicBaseUrl
       });
 
@@ -56,11 +57,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const body = (await req.json().catch(() => ({}))) as { videoUrl?: string };
-    const rawUrl = body.videoUrl?.trim();
+    const body = (await req.json().catch(() => ({}))) as {
+      blobUrl?: string;
+      videoUrl?: string;
+    };
+    const rawUrl = (body.blobUrl || body.videoUrl)?.trim();
     if (!rawUrl) {
       return NextResponse.json(
-        { error: 'Informe um arquivo de vídeo ou "videoUrl" válida.' },
+        { error: 'Informe um arquivo de vídeo, "blobUrl" ou "videoUrl" válida.' },
         { status: 400 }
       );
     }

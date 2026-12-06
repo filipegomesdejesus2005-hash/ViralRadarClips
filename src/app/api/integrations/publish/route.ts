@@ -8,11 +8,13 @@ import { getSocialIntegrationsStore } from '@/lib/integrations/store';
 import {
   isSocialProvider,
   type PublishMetadataByProvider,
-  type SocialProvider
+  type SocialProvider,
+  type StagedMediaRecord
 } from '@/lib/integrations/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
 
 export async function GET(req: NextRequest) {
   const user = getAuthenticatedUser(req);
@@ -36,6 +38,7 @@ export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as {
     providers?: string[];
     stagedMediaId?: string;
+    stagedMedia?: Partial<StagedMediaRecord>;
     clipTitle?: string;
     metadata?: PublishMetadataByProvider;
   };
@@ -47,14 +50,15 @@ export async function POST(req: NextRequest) {
   const stagedMediaId = body.stagedMediaId?.trim() || '';
   const metadata: PublishMetadataByProvider = body.metadata || {};
 
-  const validation = validatePublishRequest({
+  const validation = await validatePublishRequest({
     userId: user.userId,
     providers,
     stagedMediaId,
+    stagedMediaHint: body.stagedMedia,
     metadata
   });
 
-  if (!validation.ok) {
+  if (!validation.ok || !validation.media) {
     return NextResponse.json(
       {
         error: validation.error,
@@ -67,7 +71,7 @@ export async function POST(req: NextRequest) {
   const job = startAsyncPublishJob({
     userId: user.userId,
     providers,
-    stagedMediaId,
+    media: validation.media,
     clipTitle: body.clipTitle || 'Clipe Viral',
     metadata
   });

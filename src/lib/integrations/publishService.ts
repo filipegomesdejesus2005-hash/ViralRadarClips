@@ -1,5 +1,10 @@
 import crypto from 'crypto';
-import { getStagedMedia } from './mediaPipeline';
+import { head, put } from '@vercel/blob';
+import { waitUntil } from '@vercel/functions';
+import {
+  cleanupRemoteBlobIfTemporary,
+  ensureStagedMediaAvailable
+} from './mediaPipeline';
 import { getProviderAdapter } from './providers';
 import { getSocialIntegrationsStore } from './store';
 import { withAutoRefresh } from './tokenManager';
@@ -9,7 +14,8 @@ import type {
   PublishJobTarget,
   PublishMetadataByProvider,
   PublishTargetState,
-  SocialProvider
+  SocialProvider,
+  StagedMediaRecord
 } from './types';
 
 function computeOverallJobStatus(targets: PublishJobTarget[]): PublishTargetState {
@@ -20,18 +26,67 @@ function computeOverallJobStatus(targets: PublishJobTarget[]): PublishTargetStat
   return 'published';
 }
 
-export function validatePublishRequest(params: {
+async function syncJobToRemoteBlob(job: PublishJobRecord): Promise<void> {
+  if (!process.env.BLOB_READ_WRITE_TOKEN) return;
+  try {
+    await put(`publish-jobs/${job.id}.json`, JSON.stringify(job), {
+      access: 'public',
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: 'application/json'
+    });
+  } catch {
+    // non-fatal fallback to local store
+  }
+}
+
+export async function readJobWithRemoteFallback(
+  jobId: string,
+  userId: string
+): Promise<PublishJobRecord | null> {
+  const store = getSocialIntegrationsStore();
+  const local = store.getJob(jobId, userId);
+
+  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+    return local;
+  }
+
+  try {
+    const meta = await head(`publish-jobs/${jobId}.json`);
+    if (meta?.url) {
+      const res = await fetch(`${meta.url}?t=${Date.now()}`, { cache: 'no-store' });
+      if (res.ok) {
+        const remote = (await res.json()) as PublishJobRecord;
+        if (remote && remote.userId === userId) {
+          return remote;
+        }
+      }
+    }
+  } catch {
+    // fallback to local
+  }
+
+  return local;
+}
+
+export async function validatePublishRequest(params: {
   userId: string;
   providers: SocialProvider[];
   stagedMediaId: string;
+  stagedMediaHint?: Partial<StagedMediaRecord>;
   metadata: PublishMetadataByProvider;
-}): {
+}): Promise<{
   ok: boolean;
+  media?: StagedMediaRecord;
   error?: string;
   validationByProvider?: Record<string, ClipValidationResult>;
-} {
+}> {
   const store = getSocialIntegrationsStore();
-  const media = getStagedMedia(params.stagedMediaId);
+  const media = await ensureStagedMediaAvailable(
+    params.stagedMediaId,
+    params.userId,
+    params.stagedMediaHint
+  );
   if (!media || media.userId !== params.userId) {
     return {
       ok: false,
@@ -61,13 +116,13 @@ export function validatePublishRequest(params: {
     }
   }
 
-  return { ok: true, validationByProvider };
+  return { ok: true, media, validationByProvider };
 }
 
 export function startAsyncPublishJob(params: {
   userId: string;
   providers: SocialProvider[];
-  stagedMediaId: string;
+  media: StagedMediaRecord;
   clipTitle: string;
   metadata: PublishMetadataByProvider;
 }): PublishJobRecord {
@@ -91,7 +146,7 @@ export function startAsyncPublishJob(params: {
   const job: PublishJobRecord = {
     id: `job_${crypto.randomBytes(10).toString('hex')}`,
     userId: params.userId,
-    stagedMediaId: params.stagedMediaId,
+    stagedMediaId: params.media.id,
     clipTitle: params.clipTitle || 'Clipe Viral',
     status: 'pending',
     targets,
@@ -101,10 +156,13 @@ export function startAsyncPublishJob(params: {
 
   store.createJob(job);
 
-  // Dispara execução assíncrona em background sem bloquear a resposta HTTP
-  queueMicrotask(() => {
-    void executePublishJob(job.id, params.userId, params.stagedMediaId, params.metadata);
-  });
+  // Usa waitUntil do @vercel/functions para manter a Function viva no Fluid Compute até concluir todos os uploads
+  const backgroundPromise = (async () => {
+    await syncJobToRemoteBlob(job);
+    await executePublishJob(job.id, params.userId, params.media, params.metadata);
+  })();
+
+  waitUntil(backgroundPromise);
 
   return job;
 }
@@ -112,33 +170,18 @@ export function startAsyncPublishJob(params: {
 async function executePublishJob(
   jobId: string,
   userId: string,
-  stagedMediaId: string,
+  media: StagedMediaRecord,
   metadata: PublishMetadataByProvider
 ): Promise<void> {
   const store = getSocialIntegrationsStore();
-  const media = getStagedMedia(stagedMediaId);
   const currentJob = store.getJob(jobId, userId);
   if (!currentJob) return;
 
-  if (!media) {
-    store.updateJob(jobId, (job) => ({
-      ...job,
-      status: 'error',
-      targets: job.targets.map((t) => ({
-        ...t,
-        status: 'error',
-        errorMessage: 'Arquivo de vídeo expirou antes da publicação.',
-        updatedAt: new Date().toISOString()
-      }))
-    }));
-    return;
-  }
-
-  const updateTarget = (
+  const updateTarget = async (
     provider: SocialProvider,
     patch: Partial<PublishJobTarget>
   ) => {
-    store.updateJob(jobId, (job) => {
+    const updated = store.updateJob(jobId, (job) => {
       const nextTargets = job.targets.map((t) =>
         t.provider === provider ? { ...t, ...patch, updatedAt: new Date().toISOString() } : t
       );
@@ -148,11 +191,14 @@ async function executePublishJob(
         status: computeOverallJobStatus(nextTargets)
       };
     });
+    if (updated) {
+      await syncJobToRemoteBlob(updated);
+    }
   };
 
   await Promise.all(
     currentJob.targets.map(async (target) => {
-      updateTarget(target.provider, { status: 'publishing', errorMessage: null });
+      await updateTarget(target.provider, { status: 'publishing', errorMessage: null });
       const adapter = getProviderAdapter(target.provider);
       try {
         const outcome = await withAutoRefresh(
@@ -161,7 +207,7 @@ async function executePublishJob(
           async ({ account, accessToken }) =>
             adapter.publishVideo({ account, accessToken, media, metadata })
         );
-        updateTarget(target.provider, {
+        await updateTarget(target.provider, {
           status: 'published',
           externalPostId: outcome.externalPostId,
           externalUrl: outcome.externalUrl,
@@ -170,11 +216,13 @@ async function executePublishJob(
       } catch (err) {
         const message =
           err instanceof Error ? err.message : `Falha ao publicar em ${adapter.label}.`;
-        updateTarget(target.provider, {
+        await updateTarget(target.provider, {
           status: 'error',
           errorMessage: message
         });
       }
     })
   );
+
+  await cleanupRemoteBlobIfTemporary(media.publicUrl);
 }

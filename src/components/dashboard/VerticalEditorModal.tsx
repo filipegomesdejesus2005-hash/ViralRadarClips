@@ -57,6 +57,34 @@ const HANDLE_CLASSES: Record<(typeof HANDLES)[number], string> = {
   w: '-left-1.5 top-1/2 -translate-y-1/2 cursor-ew-resize'
 };
 
+function pickBestVideoMimeType(): { mimeType: string; ext: 'mp4' | 'webm' } {
+  if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') {
+    return { mimeType: 'video/webm', ext: 'webm' };
+  }
+  const mp4Candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4;codecs=avc1',
+    'video/mp4'
+  ];
+  for (const candidate of mp4Candidates) {
+    if (MediaRecorder.isTypeSupported(candidate)) {
+      return { mimeType: candidate, ext: 'mp4' };
+    }
+  }
+  const webmCandidates = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm'
+  ];
+  for (const candidate of webmCandidates) {
+    if (MediaRecorder.isTypeSupported(candidate)) {
+      return { mimeType: candidate, ext: 'webm' };
+    }
+  }
+  return { mimeType: '', ext: 'webm' };
+}
+
 function formatClock(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '00:00';
   const mins = Math.floor(sec / 60);
@@ -472,7 +500,13 @@ export function VerticalEditorModal({
     }
 
     const chunks: BlobPart[] = [];
-    const recorder = new MediaRecorder(combinedStream, { mimeType: 'video/webm;codecs=vp9,opus' });
+    const chosen = pickBestVideoMimeType();
+    const recorder = chosen.mimeType
+      ? new MediaRecorder(combinedStream, {
+          mimeType: chosen.mimeType,
+          videoBitsPerSecond: 4_500_000
+        })
+      : new MediaRecorder(combinedStream, { videoBitsPerSecond: 4_500_000 });
 
     return new Promise<Blob | null>((resolve) => {
       recorder.ondataavailable = (e) => {
@@ -480,7 +514,8 @@ export function VerticalEditorModal({
       };
 
       recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: 'video/webm' });
+        const outType = chosen.ext === 'mp4' ? 'video/mp4' : 'video/webm';
+        const blob = new Blob(chunks, { type: outType });
         setExportedBlob(blob);
         setIsExporting(false);
         video.loop = true;
@@ -506,16 +541,17 @@ export function VerticalEditorModal({
     const blob = await renderVerticalBlob();
     if (!blob || !clipId) return;
 
+    const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${clipId}-9x16.webm`;
+    a.download = `${clipId}-9x16.${ext}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
 
-    setExportStatus('✅ Vídeo 9:16 baixado com sucesso!');
+    setExportStatus(`✅ Vídeo 9:16 (.${ext.toUpperCase()}) baixado com sucesso!`);
   }
 
   async function handleSendToTikTok() {

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { upload } from '@vercel/blob/client';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -190,16 +191,46 @@ export function SocialPublishModal({
     setPhase('staging');
 
     try {
-      // 1. Stage video on server (streaming multipart for Blob, or server-side fetch for clip URL)
+      // 1. Stage video: upload direto do navegador para o Vercel Blob (sem limite de 4.5 MB),
+      // com fallback automático para multipart local quando Vercel Blob não estiver ativo.
       let stageRes: Response;
       if (videoBlob) {
-        const form = new FormData();
         const ext = videoBlob.type.includes('webm') ? 'webm' : 'mp4';
-        form.append('video', videoBlob, `viral-radar-9x16.${ext}`);
-        stageRes = await fetch('/api/integrations/media/stage', {
-          method: 'POST',
-          body: form
-        });
+        let uploadedBlobUrl: string | null = null;
+
+        try {
+          const cfgRes = await fetch('/api/integrations/media/blob-upload');
+          const cfgJson = (await cfgRes.json().catch(() => ({}))) as { enabled?: boolean };
+          if (cfgRes.ok && cfgJson.enabled) {
+            const blobResult = await upload(
+              `social-uploads/viral-radar-${Date.now()}.${ext}`,
+              videoBlob,
+              {
+                access: 'public',
+                handleUploadUrl: '/api/integrations/media/blob-upload',
+                contentType: videoBlob.type || (ext === 'mp4' ? 'video/mp4' : 'video/webm')
+              }
+            );
+            uploadedBlobUrl = blobResult.url;
+          }
+        } catch {
+          uploadedBlobUrl = null;
+        }
+
+        if (uploadedBlobUrl) {
+          stageRes = await fetch('/api/integrations/media/stage', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ blobUrl: uploadedBlobUrl })
+          });
+        } else {
+          const form = new FormData();
+          form.append('video', videoBlob, `viral-radar-9x16.${ext}`);
+          stageRes = await fetch('/api/integrations/media/stage', {
+            method: 'POST',
+            body: form
+          });
+        }
       } else {
         stageRes = await fetch('/api/integrations/media/stage', {
           method: 'POST',
@@ -209,7 +240,13 @@ export function SocialPublishModal({
       }
 
       const stageJson = (await stageRes.json().catch(() => ({}))) as {
-        media?: { id: string };
+        media?: {
+          id: string;
+          publicUrl?: string;
+          durationSeconds?: number | null;
+          width?: number | null;
+          height?: number | null;
+        };
         error?: string;
       };
       if (!stageRes.ok || !stageJson.media?.id) {
@@ -249,6 +286,7 @@ export function SocialPublishModal({
         body: JSON.stringify({
           providers: selected,
           stagedMediaId: stageJson.media.id,
+          stagedMedia: stageJson.media,
           clipTitle: title.trim() || caption.trim() || 'Clipe Viral',
           metadata
         })

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { upload } from '@vercel/blob/client';
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Send, X } from 'lucide-react';
 import { SiTiktok } from 'react-icons/si';
 import { cn } from '@/lib/utils';
@@ -107,7 +108,31 @@ export function TikTokPublishModal({
     const form = new FormData();
     if (videoBlob) {
       const ext = videoBlob.type.includes('webm') ? 'webm' : 'mp4';
-      form.append('video', videoBlob, `viral-radar-9x16.${ext}`);
+      let directBlobUrl: string | null = null;
+      try {
+        const cfgRes = await fetch('/api/integrations/media/blob-upload');
+        const cfgJson = (await cfgRes.json().catch(() => ({}))) as { enabled?: boolean };
+        if (cfgRes.ok && cfgJson.enabled) {
+          const uploaded = await upload(
+            `treg-uploads/viral-radar-${Date.now()}.${ext}`,
+            videoBlob,
+            {
+              access: 'public',
+              handleUploadUrl: '/api/integrations/media/blob-upload',
+              contentType: videoBlob.type || (ext === 'mp4' ? 'video/mp4' : 'video/webm')
+            }
+          );
+          directBlobUrl = uploaded.url;
+        }
+      } catch {
+        directBlobUrl = null;
+      }
+
+      if (directBlobUrl) {
+        form.append('videoUrl', directBlobUrl);
+      } else {
+        form.append('video', videoBlob, `viral-radar-9x16.${ext}`);
+      }
     } else if (videoUrl) {
       form.append('videoUrl', videoUrl);
     }

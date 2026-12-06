@@ -6,6 +6,19 @@ const { spawn } = require('child_process');
 const DEFAULT_CACHE_DIR = path.join(os.tmpdir(), 'radar-kick-clips-cache');
 const DEFAULT_TTL_MS = 30 * 60 * 1000;
 
+function resolveFfmpegBin() {
+  if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
+  try {
+    const staticBin = require('ffmpeg-static');
+    if (staticBin && fs.existsSync(staticBin)) {
+      return staticBin;
+    }
+  } catch {
+    // fallback to system ffmpeg
+  }
+  return 'ffmpeg';
+}
+
 function sanitizeSlugForFilename(slug) {
   return String(slug).replace(/[^a-zA-Z0-9_-]/g, '_');
 }
@@ -24,7 +37,7 @@ function remuxHlsToMp4(sourceUrl, outputPath) {
       tempPath
     ];
 
-    const proc = spawn('ffmpeg', args);
+    const proc = spawn(/* turbopackIgnore: true */ resolveFfmpegBin(), args);
     let stderr = '';
 
     proc.stderr.on('data', (chunk) => {
@@ -91,7 +104,31 @@ class KickMediaService {
     this.kickUnofficialApi = kickUnofficialApi;
     this.cacheDir = cacheDir;
     this.inFlightRemux = new Map();
+    this.blobUrlCache = new Map();
     fs.mkdirSync(this.cacheDir, { recursive: true });
+  }
+
+  async ensureBlobMp4Url(clipId) {
+    if (!process.env.BLOB_READ_WRITE_TOKEN) return null;
+    const safeId = sanitizeSlugForFilename(clipId);
+    const cachedBlob = this.blobUrlCache.get(safeId);
+    if (cachedBlob && Date.now() - cachedBlob.ts < DEFAULT_TTL_MS) {
+      return cachedBlob.url;
+    }
+
+    const localPath = await this.ensureMp4File(clipId);
+    if (!localPath) return null;
+
+    const { put } = require('@vercel/blob');
+    const stream = fs.createReadStream(localPath);
+    const uploaded = await put(`clips-cache/kick-${safeId}.mp4`, stream, {
+      access: 'public',
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType: 'video/mp4'
+    });
+    this.blobUrlCache.set(safeId, { url: uploaded.url, ts: Date.now() });
+    return uploaded.url;
   }
 
   cleanupOldCache() {
