@@ -44,7 +44,12 @@ function createApp(deps = {}) {
   app.use(cors());
   const jsonParser = express.json();
   app.use((req, res, next) => {
-    if (req.path.startsWith('/api/treg') || req.path.startsWith('/api/integrations')) {
+    if (
+      req.path.startsWith('/api/treg') ||
+      req.path.startsWith('/api/integrations') ||
+      req.path.startsWith('/api/auth/instagram') ||
+      req.path.startsWith('/api/instagram')
+    ) {
       return next();
     }
     return jsonParser(req, res, next);

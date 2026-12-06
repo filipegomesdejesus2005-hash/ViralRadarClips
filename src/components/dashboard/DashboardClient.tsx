@@ -22,6 +22,7 @@ import { VerticalEditorModal } from './VerticalEditorModal';
 import { ViralTrendsRadar } from '@/components/treg/ViralTrendsRadar';
 import { CompetitorInsightsPanel } from '@/components/treg/CompetitorInsightsPanel';
 import { TikTokPublishModal } from '@/components/treg/TikTokPublishModal';
+import { InstagramPublishModal } from './InstagramPublishModal';
 import { IntegrationsPanel } from './IntegrationsPanel';
 import { SocialPublishModal } from './SocialPublishModal';
 import { KickFollowsSyncModal } from './KickFollowsSyncModal';
@@ -108,6 +109,12 @@ export function DashboardClient() {
     title: string;
     videoUrl: string;
     previewUrl: string;
+  } | null>(null);
+  const [instagramClip, setInstagramClip] = useState<{
+    title: string;
+    videoUrl: string;
+    previewUrl: string;
+    durationSeconds: number | null;
   } | null>(null);
 
   const [socialProviders, setSocialProviders] = useState<ProviderConfigStatus[]>([]);
@@ -875,6 +882,16 @@ export function DashboardClient() {
                   previewUrl: `/api/stream-mp4/${encodedId}?${qs}`
                 });
               }}
+              onSendToInstagram={(clip) => {
+                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const encodedId = encodeURIComponent(clip.id);
+                setInstagramClip({
+                  title: clip.title,
+                  videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
+                  previewUrl: `/api/stream-mp4/${encodedId}?${qs}`,
+                  durationSeconds: clip.duration || null
+                });
+              }}
               showLoadMore={showLoadMore}
               loadingMore={loadingMore}
               onLoadMore={handleLoadMore}
@@ -930,6 +947,7 @@ export function DashboardClient() {
         platform={editorClip?.platform || 'twitch'}
         clipTitle={editorClip?.title || ''}
         socialProviders={socialProviders}
+        onRefreshIntegrations={() => void fetchSocialProviders()}
         onOpenIntegrations={() => {
           setActiveSearch(null);
           setActiveTab('integrations');
@@ -945,6 +963,18 @@ export function DashboardClient() {
         videoUrl={tiktokClip?.videoUrl}
         previewUrl={tiktokClip?.previewUrl}
         defaultTitle={tiktokClip?.title || ''}
+      />
+
+      {/* Modal Envio Direto para o Instagram Reels (cards de clipes) */}
+      <InstagramPublishModal
+        isOpen={Boolean(instagramClip)}
+        onClose={() => setInstagramClip(null)}
+        videoBlob={null}
+        videoUrl={instagramClip?.videoUrl}
+        previewUrl={instagramClip?.previewUrl}
+        defaultTitle={instagramClip?.title || ''}
+        durationSeconds={instagramClip?.durationSeconds ?? null}
+        onConnectionChanged={() => void fetchSocialProviders()}
       />
 
       {/* Modal Multi-Plataforma Nativo (TikTok, YouTube Shorts, Instagram Reels) */}

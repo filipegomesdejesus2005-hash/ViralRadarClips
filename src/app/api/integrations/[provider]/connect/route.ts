@@ -22,6 +22,9 @@ export async function GET(
   }
 
   const baseUrl = getAppBaseUrl(req);
+  if (provider === 'instagram') {
+    return NextResponse.redirect(`${baseUrl}/api/auth/instagram`);
+  }
   const user = getAuthenticatedUser(req);
   if (!user) {
     return NextResponse.redirect(`${baseUrl}/?error=auth_required`);

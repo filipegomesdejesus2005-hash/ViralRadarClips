@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Download, Play, Send, Smartphone } from 'lucide-react';
-import { SiKick, SiTiktok, SiTwitch } from 'react-icons/si';
+import { SiInstagram, SiKick, SiTiktok, SiTwitch } from 'react-icons/si';
 import { cn } from '@/lib/utils';
 import type { ClipItem, Platform, SortMode } from '@/types/radar';
 
@@ -15,6 +15,7 @@ interface ClipsGridProps {
   onDownload: (clip: ClipItem) => void;
   onOpenEditor: (clipId: string, platform: Platform) => void;
   onSendToTikTok?: (clip: ClipItem) => void;
+  onSendToInstagram?: (clip: ClipItem) => void;
   onPublishSocial?: (clip: ClipItem) => void;
   showLoadMore: boolean;
   loadingMore: boolean;
@@ -37,6 +38,7 @@ export function ClipsGrid({
   onDownload,
   onOpenEditor,
   onSendToTikTok,
+  onSendToInstagram,
   onPublishSocial,
   showLoadMore,
   loadingMore,
@@ -207,7 +209,7 @@ export function ClipsGrid({
                     </button>
                   </div>
 
-                  {(onPublishSocial || onSendToTikTok) && (
+                  {(onPublishSocial || onSendToTikTok || onSendToInstagram) && (
                     <div className="-mt-1 grid grid-cols-1 gap-1.5">
                       {onPublishSocial && (
                         <button
@@ -220,16 +222,31 @@ export function ClipsGrid({
                           Publicar (TikTok / Shorts / Reels)
                         </button>
                       )}
-                      {onSendToTikTok && (
-                        <button
-                          type="button"
-                          onClick={() => onSendToTikTok(clip)}
-                          title="Enviar este clipe direto para o TikTok"
-                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 transition cursor-pointer"
-                        >
-                          <SiTiktok className="h-3 w-3" />
-                          TikTok
-                        </button>
+                      {(onSendToTikTok || onSendToInstagram) && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {onSendToTikTok && (
+                            <button
+                              type="button"
+                              onClick={() => onSendToTikTok(clip)}
+                              title="Enviar este clipe direto para o TikTok"
+                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 transition cursor-pointer"
+                            >
+                              <SiTiktok className="h-3 w-3" />
+                              TikTok
+                            </button>
+                          )}
+                          {onSendToInstagram && (
+                            <button
+                              type="button"
+                              onClick={() => onSendToInstagram(clip)}
+                              title="Publicar este clipe no Instagram Reels"
+                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-pink-500/35 bg-pink-500/15 py-1.5 text-xs font-semibold text-pink-200 hover:bg-pink-500/25 transition cursor-pointer"
+                            >
+                              <SiInstagram className="h-3 w-3" />
+                              Reels
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}

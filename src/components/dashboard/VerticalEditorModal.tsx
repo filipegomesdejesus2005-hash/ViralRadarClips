@@ -5,9 +5,10 @@ import { Download, Pause, Play, Send, Sparkles, X } from 'lucide-react';
 import type { Platform } from '@/types/radar';
 import { DirectPublishModal } from '@/components/treg/DirectPublishModal';
 import { TikTokPublishModal } from '@/components/treg/TikTokPublishModal';
+import { InstagramPublishModal } from './InstagramPublishModal';
 import { SocialPublishModal } from './SocialPublishModal';
 import type { ProviderConfigStatus } from '@/lib/integrations/types';
-import { SiTiktok } from 'react-icons/si';
+import { SiInstagram, SiTiktok } from 'react-icons/si';
 
 interface CropRect {
   x: number;
@@ -22,6 +23,7 @@ interface VerticalEditorModalProps {
   clipTitle?: string;
   socialProviders?: ProviderConfigStatus[];
   onOpenIntegrations?: () => void;
+  onRefreshIntegrations?: () => void;
   onClose: () => void;
 }
 
@@ -98,6 +100,7 @@ export function VerticalEditorModal({
   clipTitle = '',
   socialProviders = [],
   onOpenIntegrations,
+  onRefreshIntegrations,
   onClose
 }: VerticalEditorModalProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -121,6 +124,7 @@ export function VerticalEditorModal({
   const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [exportedBlob, setExportedBlob] = useState<Blob | null>(null);
   const [tiktokModalOpen, setTiktokModalOpen] = useState(false);
+  const [instagramModalOpen, setInstagramModalOpen] = useState(false);
   const [socialModalOpen, setSocialModalOpen] = useState(false);
 
   const camRectRef = useRef(camRect);
@@ -288,6 +292,7 @@ export function VerticalEditorModal({
     setAiStatus('');
     setExportedBlob(null);
     setTiktokModalOpen(false);
+    setInstagramModalOpen(false);
 
     const video = videoRef.current;
     if (!video) return;
@@ -566,6 +571,18 @@ export function VerticalEditorModal({
     }
   }
 
+  async function handleSendToInstagram() {
+    if (exportedBlob) {
+      setInstagramModalOpen(true);
+      return;
+    }
+    const blob = await renderVerticalBlob();
+    if (blob) {
+      setExportStatus('✅ Vídeo 9:16 renderizado! Revise e publique no Instagram Reels.');
+      setInstagramModalOpen(true);
+    }
+  }
+
   async function handleOpenSocialPublish() {
     if (exportedBlob) {
       setSocialModalOpen(true);
@@ -800,6 +817,21 @@ export function VerticalEditorModal({
               <button
                 type="button"
                 disabled={isExporting || !isVideoReady}
+                onClick={handleSendToInstagram}
+                title={
+                  exportedBlob
+                    ? 'Publicar o vídeo 9:16 já renderizado no Instagram Reels'
+                    : 'Renderiza o 9:16 e abre a publicação no Instagram Reels'
+                }
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] py-2.5 text-xs font-bold text-white shadow-[0_6px_20px_rgba(221,42,123,0.3)] hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
+              >
+                <SiInstagram className="h-3.5 w-3.5" />
+                Publicar no Instagram Reels
+              </button>
+
+              <button
+                type="button"
+                disabled={isExporting || !isVideoReady}
                 onClick={handleOpenSocialPublish}
                 title="Publicar 9:16 nas suas contas conectadas de TikTok, YouTube Shorts e Instagram Reels"
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#9146ff] to-[#6d28d9] py-2.5 text-xs font-bold text-white shadow-[0_6px_20px_rgba(145,70,255,0.35)] hover:brightness-110 transition disabled:opacity-50 cursor-pointer"
@@ -853,6 +885,15 @@ export function VerticalEditorModal({
         onClose={() => setTiktokModalOpen(false)}
         videoBlob={exportedBlob}
         defaultTitle={clipTitle}
+      />
+
+      <InstagramPublishModal
+        isOpen={instagramModalOpen}
+        onClose={() => setInstagramModalOpen(false)}
+        videoBlob={exportedBlob}
+        defaultTitle={clipTitle}
+        durationSeconds={duration || null}
+        onConnectionChanged={onRefreshIntegrations}
       />
 
       <SocialPublishModal

@@ -4,6 +4,7 @@ import type { SocialProvider } from './types';
 
 const APP_COOKIE_NAME = 'radar_app_sid';
 const KICK_COOKIE_NAME = 'radar_kick_sid';
+const IG_UID_COOKIE_NAME = 'vr_ig_uid';
 const OAUTH_STATE_TTL_SECONDS = 10 * 60; // 10 minutes
 
 export interface AuthenticatedUser {
@@ -30,12 +31,12 @@ function getSigningSecret(): string {
   );
 }
 
-function signValue(value: string): string {
+export function signSessionToken(value: string): string {
   const sig = crypto.createHmac('sha256', getSigningSecret()).update(value).digest('base64url');
   return `${value}.${sig}`;
 }
 
-function verifySignedValue(raw: string | undefined | null): string | null {
+export function verifySessionToken(raw: string | undefined | null): string | null {
   if (!raw || !raw.includes('.')) return null;
   const idx = raw.lastIndexOf('.');
   const value = raw.slice(0, idx);
@@ -46,6 +47,9 @@ function verifySignedValue(raw: string | undefined | null): string | null {
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   return value;
 }
+
+const signValue = signSessionToken;
+const verifySignedValue = verifySessionToken;
 
 function safeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._:-]/g, '_').slice(0, 120);
@@ -103,11 +107,34 @@ export function getAuthenticatedUser(req: NextRequest): AuthenticatedUser | null
     }
   }
 
+  const igUidCookie = req.cookies.get(IG_UID_COOKIE_NAME)?.value;
+  if (igUidCookie) {
+    const verifiedIg = verifySignedValue(igUidCookie);
+    if (verifiedIg) {
+      try {
+        const parsed = JSON.parse(Buffer.from(verifiedIg, 'base64url').toString('utf8')) as {
+          igUserId?: string;
+          username?: string;
+        };
+        if (parsed.igUserId) {
+          return {
+            userId: safeId(`instagram:${parsed.igUserId}`),
+            provider: 'instagram',
+            username: parsed.username
+          };
+        }
+      } catch {
+        // ignore invalid cookie
+      }
+    }
+  }
+
   return null;
 }
 
 export function getAppBaseUrl(req?: NextRequest): string {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  const configured =
+    process.env.NEXT_PUBLIC_BASE_URL?.trim() || process.env.NEXT_PUBLIC_APP_URL?.trim();
   if (configured) {
     return configured.replace(/\/+$/, '');
   }

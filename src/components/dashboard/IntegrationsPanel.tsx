@@ -62,8 +62,10 @@ const PROVIDER_META: Record<
     accentText: 'text-pink-400',
     buttonClass:
       'bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] text-white font-semibold hover:opacity-90',
-    description: 'Publique Reels diretamente na sua conta Business ou Creator via Instagram Graph API.',
-    requirements: 'Requer conta Instagram Business/Creator vinculada a uma Página do Facebook • Até 90s.'
+    description:
+      'Publique Reels diretamente na sua conta Profissional via Meta Graph API v21.0 (Unified Login).',
+    requirements:
+      'Facebook Login for Business (config_id) • Conta Instagram Business/Creator • Vídeos MP4 até 90s.'
   }
 };
 
@@ -82,7 +84,10 @@ export function IntegrationsPanel({
     setDisconnecting(provider);
     setLocalError(null);
     try {
-      const res = await fetch(`/api/integrations/${provider}`, { method: 'DELETE' });
+      const res =
+        provider === 'instagram'
+          ? await fetch('/api/auth/instagram/disconnect', { method: 'POST' })
+          : await fetch(`/api/integrations/${provider}`, { method: 'DELETE' });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(data.error || 'Não foi possível desconectar a conta.');
@@ -269,7 +274,11 @@ export function IntegrationsPanel({
                 {account ? (
                   <>
                     <a
-                      href={`/api/integrations/${item.provider}/connect`}
+                      href={
+                        item.provider === 'instagram'
+                          ? '/api/auth/instagram'
+                          : `/api/integrations/${item.provider}/connect`
+                      }
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.07]"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
@@ -291,7 +300,13 @@ export function IntegrationsPanel({
                   </>
                 ) : (
                   <a
-                    href={item.configured ? `/api/integrations/${item.provider}/connect` : undefined}
+                    href={
+                      item.configured
+                        ? item.provider === 'instagram'
+                          ? '/api/auth/instagram'
+                          : `/api/integrations/${item.provider}/connect`
+                        : undefined
+                    }
                     aria-disabled={!item.configured}
                     onClick={(e) => {
                       if (!item.configured) e.preventDefault();
@@ -304,7 +319,9 @@ export function IntegrationsPanel({
                     )}
                   >
                     {meta.icon}
-                    Conectar {item.label}
+                    {item.provider === 'instagram'
+                      ? 'Conectar Instagram'
+                      : `Conectar ${item.label}`}
                   </a>
                 )}
               </div>

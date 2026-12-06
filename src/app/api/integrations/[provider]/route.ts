@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { clearInstagramSessionCookies } from '@/lib/integrations/instagramUnified';
 import { getProviderAdapter } from '@/lib/integrations/providers';
 import { getAuthenticatedUser } from '@/lib/integrations/session';
 import { getSocialIntegrationsStore } from '@/lib/integrations/store';
@@ -33,6 +34,9 @@ export async function DELETE(
   }
 
   const res = NextResponse.json({ ok: true, provider });
+  if (provider === 'instagram') {
+    clearInstagramSessionCookies(res);
+  }
   store.syncAccountsToResponseCookie(res, user.userId);
   return res;
 }

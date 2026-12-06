@@ -7,32 +7,27 @@ import type {
   SocialAccountRecord,
   SocialProviderAdapter
 } from '../types';
+import {
+  buildMetaUnifiedOAuthUrl,
+  checkInstagramEnvConfig,
+  exchangeMetaOAuthCode,
+  fetchLinkedInstagramAccount,
+  getMetaAppId,
+  getMetaAppSecret,
+  META_GRAPH_BASE_URL,
+  publishInstagramReel
+} from '../instagramUnified';
 import { ProviderHttpError } from './tiktok';
-
-const GRAPH_VERSION = 'v21.0';
-const META_AUTH_URL = `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth`;
-const GRAPH_BASE_URL = `https://graph.facebook.com/${GRAPH_VERSION}`;
 
 const INSTAGRAM_SCOPES = [
   'instagram_basic',
   'instagram_content_publish',
   'pages_show_list',
-  'pages_read_engagement'
+  'pages_read_engagement',
+  'business_management'
 ];
 
 const REELS_MAX_DURATION_SEC = 90;
-
-function getAppId(): string {
-  return process.env.INSTAGRAM_APP_ID?.trim() || '';
-}
-
-function getAppSecret(): string {
-  return process.env.INSTAGRAM_APP_SECRET?.trim() || '';
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function buildInstagramCaption(ig?: PublishMetadataByProvider['instagram']): string {
   const base = (ig?.caption || '').trim();
@@ -50,83 +45,51 @@ export const instagramAdapter: SocialProviderAdapter = {
   usesPkce: false,
 
   isConfigured() {
-    const missingEnvVars: string[] = [];
-    if (!getAppId()) missingEnvVars.push('INSTAGRAM_APP_ID');
-    if (!getAppSecret()) missingEnvVars.push('INSTAGRAM_APP_SECRET');
-    return { configured: missingEnvVars.length === 0, missingEnvVars };
+    return checkInstagramEnvConfig();
   },
 
   getRedirectUri(baseUrl: string): string {
     return (
       process.env.INSTAGRAM_REDIRECT_URI?.trim() ||
-      `${baseUrl.replace(/\/+$/, '')}/api/integrations/instagram/callback`
+      `${baseUrl.replace(/\/+$/, '')}/api/auth/instagram/callback`
     );
   },
 
   getAuthUrl({ state, redirectUri }) {
-    const url = new URL(META_AUTH_URL);
-    url.searchParams.set('client_id', getAppId());
-    url.searchParams.set('redirect_uri', redirectUri);
-    url.searchParams.set('response_type', 'code');
-    url.searchParams.set('scope', INSTAGRAM_SCOPES.join(','));
-    url.searchParams.set('state', state);
-    return url.toString();
+    return buildMetaUnifiedOAuthUrl({ state, redirectUri });
   },
 
   async exchangeCode({ code, redirectUri }): Promise<OAuthTokenBundle> {
-    const shortUrl = new URL(`${GRAPH_BASE_URL}/oauth/access_token`);
-    shortUrl.searchParams.set('client_id', getAppId());
-    shortUrl.searchParams.set('client_secret', getAppSecret());
-    shortUrl.searchParams.set('redirect_uri', redirectUri);
-    shortUrl.searchParams.set('code', code);
-
-    const shortRes = await fetch(shortUrl.toString());
-    const shortData = (await shortRes.json().catch(() => ({}))) as {
-      access_token?: string;
-      expires_in?: number;
-      error?: { message?: string };
-    };
-    if (!shortRes.ok || !shortData.access_token) {
+    try {
+      const token = await exchangeMetaOAuthCode({ code, redirectUri });
+      return {
+        accessToken: token.accessToken,
+        refreshToken: token.accessToken,
+        expiresAt: token.expiresAt,
+        scopes: INSTAGRAM_SCOPES
+      };
+    } catch (err) {
       throw new ProviderHttpError(
         'instagram',
-        shortRes.status,
-        shortData.error?.message || 'Falha ao trocar código OAuth do Instagram/Meta.'
+        400,
+        err instanceof Error ? err.message : 'Falha ao trocar código OAuth do Instagram/Meta.'
       );
     }
-
-    // Troca o token de curta duração por um long-lived token (~60 dias)
-    const longUrl = new URL(`${GRAPH_BASE_URL}/oauth/access_token`);
-    longUrl.searchParams.set('grant_type', 'fb_exchange_token');
-    longUrl.searchParams.set('client_id', getAppId());
-    longUrl.searchParams.set('client_secret', getAppSecret());
-    longUrl.searchParams.set('fb_exchange_token', shortData.access_token);
-
-    const longRes = await fetch(longUrl.toString());
-    const longData = (await longRes.json().catch(() => ({}))) as {
-      access_token?: string;
-      expires_in?: number;
-    };
-
-    const finalToken = longRes.ok && longData.access_token ? longData.access_token : shortData.access_token;
-    const finalExpires = longData.expires_in || shortData.expires_in || 60 * 24 * 60 * 60;
-
-    return {
-      accessToken: finalToken,
-      refreshToken: finalToken, // Meta renova long-lived token usando o próprio token vigente
-      expiresAt: Date.now() + finalExpires * 1000,
-      scopes: INSTAGRAM_SCOPES
-    };
   },
 
   async refreshAccessToken(account: SocialAccountRecord): Promise<OAuthTokenBundle> {
     const token = account.refreshToken || account.accessToken;
     if (!token) {
-      throw new ProviderHttpError('instagram', 401, 'Token do Instagram ausente. Reconecte a conta.');
+      throw new ProviderHttpError(
+        'instagram',
+        401,
+        'Token do Instagram ausente. Reconecte a conta.'
+      );
     }
-    const url = new URL(`${GRAPH_BASE_URL}/oauth/access_token`);
+    const url = new URL(`${META_GRAPH_BASE_URL}/oauth/access_token`);
     url.searchParams.set('grant_type', 'fb_exchange_token');
-    url.searchParams.set('client_id', getAppId());
-    url.searchParams.set('client_secret', getAppSecret());
+    url.searchParams.set('client_id', getMetaAppId());
+    url.searchParams.set('client_secret', getMetaAppSecret());
     url.searchParams.set('fb_exchange_token', token);
 
     const res = await fetch(url.toString());
@@ -151,56 +114,17 @@ export const instagramAdapter: SocialProviderAdapter = {
   },
 
   async fetchProfile(accessToken: string): Promise<ProviderProfile> {
-    const url = new URL(`${GRAPH_BASE_URL}/me/accounts`);
-    url.searchParams.set(
-      'fields',
-      'id,name,instagram_business_account{id,username,name,profile_picture_url}'
-    );
-    url.searchParams.set('access_token', accessToken);
-
-    const res = await fetch(url.toString());
-    const json = (await res.json().catch(() => ({}))) as {
-      data?: Array<{
-        id: string;
-        name: string;
-        instagram_business_account?: {
-          id: string;
-          username?: string;
-          name?: string;
-          profile_picture_url?: string;
-        };
-      }>;
-      error?: { message?: string };
-    };
-
-    if (!res.ok) {
-      throw new ProviderHttpError(
-        'instagram',
-        res.status,
-        json.error?.message || 'Não foi possível consultar páginas vinculadas ao Instagram.'
-      );
-    }
-
-    const linkedPage = (json.data || []).find((page) => Boolean(page.instagram_business_account?.id));
-    const ig = linkedPage?.instagram_business_account;
-    if (!linkedPage || !ig) {
-      throw new ProviderHttpError(
-        'instagram',
-        400,
-        'Nenhuma conta Instagram Business/Creator vinculada a uma Página do Facebook foi encontrada.'
-      );
-    }
-
-    const handle = ig.username ? `@${ig.username.replace(/^@/, '')}` : ig.name || ig.id;
+    const linked = await fetchLinkedInstagramAccount(accessToken);
+    const handle = `@${linked.igUsername.replace(/^@/, '')}`;
     return {
-      providerAccountId: ig.id,
+      providerAccountId: linked.igUserId,
       handle,
-      displayName: ig.name || handle,
-      avatarUrl: ig.profile_picture_url || null,
+      displayName: linked.displayName || handle,
+      avatarUrl: linked.avatarUrl,
       meta: {
-        igUserId: ig.id,
-        facebookPageId: linkedPage.id,
-        facebookPageName: linkedPage.name
+        igUserId: linked.igUserId,
+        facebookPageId: linked.pageId || undefined,
+        facebookPageName: linked.pageName || undefined
       }
     };
   },
@@ -212,11 +136,6 @@ export const instagramAdapter: SocialProviderAdapter = {
 
     if (!media.mimeType.includes('mp4') && !media.mimeType.includes('quicktime')) {
       errors.push('Instagram Reels exige vídeo em formato MP4 ou MOV (H.264 + AAC).');
-    }
-    if (!media.publicUrl.startsWith('https://')) {
-      warnings.push(
-        'Instagram Graph API exige uma URL HTTPS pública (configure PUBLIC_BASE_URL com HTTPS em produção ou túnel local).'
-      );
     }
     if (media.durationSeconds != null) {
       if (media.durationSeconds < 3) {
@@ -241,120 +160,27 @@ export const instagramAdapter: SocialProviderAdapter = {
     if (!igUserId) {
       throw new ProviderHttpError('instagram', 400, 'ID da conta Instagram Business ausente.');
     }
-    if (!media.publicUrl.startsWith('https://')) {
-      throw new ProviderHttpError(
-        'instagram',
-        400,
-        'Instagram Reels exige PUBLIC_BASE_URL com HTTPS público acessível pelos servidores da Meta.'
-      );
-    }
 
     const igMeta = metadata.instagram;
     const caption = buildInstagramCaption(igMeta).slice(0, 2200);
 
-    // 1. Cria container de mídia REELS
-    const createBody = new URLSearchParams({
-      media_type: 'REELS',
-      video_url: media.publicUrl,
+    const hasHttpsUrl =
+      media.publicUrl.startsWith('https://') &&
+      !media.publicUrl.includes('localhost') &&
+      !media.publicUrl.includes('127.0.0.1');
+
+    const result = await publishInstagramReel({
+      accessToken,
+      igUserId,
       caption,
-      share_to_feed: igMeta?.shareToFeed === false ? 'false' : 'true',
-      access_token: accessToken
+      shareToFeed: igMeta?.shareToFeed === false ? false : true,
+      publicVideoUrl: hasHttpsUrl ? media.publicUrl : undefined,
+      localFilePath: media.filePath
     });
-
-    const createRes = await fetch(`${GRAPH_BASE_URL}/${encodeURIComponent(igUserId)}/media`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: createBody.toString()
-    });
-    const createJson = (await createRes.json().catch(() => ({}))) as {
-      id?: string;
-      error?: { message?: string };
-    };
-    if (!createRes.ok || !createJson.id) {
-      throw new ProviderHttpError(
-        'instagram',
-        createRes.status,
-        createJson.error?.message || 'Instagram recusou a criação do container de Reels.'
-      );
-    }
-
-    const creationId = createJson.id;
-
-    // 2. Polling até status_code === FINISHED
-    let ready = false;
-    for (let attempt = 0; attempt < 24; attempt++) {
-      await sleep(3000);
-      const checkUrl = new URL(`${GRAPH_BASE_URL}/${encodeURIComponent(creationId)}`);
-      checkUrl.searchParams.set('fields', 'status_code,status');
-      checkUrl.searchParams.set('access_token', accessToken);
-
-      const checkRes = await fetch(checkUrl.toString());
-      const checkJson = (await checkRes.json().catch(() => ({}))) as {
-        status_code?: string;
-        status?: string;
-        error?: { message?: string };
-      };
-      if (checkJson.status_code === 'FINISHED') {
-        ready = true;
-        break;
-      }
-      if (checkJson.status_code === 'ERROR' || checkJson.status_code === 'EXPIRED') {
-        throw new ProviderHttpError(
-          'instagram',
-          400,
-          checkJson.status || 'Instagram falhou ao processar o vídeo do Reel.'
-        );
-      }
-    }
-
-    if (!ready) {
-      throw new ProviderHttpError(
-        'instagram',
-        504,
-        'Tempo limite excedido aguardando o Instagram processar o Reel.'
-      );
-    }
-
-    // 3. Publica o container
-    const pubBody = new URLSearchParams({
-      creation_id: creationId,
-      access_token: accessToken
-    });
-    const pubRes = await fetch(`${GRAPH_BASE_URL}/${encodeURIComponent(igUserId)}/media_publish`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: pubBody.toString()
-    });
-    const pubJson = (await pubRes.json().catch(() => ({}))) as {
-      id?: string;
-      error?: { message?: string };
-    };
-    if (!pubRes.ok || !pubJson.id) {
-      throw new ProviderHttpError(
-        'instagram',
-        pubRes.status,
-        pubJson.error?.message || 'Falha ao publicar o Reel no Instagram.'
-      );
-    }
-
-    // Busca permalink se disponível
-    let permalink: string | null = null;
-    try {
-      const linkUrl = new URL(`${GRAPH_BASE_URL}/${encodeURIComponent(pubJson.id)}`);
-      linkUrl.searchParams.set('fields', 'permalink');
-      linkUrl.searchParams.set('access_token', accessToken);
-      const linkRes = await fetch(linkUrl.toString());
-      if (linkRes.ok) {
-        const linkJson = (await linkRes.json().catch(() => ({}))) as { permalink?: string };
-        permalink = linkJson.permalink || null;
-      }
-    } catch {
-      // permalink é opcional
-    }
 
     return {
-      externalPostId: pubJson.id,
-      externalUrl: permalink,
+      externalPostId: result.mediaId,
+      externalUrl: result.permalink,
       rawStatus: 'PUBLISHED'
     };
   }
