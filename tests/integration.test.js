@@ -5,6 +5,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// Isola a suíte de testes do banco remoto de produção caso exista no .env local
+process.env.DATABASE_URL_POOLED = '';
+process.env.POSTGRES_URL = '';
+process.env.DATABASE_URL = '';
+
 const { createApp } = require('../server');
 const { HttpError, TtlCache, fetchJsonWithRetry } = require('../services/httpClient');
 const { KickSessionStore } = require('../services/kickSessionStore');

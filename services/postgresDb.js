@@ -112,19 +112,34 @@ CREATE TABLE IF NOT EXISTS twitch_sessions (
   session_enc TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE social_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE publish_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE kick_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE kick_follows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE kick_web_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE twitch_sessions ENABLE ROW LEVEL SECURITY;
 `;
 
 async function ensureSchema() {
   const pool = getPool();
   if (!pool) return false;
   if (!schemaReadyPromise) {
-    schemaReadyPromise = pool
-      .query(SCHEMA_SQL)
-      .then(() => true)
-      .catch((err) => {
-        schemaReadyPromise = null;
-        throw err;
-      });
+    schemaReadyPromise = (async () => {
+      const existing = await pool.query(
+        `SELECT to_regclass('public.social_accounts') AS social_accounts,
+                to_regclass('public.twitch_sessions') AS twitch_sessions`
+      );
+      const row = existing.rows?.[0];
+      if (row?.social_accounts && row?.twitch_sessions) {
+        return true;
+      }
+      await pool.query(SCHEMA_SQL);
+      return true;
+    })().catch((err) => {
+      schemaReadyPromise = null;
+      throw err;
+    });
   }
   return schemaReadyPromise;
 }
