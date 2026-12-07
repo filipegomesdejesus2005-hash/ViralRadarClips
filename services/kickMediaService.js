@@ -2,7 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { safePutBlob } = require('./blobStorageManager');
+const { pruneLocalTmpCache, safePutBlob } = require('./blobStorageManager');
 
 const DEFAULT_CACHE_DIR = path.join(os.tmpdir(), 'radar-kick-clips-cache');
 const DEFAULT_TTL_MS = 30 * 60 * 1000;
@@ -132,6 +132,7 @@ class KickMediaService {
   }
 
   cleanupOldCache() {
+    pruneLocalTmpCache();
     try {
       const now = Date.now();
       for (const file of fs.readdirSync(this.cacheDir)) {

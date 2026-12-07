@@ -1,10 +1,20 @@
 import crypto from 'crypto';
-import { head, put } from '@vercel/blob';
+import fs from 'fs';
+import { head } from '@vercel/blob';
 import { waitUntil } from '@vercel/functions';
 import {
   cleanupRemoteBlobIfTemporary,
   ensureStagedMediaAvailable
 } from './mediaPipeline';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { safePutBlob } = require('../../../services/blobStorageManager') as {
+  safePutBlob: (
+    pathname: string,
+    bodyOrFactory: string,
+    opts?: { contentType?: string }
+  ) => Promise<{ url: string } | null>;
+};
 import { getProviderAdapter } from './providers';
 import { getSocialIntegrationsStore } from './store';
 import { withAutoRefresh } from './tokenManager';
@@ -28,16 +38,9 @@ function computeOverallJobStatus(targets: PublishJobTarget[]): PublishTargetStat
 
 async function syncJobToRemoteBlob(job: PublishJobRecord): Promise<void> {
   if (!process.env.BLOB_READ_WRITE_TOKEN) return;
-  try {
-    await put(`publish-jobs/${job.id}.json`, JSON.stringify(job), {
-      access: 'public',
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType: 'application/json'
-    });
-  } catch {
-    // non-fatal fallback to local store
-  }
+  await safePutBlob(`publish-jobs/${job.id}.json`, JSON.stringify(job), {
+    contentType: 'application/json'
+  });
 }
 
 export async function readJobWithRemoteFallback(
@@ -199,33 +202,42 @@ async function executePublishJob(
     }
   };
 
-  await Promise.all(
-    currentJob.targets.map(async (target) => {
-      await updateTarget(target.provider, { status: 'publishing', errorMessage: null });
-      const adapter = getProviderAdapter(target.provider);
+  try {
+    await Promise.all(
+      currentJob.targets.map(async (target) => {
+        await updateTarget(target.provider, { status: 'publishing', errorMessage: null });
+        const adapter = getProviderAdapter(target.provider);
+        try {
+          const outcome = await withAutoRefresh(
+            userId,
+            target.provider,
+            async ({ account, accessToken }) =>
+              adapter.publishVideo({ account, accessToken, media, metadata })
+          );
+          await updateTarget(target.provider, {
+            status: 'published',
+            externalPostId: outcome.externalPostId,
+            externalUrl: outcome.externalUrl,
+            errorMessage: null
+          });
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : `Falha ao publicar em ${adapter.label}.`;
+          await updateTarget(target.provider, {
+            status: 'error',
+            errorMessage: message
+          });
+        }
+      })
+    );
+  } finally {
+    await cleanupRemoteBlobIfTemporary(media.publicUrl);
+    if (media.filePath && fs.existsSync(/* turbopackIgnore: true */ media.filePath)) {
       try {
-        const outcome = await withAutoRefresh(
-          userId,
-          target.provider,
-          async ({ account, accessToken }) =>
-            adapter.publishVideo({ account, accessToken, media, metadata })
-        );
-        await updateTarget(target.provider, {
-          status: 'published',
-          externalPostId: outcome.externalPostId,
-          externalUrl: outcome.externalUrl,
-          errorMessage: null
-        });
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : `Falha ao publicar em ${adapter.label}.`;
-        await updateTarget(target.provider, {
-          status: 'error',
-          errorMessage: message
-        });
+        fs.unlinkSync(/* turbopackIgnore: true */ media.filePath);
+      } catch {
+        // ignore
       }
-    })
-  );
-
-  await cleanupRemoteBlobIfTemporary(media.publicUrl);
+    }
+  }
 }

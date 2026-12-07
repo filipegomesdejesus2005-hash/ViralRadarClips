@@ -10,7 +10,8 @@ import { del } from '@vercel/blob';
 import type { StagedMediaRecord, VerticalCropConfig, VerticalCropRect } from './types';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { safePutBlob } = require('../../../services/blobStorageManager') as {
+const { pruneLocalTmpCache, safePutBlob } = require('../../../services/blobStorageManager') as {
+  pruneLocalTmpCache: () => { deletedCount: number; remainingBytes: number };
   safePutBlob: (
     pathname: string,
     bodyOrFactory: () => NodeJS.ReadableStream,
@@ -61,6 +62,7 @@ function writeIndex(index: Record<string, StagedMediaRecord>): void {
 }
 
 export function cleanupExpiredStagedMedia(): void {
+  pruneLocalTmpCache();
   const index = readIndex();
   const now = Date.now();
   let changed = false;
