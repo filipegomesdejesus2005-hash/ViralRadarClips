@@ -7,7 +7,7 @@ import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
 import { del, put } from '@vercel/blob';
-import type { StagedMediaRecord } from './types';
+import type { StagedMediaRecord, VerticalCropConfig, VerticalCropRect } from './types';
 
 const execFileAsync = promisify(execFile);
 
@@ -123,22 +123,118 @@ async function transcodeToMp4(inputPath: string, outputPath: string): Promise<vo
     '-y',
     '-i',
     inputPath,
+    '-r',
+    '30',
+    '-g',
+    '60',
     '-c:v',
     'libx264',
+    '-profile:v',
+    'main',
     '-preset',
     'ultrafast',
     '-crf',
-    '23',
+    '22',
     '-pix_fmt',
     'yuv420p',
     '-c:a',
     'aac',
     '-b:a',
     '128k',
+    '-ar',
+    '44100',
+    '-ac',
+    '2',
     '-movflags',
     '+faststart',
     outputPath
   ]);
+}
+
+function clampCropRect(rect: VerticalCropRect | undefined, fallback: VerticalCropRect): VerticalCropRect {
+  if (!rect) return fallback;
+  const w = Math.max(0.08, Math.min(1, Number(rect.w) || fallback.w));
+  const h = Math.max(0.08, Math.min(1, Number(rect.h) || fallback.h));
+  const x = Math.max(0, Math.min(1 - w, Number(rect.x) || 0));
+  const y = Math.max(0, Math.min(1 - h, Number(rect.y) || 0));
+  return {
+    x: Math.round(x * 10000) / 10000,
+    y: Math.round(y * 10000) / 10000,
+    w: Math.round(w * 10000) / 10000,
+    h: Math.round(h * 10000) / 10000
+  };
+}
+
+/**
+ * Renderiza o corte vertical 9:16 personalizado (Split Webcam + Gameplay ou Tela Cheia) direto no servidor via ffmpeg-static.
+ * Elimina a necessidade de gravar o canvas em tempo real no navegador (evitando travamentos do MediaRecorder).
+ */
+export async function applyCustomVerticalCropToFile(
+  filePath: string,
+  cropConfig: VerticalCropConfig
+): Promise<void> {
+  ensureStageDir();
+  const outPath = `${filePath}.${Date.now()}.crop9x16.mp4`;
+  const ffmpegBin = resolveFfmpegBin();
+
+  const cam = clampCropRect(cropConfig.camRect, { x: 0.03, y: 0.05, w: 0.26, h: 0.3 });
+  const game = clampCropRect(cropConfig.gameRect, { x: 0.26, y: 0, w: 0.48, h: 1 });
+
+  const filterComplex =
+    cropConfig.layoutMode === 'full'
+      ? `[0:v]crop=iw*${game.w}:ih*${game.h}:iw*${game.x}:ih*${game.y},scale=720:1280,setsar=1[v]`
+      : `[0:v]crop=iw*${cam.w}:ih*${cam.h}:iw*${cam.x}:ih*${cam.y},scale=720:448,drawbox=x=0:y=444:w=720:h=4:color=#9146ff:t=fill[cam];` +
+        `[0:v]crop=iw*${game.w}:ih*${game.h}:iw*${game.x}:ih*${game.y},scale=720:832[game];` +
+        `[cam][game]vstack=inputs=2,setsar=1[v]`;
+
+  try {
+    await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
+      '-y',
+      '-i',
+      filePath,
+      '-filter_complex',
+      filterComplex,
+      '-map',
+      '[v]',
+      '-map',
+      '0:a?',
+      '-r',
+      '30',
+      '-g',
+      '60',
+      '-c:v',
+      'libx264',
+      '-profile:v',
+      'main',
+      '-preset',
+      'ultrafast',
+      '-crf',
+      '22',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-ar',
+      '44100',
+      '-ac',
+      '2',
+      '-movflags',
+      '+faststart',
+      outPath
+    ]);
+    fs.renameSync(outPath, filePath);
+  } catch (err) {
+    if (fs.existsSync(/* turbopackIgnore: true */ outPath)) {
+      try {
+        fs.unlinkSync(/* turbopackIgnore: true */ outPath);
+      } catch {
+        // ignore
+      }
+    }
+    throw err;
+  }
 }
 
 export async function stageVideoFromStream(params: {
@@ -148,6 +244,7 @@ export async function stageVideoFromStream(params: {
   mimeType: string;
   publicBaseUrl: string;
   existingPublicBlobUrl?: string;
+  cropConfig?: VerticalCropConfig | null;
 }): Promise<StagedMediaRecord> {
   cleanupExpiredStagedMedia();
   ensureStageDir();
@@ -171,7 +268,10 @@ export async function stageVideoFromStream(params: {
   try {
     await pipeline(params.stream, writeStream);
 
-    if (isWebm) {
+    if (params.cropConfig) {
+      fs.renameSync(rawPath, finalPath);
+      await applyCustomVerticalCropToFile(finalPath, params.cropConfig);
+    } else if (isWebm) {
       await transcodeToMp4(rawPath, finalPath);
       fs.unlinkSync(/* turbopackIgnore: true */ rawPath);
     } else {
@@ -196,9 +296,8 @@ export async function stageVideoFromStream(params: {
 
   let publicUrl = `${params.publicBaseUrl.replace(/\/+$/, '')}/api/integrations/media/${id}`;
 
-  // Se já veio como MP4 direto do Vercel Blob, reaproveita a URL CDN; se precisou converter WebM->MP4
-  // ou veio de stream local e o Vercel Blob está ativo, sobe o MP4 final para o Vercel Blob.
-  if (!isWebm && params.existingPublicBlobUrl?.includes('.blob.vercel-storage.com')) {
+  const wasTransformed = isWebm || Boolean(params.cropConfig);
+  if (!wasTransformed && params.existingPublicBlobUrl?.includes('.blob.vercel-storage.com')) {
     publicUrl = params.existingPublicBlobUrl;
   } else if (process.env.BLOB_READ_WRITE_TOKEN) {
     const uploaded = await put(`social-staged/${id}.mp4`, fs.createReadStream(finalPath), {
@@ -209,7 +308,6 @@ export async function stageVideoFromStream(params: {
     });
     publicUrl = uploaded.url;
 
-    // Se havia um blob temporário .webm anterior, remove para não acumular storage
     if (isWebm && params.existingPublicBlobUrl?.includes('.blob.vercel-storage.com')) {
       await del(params.existingPublicBlobUrl).catch(() => {});
     }
@@ -241,6 +339,7 @@ export async function stageVideoFromUrl(params: {
   videoUrl: string;
   cookieHeader?: string;
   publicBaseUrl: string;
+  cropConfig?: VerticalCropConfig | null;
 }): Promise<StagedMediaRecord> {
   const parsed = new URL(params.videoUrl);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -252,7 +351,10 @@ export async function stageVideoFromUrl(params: {
     headers.cookie = params.cookieHeader;
   }
 
-  const res = await fetch(params.videoUrl, { headers });
+  const res = await fetch(params.videoUrl, {
+    headers,
+    signal: AbortSignal.timeout(45_000)
+  });
   if (!res.ok || !res.body) {
     throw new Error(`Não foi possível baixar o vídeo do clipe (HTTP ${res.status}).`);
   }
@@ -269,7 +371,8 @@ export async function stageVideoFromUrl(params: {
     originalName,
     mimeType: contentType,
     publicBaseUrl: params.publicBaseUrl,
-    existingPublicBlobUrl: isBlobUrl ? params.videoUrl : undefined
+    existingPublicBlobUrl: isBlobUrl ? params.videoUrl : undefined,
+    cropConfig: params.cropConfig
   });
 }
 
@@ -411,8 +514,14 @@ export async function ensureVerticalShortMedia(
         '[v]',
         '-map',
         '0:a?',
+        '-r',
+        '30',
+        '-g',
+        '60',
         '-c:v',
         'libx264',
+        '-profile:v',
+        'main',
         '-preset',
         'ultrafast',
         '-crf',
@@ -423,6 +532,10 @@ export async function ensureVerticalShortMedia(
         'aac',
         '-b:a',
         '128k',
+        '-ar',
+        '44100',
+        '-ac',
+        '2',
         '-movflags',
         '+faststart',
         outPath
@@ -439,8 +552,14 @@ export async function ensureVerticalShortMedia(
         '0:v:0',
         '-map',
         '0:a?',
+        '-r',
+        '30',
+        '-g',
+        '60',
         '-c:v',
         'libx264',
+        '-profile:v',
+        'main',
         '-preset',
         'ultrafast',
         '-crf',
@@ -451,6 +570,10 @@ export async function ensureVerticalShortMedia(
         'aac',
         '-b:a',
         '128k',
+        '-ar',
+        '44100',
+        '-ac',
+        '2',
         '-movflags',
         '+faststart',
         outPath

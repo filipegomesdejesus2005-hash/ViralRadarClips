@@ -71,6 +71,19 @@ export interface ProviderProfile {
   meta?: SocialAccountRecord['meta'];
 }
 
+export interface VerticalCropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface VerticalCropConfig {
+  layoutMode: 'split' | 'full';
+  camRect: VerticalCropRect;
+  gameRect: VerticalCropRect;
+}
+
 export interface StagedMediaRecord {
   id: string;
   userId: string;

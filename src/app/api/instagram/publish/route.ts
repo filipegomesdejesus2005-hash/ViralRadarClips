@@ -16,6 +16,7 @@ import {
   stageVideoFromUrl
 } from '@/lib/integrations/mediaPipeline';
 import { getAuthenticatedUser } from '@/lib/integrations/session';
+import type { VerticalCropConfig } from '@/lib/integrations/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -57,6 +58,7 @@ export async function POST(req: NextRequest) {
   let shareToFeed = true;
   let uploadedFile: File | null = null;
   let videoUrl = '';
+  let cropConfig: VerticalCropConfig | null = null;
 
   try {
     if (contentType.includes('multipart/form-data')) {
@@ -87,11 +89,13 @@ export async function POST(req: NextRequest) {
         caption?: string;
         hashtags?: string | string[];
         shareToFeed?: boolean;
+        cropConfig?: VerticalCropConfig | null;
       };
       videoUrl = (body.videoUrl || '').trim();
       caption = body.caption || '';
       hashtags = Array.isArray(body.hashtags) ? body.hashtags.join(' ') : body.hashtags || '';
       shareToFeed = body.shareToFeed === false ? false : true;
+      cropConfig = body.cropConfig || null;
     }
 
     const finalCaption = composeCaption(caption, hashtags);
@@ -168,6 +172,7 @@ export async function POST(req: NextRequest) {
     const resolvedUrl = videoUrl.startsWith('/') ? `${publicBaseUrl}${videoUrl}` : videoUrl;
     const lowerUrl = resolvedUrl.toLowerCase();
     const isDirectPublicMp4 =
+      !cropConfig &&
       resolvedUrl.startsWith('https://') &&
       !resolvedUrl.includes('localhost') &&
       !resolvedUrl.includes('127.0.0.1') &&
@@ -213,7 +218,8 @@ export async function POST(req: NextRequest) {
       userId: ownerId,
       videoUrl: resolvedUrl,
       cookieHeader: req.headers.get('cookie') || undefined,
-      publicBaseUrl
+      publicBaseUrl,
+      cropConfig
     });
     const staged = await ensureVerticalShortMedia(stagedRaw, {
       maxDurationSeconds: 89.5,

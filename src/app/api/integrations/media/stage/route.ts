@@ -6,6 +6,7 @@ import {
   stageVideoFromUrl
 } from '@/lib/integrations/mediaPipeline';
 import { getAppBaseUrl, getAuthenticatedUser } from '@/lib/integrations/session';
+import type { VerticalCropConfig } from '@/lib/integrations/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -60,6 +61,7 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as {
       blobUrl?: string;
       videoUrl?: string;
+      cropConfig?: VerticalCropConfig | null;
     };
     const rawUrl = (body.blobUrl || body.videoUrl)?.trim();
     if (!rawUrl) {
@@ -74,7 +76,8 @@ export async function POST(req: NextRequest) {
       userId: user.userId,
       videoUrl: resolvedUrl,
       cookieHeader: req.headers.get('cookie') || undefined,
-      publicBaseUrl
+      publicBaseUrl,
+      cropConfig: body.cropConfig || null
     });
 
     return NextResponse.json({

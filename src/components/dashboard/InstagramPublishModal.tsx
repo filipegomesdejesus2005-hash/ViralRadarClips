@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { SiInstagram } from 'react-icons/si';
 import { cn } from '@/lib/utils';
+import type { VerticalCropConfig } from '@/lib/integrations/types';
 
 export interface InstagramPublishModalProps {
   isOpen: boolean;
@@ -21,6 +22,8 @@ export interface InstagramPublishModalProps {
   videoBlob: Blob | null;
   videoUrl?: string;
   previewUrl?: string;
+  posterUrl?: string | null;
+  cropConfig?: VerticalCropConfig | null;
   defaultTitle?: string;
   durationSeconds?: number | null;
   onConnectionChanged?: () => void;
@@ -57,6 +60,8 @@ export function InstagramPublishModal({
   videoBlob,
   videoUrl,
   previewUrl,
+  posterUrl = null,
+  cropConfig = null,
   defaultTitle = '',
   durationSeconds = null,
   onConnectionChanged
@@ -232,6 +237,7 @@ export function InstagramPublishModal({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             videoUrl,
+            cropConfig,
             caption: caption.trim(),
             hashtags: hashtags.trim(),
             shareToFeed
@@ -310,7 +316,13 @@ export function InstagramPublishModal({
         <div className="grid grid-cols-1 gap-5 p-5 sm:grid-cols-[auto_1fr]">
           {/* Preview 9:16 */}
           <div className="flex flex-col items-center gap-2">
-            {previewSrc ? (
+            {posterUrl && cropConfig ? (
+              <img
+                src={posterUrl}
+                alt="Preview 9:16 personalizado"
+                className="aspect-[9/16] max-h-72 rounded-xl border border-white/[0.08] bg-black object-cover"
+              />
+            ) : previewSrc ? (
               <video
                 key={previewSrc}
                 src={previewSrc}
@@ -326,9 +338,11 @@ export function InstagramPublishModal({
               </div>
             )}
             <span className="rounded border border-pink-500/30 bg-pink-500/10 px-2 py-0.5 font-mono text-[10px] text-pink-300">
-              {videoBlob
-                ? `9:16 MP4 · ${(videoBlob.size / (1024 * 1024)).toFixed(1)} MB`
-                : 'Clipe selecionado'}
+              {cropConfig
+                ? `✂️ Corte 9:16 (${cropConfig.layoutMode === 'split' ? 'Webcam + Game' : 'Tela Cheia'})`
+                : videoBlob
+                  ? `9:16 MP4 · ${(videoBlob.size / (1024 * 1024)).toFixed(1)} MB`
+                  : 'Clipe 9:16 auto'}
             </span>
           </div>
 

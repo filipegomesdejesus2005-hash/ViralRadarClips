@@ -123,6 +123,7 @@ export function VerticalEditorModal({
   const [isExporting, setIsExporting] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [exportedBlob, setExportedBlob] = useState<Blob | null>(null);
+  const [posterSnapshot, setPosterSnapshot] = useState<string | null>(null);
   const [tiktokModalOpen, setTiktokModalOpen] = useState(false);
   const [instagramModalOpen, setInstagramModalOpen] = useState(false);
   const [socialTargetProvider, setSocialTargetProvider] = useState<SocialProvider | null>(null);
@@ -291,6 +292,7 @@ export function VerticalEditorModal({
     setExportStatus('');
     setAiStatus('');
     setExportedBlob(null);
+    setPosterSnapshot(null);
     setTiktokModalOpen(false);
     setInstagramModalOpen(false);
     setSocialTargetProvider(null);
@@ -543,57 +545,76 @@ export function VerticalEditorModal({
     });
   }
 
+  function capturePosterSnapshot(): string | null {
+    try {
+      renderVerticalFrame();
+      return canvasRef.current ? canvasRef.current.toDataURL('image/jpeg', 0.85) : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function handleExport() {
-    const blob = await renderVerticalBlob();
-    if (!blob || !clipId) return;
+    if (!clipId || isExporting) return;
+    setIsExporting(true);
+    setExportStatus('⚡ Renderizando MP4 9:16 em alta velocidade no servidor...');
 
-    const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${clipId}-9x16.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    try {
+      const res = await fetch('/api/integrations/media/render-9x16', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clipId,
+          platform,
+          cropConfig: {
+            layoutMode: layoutModeRef.current,
+            camRect: camRectRef.current,
+            gameRect: gameRectRef.current
+          }
+        })
+      });
 
-    setExportStatus(`✅ Vídeo 9:16 (.${ext.toUpperCase()}) baixado com sucesso!`);
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'Falha ao renderizar MP4 9:16 no servidor.');
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${clipId}-9x16.mp4`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      setExportStatus('✅ Vídeo 9:16 (.MP4) renderizado e baixado com sucesso!');
+    } catch (err) {
+      setExportStatus(
+        `❌ ${err instanceof Error ? err.message : 'Erro ao renderizar vídeo 9:16.'}`
+      );
+    } finally {
+      setIsExporting(false);
+    }
   }
 
-  async function handleSendToTikTok() {
-    if (exportedBlob) {
-      setSocialTargetProvider('tiktok');
-      return;
-    }
-    const blob = await renderVerticalBlob();
-    if (blob) {
-      setExportStatus('✅ Vídeo 9:16 renderizado! Revise e publique no TikTok.');
-      setSocialTargetProvider('tiktok');
-    }
+  function handleSendToTikTok() {
+    videoRef.current?.pause();
+    setPosterSnapshot(capturePosterSnapshot());
+    setSocialTargetProvider('tiktok');
   }
 
-  async function handleSendToInstagram() {
-    if (exportedBlob) {
-      setInstagramModalOpen(true);
-      return;
-    }
-    const blob = await renderVerticalBlob();
-    if (blob) {
-      setExportStatus('✅ Vídeo 9:16 renderizado! Revise e publique no Instagram Reels.');
-      setInstagramModalOpen(true);
-    }
+  function handleSendToInstagram() {
+    videoRef.current?.pause();
+    setPosterSnapshot(capturePosterSnapshot());
+    setInstagramModalOpen(true);
   }
 
-  async function handleSendToYouTube() {
-    if (exportedBlob) {
-      setSocialTargetProvider('youtube');
-      return;
-    }
-    const blob = await renderVerticalBlob();
-    if (blob) {
-      setExportStatus('✅ Vídeo 9:16 renderizado! Revise e publique no YouTube Shorts.');
-      setSocialTargetProvider('youtube');
-    }
+  function handleSendToYouTube() {
+    videoRef.current?.pause();
+    setPosterSnapshot(capturePosterSnapshot());
+    setSocialTargetProvider('youtube');
   }
 
   if (!clipId) return null;
@@ -812,7 +833,7 @@ export function VerticalEditorModal({
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#00e676] to-[#00b248] py-3 text-sm font-extrabold text-[#031a0b] shadow-[0_8px_25px_rgba(0,230,118,0.3)] hover:brightness-105 transition disabled:opacity-50 cursor-pointer"
               >
                 <Download className="h-4 w-4" />
-                {isExporting ? 'Gravando 9:16...' : 'Renderizar e Baixar 9:16'}
+                {isExporting ? 'Renderizando MP4 9:16...' : 'Renderizar e Baixar 9:16'}
               </button>
 
               <button
@@ -888,7 +909,15 @@ export function VerticalEditorModal({
       <InstagramPublishModal
         isOpen={instagramModalOpen}
         onClose={() => setInstagramModalOpen(false)}
-        videoBlob={exportedBlob}
+        videoBlob={null}
+        videoUrl={`/api/download-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}`}
+        previewUrl={`/api/stream-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}`}
+        posterUrl={posterSnapshot}
+        cropConfig={{
+          layoutMode,
+          camRect,
+          gameRect
+        }}
         defaultTitle={clipTitle}
         durationSeconds={duration || null}
         onConnectionChanged={onRefreshIntegrations}
@@ -905,7 +934,15 @@ export function VerticalEditorModal({
           onClose();
           onOpenIntegrations?.();
         }}
-        videoBlob={exportedBlob}
+        videoBlob={null}
+        videoUrl={`/api/download-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}`}
+        previewUrl={`/api/stream-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}`}
+        posterUrl={posterSnapshot}
+        cropConfig={{
+          layoutMode,
+          camRect,
+          gameRect
+        }}
         defaultTitle={clipTitle}
         durationSeconds={duration || null}
       />

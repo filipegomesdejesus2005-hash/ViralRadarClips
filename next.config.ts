@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ['ffmpeg-static'],
   outputFileTracingIncludes: {
     '/api/integrations/media/stage': ['./node_modules/ffmpeg-static/**/*'],
+    '/api/integrations/media/render-9x16': ['./node_modules/ffmpeg-static/**/*'],
     '/api/integrations/publish': ['./node_modules/ffmpeg-static/**/*'],
     '/api/instagram/publish': ['./node_modules/ffmpeg-static/**/*'],
     '/api/[...path]': ['./node_modules/ffmpeg-static/**/*']

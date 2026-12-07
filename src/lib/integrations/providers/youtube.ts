@@ -278,18 +278,16 @@ export const youtubeAdapter: SocialProviderAdapter = {
       );
     }
 
-    const fileStream = fs.createReadStream(verticalMedia.filePath);
-    const webStream = Readable.toWeb(fileStream) as unknown as BodyInit;
+    const mp4Bytes = await fs.promises.readFile(verticalMedia.filePath);
 
     const uploadRes = await fetch(uploadUrl, {
       method: 'PUT',
       headers: {
         'Content-Type': 'video/mp4',
-        'Content-Length': String(verticalMedia.sizeBytes)
+        'Content-Length': String(mp4Bytes.byteLength)
       },
-      body: webStream,
-      // @ts-expect-error Node fetch requires duplex='half' when streaming request body
-      duplex: 'half'
+      body: new Uint8Array(mp4Bytes),
+      signal: AbortSignal.timeout(120_000)
     });
 
     const uploaded = (await uploadRes.json().catch(() => ({}))) as {

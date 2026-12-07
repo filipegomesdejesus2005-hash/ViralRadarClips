@@ -22,7 +22,8 @@ import type {
   PublishTargetState,
   SocialProvider,
   TikTokCreatorInfo,
-  TikTokPrivacyLevel
+  TikTokPrivacyLevel,
+  VerticalCropConfig
 } from '@/lib/integrations/types';
 
 export interface SocialPublishModalProps {
@@ -36,6 +37,8 @@ export interface SocialPublishModalProps {
   videoBlob?: Blob | null;
   videoUrl?: string;
   previewUrl?: string;
+  posterUrl?: string | null;
+  cropConfig?: VerticalCropConfig | null;
   defaultTitle?: string;
   durationSeconds?: number | null;
 }
@@ -134,6 +137,8 @@ export function SocialPublishModal({
   videoBlob = null,
   videoUrl,
   previewUrl,
+  posterUrl = null,
+  cropConfig = null,
   defaultTitle = '',
   durationSeconds = null
 }: SocialPublishModalProps) {
@@ -314,9 +319,9 @@ export function SocialPublishModal({
       warnings.push('Vídeos curtos exigem no mínimo 3 segundos.');
     }
   }
-  if (!videoBlob && hasVideo) {
+  if (!videoBlob && !cropConfig && hasVideo) {
     warnings.push(
-      'Dica: use o botão 9:16 do clipe se quiser enquadrar Webcam + Gameplay na vertical antes de postar.'
+      'Dica: o vídeo será formatado automaticamente em 9:16 (ou use o botão 9:16 do clipe para posicionar Webcam + Gameplay manualmente).'
     );
   }
 
@@ -399,7 +404,7 @@ export function SocialPublishModal({
         stageRes = await fetch('/api/integrations/media/stage', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ videoUrl })
+          body: JSON.stringify({ videoUrl, cropConfig })
         });
       }
 
@@ -528,7 +533,13 @@ export function SocialPublishModal({
           {/* Preview Column */}
           <div className="flex flex-col items-center gap-2">
             <div className="flex aspect-[9/16] max-h-72 items-center justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-black">
-              {previewSrc ? (
+              {posterUrl && cropConfig ? (
+                <img
+                  src={posterUrl}
+                  alt="Preview 9:16 personalizado"
+                  className="h-full w-full object-cover"
+                />
+              ) : previewSrc ? (
                 <video
                   key={previewSrc}
                   src={previewSrc}
@@ -543,11 +554,13 @@ export function SocialPublishModal({
               )}
             </div>
             <span className="rounded border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-zinc-300">
-              {videoBlob
-                ? `9:16 MP4 · ${(videoBlob.size / (1024 * 1024)).toFixed(1)} MB`
-                : durationSeconds != null
-                  ? `Clipe · ${Math.round(durationSeconds)}s`
-                  : 'Clipe selecionado'}
+              {cropConfig
+                ? `✂️ Corte 9:16 (${cropConfig.layoutMode === 'split' ? 'Webcam + Game' : 'Tela Cheia'})`
+                : videoBlob
+                  ? `9:16 MP4 · ${(videoBlob.size / (1024 * 1024)).toFixed(1)} MB`
+                  : durationSeconds != null
+                    ? `Clipe 9:16 auto · ${Math.round(durationSeconds)}s`
+                    : 'Clipe selecionado'}
             </span>
           </div>
 
