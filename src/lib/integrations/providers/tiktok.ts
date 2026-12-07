@@ -8,7 +8,9 @@ import type {
   PublishOutcome,
   SocialAccountRecord,
   SocialProviderAdapter,
-  StagedMediaRecord
+  StagedMediaRecord,
+  TikTokCreatorInfo,
+  TikTokPrivacyLevel
 } from '../types';
 
 const TIKTOK_AUTH_URL = 'https://www.tiktok.com/v2/auth/authorize/';
@@ -16,6 +18,7 @@ const TIKTOK_TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
 const TIKTOK_REVOKE_URL = 'https://open.tiktokapis.com/v2/oauth/revoke/';
 const TIKTOK_USER_INFO_URL =
   'https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,avatar_url,display_name,username';
+const TIKTOK_CREATOR_INFO_URL = 'https://open.tiktokapis.com/v2/post/publish/creator_info/query/';
 const TIKTOK_PUBLISH_INIT_URL = 'https://open.tiktokapis.com/v2/post/publish/video/init/';
 const TIKTOK_PUBLISH_STATUS_URL = 'https://open.tiktokapis.com/v2/post/publish/status/fetch/';
 
@@ -40,6 +43,59 @@ function getClientKey(): string {
 
 function getClientSecret(): string {
   return process.env.TIKTOK_CLIENT_SECRET?.trim() || '';
+}
+
+export async function queryTikTokCreatorInfo(accessToken: string): Promise<TikTokCreatorInfo> {
+  const isSandboxApp = getClientKey().startsWith('sbaw');
+  const res = await fetch(TIKTOK_CREATOR_INFO_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json; charset=UTF-8'
+    }
+  });
+
+  const json = (await res.json().catch(() => ({}))) as {
+    data?: {
+      creator_avatar_url?: string;
+      creator_username?: string;
+      creator_nickname?: string;
+      privacy_level_options?: TikTokPrivacyLevel[];
+      comment_disabled?: boolean;
+      duet_disabled?: boolean;
+      stitch_disabled?: boolean;
+      max_video_post_duration_sec?: number;
+    };
+    error?: { code?: string; message?: string };
+  };
+
+  if (!res.ok || (json.error?.code && json.error.code !== 'ok')) {
+    throw new ProviderHttpError(
+      'tiktok',
+      res.status || 400,
+      json.error?.message || 'Não foi possível consultar creator_info do TikTok.'
+    );
+  }
+
+  const d = json.data || {};
+  const validOptions: TikTokPrivacyLevel[] = Array.isArray(d.privacy_level_options) &&
+    d.privacy_level_options.length > 0
+    ? d.privacy_level_options
+    : isSandboxApp
+      ? ['SELF_ONLY']
+      : ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'];
+
+  return {
+    creatorAvatarUrl: d.creator_avatar_url || null,
+    creatorUsername: d.creator_username || '',
+    creatorNickname: d.creator_nickname || d.creator_username || 'TikTok Creator',
+    privacyLevelOptions: validOptions,
+    commentDisabled: Boolean(d.comment_disabled),
+    duetDisabled: Boolean(d.duet_disabled),
+    stitchDisabled: Boolean(d.stitch_disabled),
+    maxVideoPostDurationSec: d.max_video_post_duration_sec || TIKTOK_MAX_DURATION_SEC,
+    isSandboxApp
+  };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -265,7 +321,9 @@ export const tiktokAdapter: SocialProviderAdapter = {
             privacy_level: privacyLevel,
             disable_comment: Boolean(tk?.disableComment),
             disable_duet: Boolean(tk?.disableDuet),
-            disable_stitch: Boolean(tk?.disableStitch)
+            disable_stitch: Boolean(tk?.disableStitch),
+            brand_content_toggle: Boolean(tk?.brandContentToggle),
+            brand_organic_toggle: Boolean(tk?.brandOrganicToggle)
           },
           source_info: {
             source: 'FILE_UPLOAD',

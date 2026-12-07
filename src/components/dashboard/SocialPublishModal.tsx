@@ -20,7 +20,9 @@ import type {
   PublishJobRecord,
   PublishMetadataByProvider,
   PublishTargetState,
-  SocialProvider
+  SocialProvider,
+  TikTokCreatorInfo,
+  TikTokPrivacyLevel
 } from '@/lib/integrations/types';
 
 export interface SocialPublishModalProps {
@@ -42,6 +44,13 @@ const PROVIDER_ICON: Record<SocialProvider, React.ReactNode> = {
   tiktok: <SiTiktok className="h-4 w-4" />,
   youtube: <SiYoutube className="h-4 w-4" />,
   instagram: <SiInstagram className="h-4 w-4" />
+};
+
+const TIKTOK_PRIVACY_LABELS: Record<TikTokPrivacyLevel, string> = {
+  PUBLIC_TO_EVERYONE: 'Público (Todos)',
+  MUTUAL_FOLLOW_FRIENDS: 'Amigos (Seguidores mútuos)',
+  FOLLOWER_OF_CREATOR: 'Seguidores',
+  SELF_ONLY: 'Privado (Somente eu)'
 };
 
 const PROVIDER_LABEL: Record<SocialProvider, string> = {
@@ -142,9 +151,17 @@ export function SocialPublishModal({
   const [title, setTitle] = useState(defaultTitle);
   const [caption, setCaption] = useState(defaultTitle);
   const [hashtags, setHashtags] = useState('#clips #gaming #viral');
-  const [tiktokPrivacy, setTiktokPrivacy] = useState<
-    'PUBLIC_TO_EVERYONE' | 'MUTUAL_FOLLOW_FRIENDS' | 'SELF_ONLY'
-  >('PUBLIC_TO_EVERYONE');
+  // TikTok Direct Post UX Compliance: sem valor pré-selecionado, interações desmarcadas por padrão e divulgação comercial
+  const [tiktokCreatorInfo, setTiktokCreatorInfo] = useState<TikTokCreatorInfo | null>(null);
+  const [tiktokCreatorLoading, setTiktokCreatorLoading] = useState(false);
+  const [tiktokPrivacy, setTiktokPrivacy] = useState<TikTokPrivacyLevel | ''>('');
+  const [tiktokAllowComment, setTiktokAllowComment] = useState(false);
+  const [tiktokAllowDuet, setTiktokAllowDuet] = useState(false);
+  const [tiktokAllowStitch, setTiktokAllowStitch] = useState(false);
+  const [tiktokCommercialToggle, setTiktokCommercialToggle] = useState(false);
+  const [tiktokBrandOrganic, setTiktokBrandOrganic] = useState(false);
+  const [tiktokBrandContent, setTiktokBrandContent] = useState(false);
+
   const [youtubePrivacy, setYoutubePrivacy] = useState<'public' | 'unlisted' | 'private'>('public');
   const [instagramShareToFeed, setInstagramShareToFeed] = useState(true);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -184,10 +201,42 @@ export function SocialPublishModal({
       setTitle(cleanDefault.slice(0, 100));
     }
     setCaption(cleanDefault);
+    setTiktokPrivacy('');
+    setTiktokAllowComment(false);
+    setTiktokAllowDuet(false);
+    setTiktokAllowStitch(false);
+    setTiktokCommercialToggle(false);
+    setTiktokBrandOrganic(false);
+    setTiktokBrandContent(false);
     setPhase('idle');
     setError(null);
     setJob(null);
   }, [isOpen, defaultTitle, targetProvider, connectedProviders]);
+
+  // Consulta obrigatória a /v2/post/publish/creator_info/query/ ao abrir modal do TikTok conectado
+  useEffect(() => {
+    if (!isOpen || targetProvider !== 'tiktok' || !singleConfig?.account) {
+      setTiktokCreatorInfo(null);
+      return;
+    }
+    let cancelled = false;
+    setTiktokCreatorLoading(true);
+    fetch('/api/integrations/tiktok/creator-info', { cache: 'no-store' })
+      .then((r) => r.json().catch(() => null))
+      .then((data: { ok?: boolean; creatorInfo?: TikTokCreatorInfo } | null) => {
+        if (cancelled) return;
+        if (data?.ok && data.creatorInfo) {
+          setTiktokCreatorInfo(data.creatorInfo);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTiktokCreatorLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, targetProvider, singleConfig?.account]);
 
   // Poll job status while pending or publishing
   useEffect(() => {
@@ -227,9 +276,31 @@ export function SocialPublishModal({
   const hasVideo = Boolean(videoBlob || videoUrl);
   const singleTheme = targetProvider ? PROVIDER_THEME[targetProvider] : null;
   const singleAccount = singleConfig?.account || null;
-  const canSubmit = targetProvider
-    ? Boolean(singleAccount) && hasVideo && phase !== 'staging'
-    : connectedProviders.length > 0 && activeProviders.length > 0 && hasVideo && phase !== 'staging';
+
+  const isTiktokTarget = activeProviders.includes('tiktok');
+  const tiktokPrivacyOptions: TikTokPrivacyLevel[] =
+    tiktokCreatorInfo?.privacyLevelOptions && tiktokCreatorInfo.privacyLevelOptions.length > 0
+      ? tiktokCreatorInfo.privacyLevelOptions
+      : ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'];
+
+  const tiktokCommercialInvalid =
+    isTiktokTarget && tiktokCommercialToggle && !tiktokBrandOrganic && !tiktokBrandContent;
+  const tiktokPrivacyInvalid =
+    isTiktokTarget && (!tiktokPrivacy || (tiktokBrandContent && tiktokPrivacy === 'SELF_ONLY'));
+  const tiktokDurationInvalid =
+    isTiktokTarget &&
+    durationSeconds != null &&
+    tiktokCreatorInfo?.maxVideoPostDurationSec != null &&
+    durationSeconds > tiktokCreatorInfo.maxVideoPostDurationSec;
+
+  const canSubmit =
+    (targetProvider
+      ? Boolean(singleAccount) && hasVideo && phase !== 'staging'
+      : connectedProviders.length > 0 && activeProviders.length > 0 && hasVideo && phase !== 'staging') &&
+    !tiktokCommercialInvalid &&
+    !tiktokPrivacyInvalid &&
+    !tiktokDurationInvalid &&
+    !tiktokCreatorLoading;
 
   const warnings: string[] = [];
   if (durationSeconds != null) {
@@ -350,10 +421,18 @@ export function SocialPublishModal({
       const metadata: PublishMetadataByProvider = {};
 
       if (activeProviders.includes('tiktok')) {
+        if (!tiktokPrivacy) {
+          throw new Error('Selecione o nível de privacidade do TikTok antes de publicar.');
+        }
         metadata.tiktok = {
           caption: caption.trim() || title.trim(),
           hashtags: tagArray,
-          privacy: tiktokPrivacy
+          privacy: tiktokPrivacy,
+          disableComment: tiktokCreatorInfo?.commentDisabled ? true : !tiktokAllowComment,
+          disableDuet: tiktokCreatorInfo?.duetDisabled ? true : !tiktokAllowDuet,
+          disableStitch: tiktokCreatorInfo?.stitchDisabled ? true : !tiktokAllowStitch,
+          brandOrganicToggle: tiktokCommercialToggle && tiktokBrandOrganic,
+          brandContentToggle: tiktokCommercialToggle && tiktokBrandContent
         };
       }
       if (activeProviders.includes('youtube')) {
@@ -528,6 +607,12 @@ export function SocialPublishModal({
 
                         {target.errorMessage && (
                           <p className="mt-2 text-xs text-red-300">{target.errorMessage}</p>
+                        )}
+
+                        {target.provider === 'tiktok' && target.status === 'published' && (
+                          <p className="mt-2 text-[11px] text-zinc-400">
+                            O TikTok pode levar alguns minutos para processar o vídeo antes que ele apareça no seu perfil.
+                          </p>
                         )}
                       </div>
                     );
@@ -728,27 +813,169 @@ export function SocialPublishModal({
                 </div>
 
                 {/* Platform Specific Options */}
-                {activeProviders.includes('tiktok') && (
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-zinc-400">
-                      Privacidade no TikTok
-                    </label>
-                    <select
-                      value={tiktokPrivacy}
-                      onChange={(e) =>
-                        setTiktokPrivacy(
-                          e.target.value as
-                            | 'PUBLIC_TO_EVERYONE'
-                            | 'MUTUAL_FOLLOW_FRIENDS'
-                            | 'SELF_ONLY'
-                        )
-                      }
-                      className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b0f] px-3 py-2 text-xs text-zinc-200 outline-none"
-                    >
-                      <option value="PUBLIC_TO_EVERYONE">Público</option>
-                      <option value="MUTUAL_FOLLOW_FRIENDS">Amigos</option>
-                      <option value="SELF_ONLY">Somente eu (Privado)</option>
-                    </select>
+                {activeProviders.includes('tiktok') && singleAccount && (
+                  <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#0b0b0f]/80 p-3.5">
+                    {tiktokCreatorInfo?.isSandboxApp && (
+                      <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                        <strong>Modo Sandbox ativo (sbaw...):</strong> chaves de Sandbox do TikTok só permitem postar como <em>Privado</em> para <em>Target Users</em>. Para qualquer pessoa postar como <strong>Público</strong>, troque pelas chaves da aba <strong>Production</strong> e envie o App Review.
+                      </div>
+                    )}
+
+                    {/* 1. Privacy Level (sem pré-seleção automática - exigência de auditoria TikTok) */}
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-zinc-300">
+                        Quem pode assistir a este vídeo *
+                      </label>
+                      <select
+                        value={tiktokPrivacy}
+                        onChange={(e) =>
+                          setTiktokPrivacy(e.target.value as TikTokPrivacyLevel | '')
+                        }
+                        disabled={tiktokCreatorLoading}
+                        className="w-full rounded-xl border border-white/[0.08] bg-[#121216] px-3 py-2 text-xs text-zinc-200 outline-none focus:border-cyan-400/50"
+                      >
+                        <option value="">
+                          {tiktokCreatorLoading
+                            ? 'Carregando opções da conta...'
+                            : 'Selecione a privacidade...'}
+                        </option>
+                        {tiktokPrivacyOptions.map((opt) => {
+                          const disabledByBranded =
+                            tiktokCommercialToggle && tiktokBrandContent && opt === 'SELF_ONLY';
+                          return (
+                            <option key={opt} value={opt} disabled={disabledByBranded}>
+                              {TIKTOK_PRIVACY_LABELS[opt] || opt}
+                              {disabledByBranded ? ' (indisponível para conteúdo de marca)' : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    {/* 2. Interaction Toggles (desmarcados por padrão - exigência de auditoria TikTok) */}
+                    <div>
+                      <span className="mb-1.5 block text-[11px] font-medium text-zinc-300">
+                        Permitir que os usuários:
+                      </span>
+                      <div className="flex flex-wrap gap-4 text-xs text-zinc-300">
+                        <label
+                          className={cn(
+                            'inline-flex items-center gap-1.5 cursor-pointer',
+                            tiktokCreatorInfo?.commentDisabled && 'cursor-not-allowed opacity-45'
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={
+                              tiktokCreatorInfo?.commentDisabled ? false : tiktokAllowComment
+                            }
+                            disabled={Boolean(tiktokCreatorInfo?.commentDisabled)}
+                            onChange={(e) => setTiktokAllowComment(e.target.checked)}
+                            className="rounded border-white/20 bg-zinc-900 accent-cyan-400"
+                          />
+                          Comentário
+                        </label>
+
+                        <label
+                          className={cn(
+                            'inline-flex items-center gap-1.5 cursor-pointer',
+                            tiktokCreatorInfo?.duetDisabled && 'cursor-not-allowed opacity-45'
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={tiktokCreatorInfo?.duetDisabled ? false : tiktokAllowDuet}
+                            disabled={Boolean(tiktokCreatorInfo?.duetDisabled)}
+                            onChange={(e) => setTiktokAllowDuet(e.target.checked)}
+                            className="rounded border-white/20 bg-zinc-900 accent-cyan-400"
+                          />
+                          Dueto
+                        </label>
+
+                        <label
+                          className={cn(
+                            'inline-flex items-center gap-1.5 cursor-pointer',
+                            tiktokCreatorInfo?.stitchDisabled && 'cursor-not-allowed opacity-45'
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={tiktokCreatorInfo?.stitchDisabled ? false : tiktokAllowStitch}
+                            disabled={Boolean(tiktokCreatorInfo?.stitchDisabled)}
+                            onChange={(e) => setTiktokAllowStitch(e.target.checked)}
+                            className="rounded border-white/20 bg-zinc-900 accent-cyan-400"
+                          />
+                          Costura (Stitch)
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* 3. Commercial Content Disclosure (exigência de auditoria TikTok) */}
+                    <div className="space-y-2 border-t border-white/[0.06] pt-2.5">
+                      <label className="flex items-center justify-between gap-2 text-xs font-medium text-zinc-200 cursor-pointer">
+                        <span>Divulgar conteúdo comercial</span>
+                        <input
+                          type="checkbox"
+                          checked={tiktokCommercialToggle}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setTiktokCommercialToggle(checked);
+                            if (!checked) {
+                              setTiktokBrandOrganic(false);
+                              setTiktokBrandContent(false);
+                            }
+                          }}
+                          className="h-4 w-4 rounded border-white/20 bg-zinc-900 accent-cyan-400"
+                        />
+                      </label>
+
+                      {tiktokCommercialToggle && (
+                        <div className="space-y-2 rounded-lg border border-white/[0.06] bg-white/[0.02] p-2.5 text-[11px] text-zinc-300">
+                          <label className="flex items-start gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={tiktokBrandOrganic}
+                              onChange={(e) => setTiktokBrandOrganic(e.target.checked)}
+                              className="mt-0.5 rounded border-white/20 bg-zinc-900 accent-cyan-400"
+                            />
+                            <span>
+                              <strong className="text-zinc-100">Sua marca:</strong> você está promovendo a si mesmo ou seu próprio negócio (marcado como Conteúdo Promocional).
+                            </span>
+                          </label>
+
+                          <label className="flex items-start gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={tiktokBrandContent}
+                              onChange={(e) => {
+                                const next = e.target.checked;
+                                setTiktokBrandContent(next);
+                                if (next && tiktokPrivacy === 'SELF_ONLY') {
+                                  setTiktokPrivacy('');
+                                }
+                              }}
+                              className="mt-0.5 rounded border-white/20 bg-zinc-900 accent-cyan-400"
+                            />
+                            <span>
+                              <strong className="text-zinc-100">Conteúdo de marca:</strong> você está promovendo outra marca ou um terceiro (marcado como Parceria Paga).
+                            </span>
+                          </label>
+
+                          {tiktokCommercialInvalid && (
+                            <p className="text-[10px] text-amber-300">
+                              Selecione pelo menos uma das opções acima para continuar.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 4. Consentimento de Uso de Música do TikTok */}
+                    <p className="border-t border-white/[0.06] pt-2 text-[11px] leading-relaxed text-zinc-400">
+                      {tiktokCommercialToggle && tiktokBrandContent
+                        ? 'Ao publicar, você concorda com a Política de Conteúdo de Marca e com a Confirmação de Uso de Música do TikTok.'
+                        : 'Ao publicar, você concorda com a Confirmação de Uso de Música do TikTok.'}
+                    </p>
                   </div>
                 )}
 
