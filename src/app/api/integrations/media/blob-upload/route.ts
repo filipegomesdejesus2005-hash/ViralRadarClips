@@ -2,6 +2,11 @@ import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthenticatedUser } from '@/lib/integrations/session';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { pruneVercelBlobStorage } = require('@/../services/blobStorageManager') as {
+  pruneVercelBlobStorage: () => Promise<unknown>;
+};
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -27,6 +32,7 @@ export async function POST(req: NextRequest) {
         if (!user) {
           throw new Error('Sessão não autenticada para upload.');
         }
+        await pruneVercelBlobStorage();
         return {
           allowedContentTypes: [
             'video/mp4',

@@ -2,6 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const { safePutBlob } = require('./blobStorageManager');
 
 const DEFAULT_CACHE_DIR = path.join(os.tmpdir(), 'radar-kick-clips-cache');
 const DEFAULT_TTL_MS = 30 * 60 * 1000;
@@ -119,14 +120,13 @@ class KickMediaService {
     const localPath = await this.ensureMp4File(clipId);
     if (!localPath) return null;
 
-    const { put } = require('@vercel/blob');
-    const stream = fs.createReadStream(localPath);
-    const uploaded = await put(`clips-cache/kick-${safeId}.mp4`, stream, {
-      access: 'public',
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType: 'video/mp4'
-    });
+    const uploaded = await safePutBlob(
+      `clips-cache/kick-${safeId}.mp4`,
+      () => fs.createReadStream(localPath),
+      { contentType: 'video/mp4' }
+    );
+    if (!uploaded?.url) return null;
+
     this.blobUrlCache.set(safeId, { url: uploaded.url, ts: Date.now() });
     return uploaded.url;
   }

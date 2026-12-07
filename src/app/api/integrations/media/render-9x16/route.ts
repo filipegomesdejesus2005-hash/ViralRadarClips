@@ -39,7 +39,8 @@ export async function POST(req: NextRequest) {
       videoUrl: sourceUrl,
       cookieHeader: req.headers.get('cookie') || undefined,
       publicBaseUrl,
-      cropConfig: body.cropConfig
+      cropConfig: body.cropConfig,
+      skipBlobUpload: true
     });
 
     try {

@@ -14,6 +14,7 @@ const {
   sanitizeSlugForFilename,
   streamLocalMp4WithRange
 } = require('./services/kickMediaService');
+const { safePutBlob } = require('./services/blobStorageManager');
 
 function detectPlatform(slug, requestedPlatform) {
   if (requestedPlatform === 'kick' || requestedPlatform === 'twitch') {
@@ -1565,24 +1566,28 @@ function createApp(deps = {}) {
     if (!process.env.VERCEL || !process.env.BLOB_READ_WRITE_TOKEN) return null;
     const safeId = sanitizeSlugForFilename(slug);
     const cached = twitchBlobUrlCache.get(safeId);
-    if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
+    if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
       return cached.url;
     }
-    const resp = await fetchImpl(sourceUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Referer: 'https://clips.twitch.tv/',
-        Origin: 'https://clips.twitch.tv'
-      }
-    });
-    if (!resp.ok || !resp.body) return null;
-    const { put } = require('@vercel/blob');
-    const uploaded = await put(`clips-cache/twitch-${safeId}.mp4`, Readable.fromWeb(resp.body), {
-      access: 'public',
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType: 'video/mp4'
-    });
+
+    const uploaded = await safePutBlob(
+      `clips-cache/twitch-${safeId}.mp4`,
+      async () => {
+        const resp = await fetchImpl(sourceUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Referer: 'https://clips.twitch.tv/',
+            Origin: 'https://clips.twitch.tv'
+          }
+        });
+        if (!resp.ok || !resp.body) return null;
+        return Readable.fromWeb(resp.body);
+      },
+      { contentType: 'video/mp4' }
+    );
+
+    if (!uploaded?.url) return null;
     twitchBlobUrlCache.set(safeId, { url: uploaded.url, ts: Date.now() });
     return uploaded.url;
   }
@@ -1595,10 +1600,9 @@ function createApp(deps = {}) {
       if (platform === 'kick') {
         if (process.env.VERCEL && process.env.BLOB_READ_WRITE_TOKEN) {
           const blobUrl = await kickMediaService.ensureBlobMp4Url(slug);
-          if (!blobUrl) {
-            return res.status(404).json({ error: 'Não foi possível localizar o vídeo deste clipe na Kick.' });
+          if (blobUrl) {
+            return res.json({ mp4_url: blobUrl, quality: 'source' });
           }
-          return res.json({ mp4_url: blobUrl, quality: 'source' });
         }
 
         const mp4Path = await kickMediaService.ensureMp4File(slug);
@@ -1630,10 +1634,9 @@ function createApp(deps = {}) {
       if (platform === 'kick') {
         if (process.env.VERCEL && process.env.BLOB_READ_WRITE_TOKEN) {
           const blobUrl = await kickMediaService.ensureBlobMp4Url(slug);
-          if (!blobUrl) {
-            return res.status(404).send('Clipe da Kick não encontrado.');
+          if (blobUrl) {
+            return res.redirect(blobUrl);
           }
-          return res.redirect(blobUrl);
         }
 
         const mp4Path = await kickMediaService.ensureMp4File(slug);
@@ -1664,10 +1667,9 @@ function createApp(deps = {}) {
       if (platform === 'kick') {
         if (process.env.VERCEL && process.env.BLOB_READ_WRITE_TOKEN) {
           const blobUrl = await kickMediaService.ensureBlobMp4Url(slug);
-          if (!blobUrl) {
-            return res.status(404).send('Clipe da Kick não encontrado.');
+          if (blobUrl) {
+            return res.redirect(blobUrl);
           }
-          return res.redirect(blobUrl);
         }
 
         const mp4Path = await kickMediaService.ensureMp4File(slug);

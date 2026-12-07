@@ -6,8 +6,17 @@ import path from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
-import { del, put } from '@vercel/blob';
+import { del } from '@vercel/blob';
 import type { StagedMediaRecord, VerticalCropConfig, VerticalCropRect } from './types';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { safePutBlob } = require('../../../services/blobStorageManager') as {
+  safePutBlob: (
+    pathname: string,
+    bodyOrFactory: () => NodeJS.ReadableStream,
+    opts?: { contentType?: string }
+  ) => Promise<{ url: string } | null>;
+};
 
 const execFileAsync = promisify(execFile);
 
@@ -245,6 +254,7 @@ export async function stageVideoFromStream(params: {
   publicBaseUrl: string;
   existingPublicBlobUrl?: string;
   cropConfig?: VerticalCropConfig | null;
+  skipBlobUpload?: boolean;
 }): Promise<StagedMediaRecord> {
   cleanupExpiredStagedMedia();
   ensureStageDir();
@@ -299,14 +309,15 @@ export async function stageVideoFromStream(params: {
   const wasTransformed = isWebm || Boolean(params.cropConfig);
   if (!wasTransformed && params.existingPublicBlobUrl?.includes('.blob.vercel-storage.com')) {
     publicUrl = params.existingPublicBlobUrl;
-  } else if (process.env.BLOB_READ_WRITE_TOKEN) {
-    const uploaded = await put(`social-staged/${id}.mp4`, fs.createReadStream(finalPath), {
-      access: 'public',
-      addRandomSuffix: false,
-      allowOverwrite: true,
-      contentType: 'video/mp4'
-    });
-    publicUrl = uploaded.url;
+  } else if (!params.skipBlobUpload && process.env.BLOB_READ_WRITE_TOKEN) {
+    const uploaded = await safePutBlob(
+      `social-staged/${id}.mp4`,
+      () => fs.createReadStream(finalPath),
+      { contentType: 'video/mp4' }
+    );
+    if (uploaded?.url) {
+      publicUrl = uploaded.url;
+    }
 
     if (isWebm && params.existingPublicBlobUrl?.includes('.blob.vercel-storage.com')) {
       await del(params.existingPublicBlobUrl).catch(() => {});
@@ -340,6 +351,7 @@ export async function stageVideoFromUrl(params: {
   cookieHeader?: string;
   publicBaseUrl: string;
   cropConfig?: VerticalCropConfig | null;
+  skipBlobUpload?: boolean;
 }): Promise<StagedMediaRecord> {
   const parsed = new URL(params.videoUrl);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -372,7 +384,8 @@ export async function stageVideoFromUrl(params: {
     mimeType: contentType,
     publicBaseUrl: params.publicBaseUrl,
     existingPublicBlobUrl: isBlobUrl ? params.videoUrl : undefined,
-    cropConfig: params.cropConfig
+    cropConfig: params.cropConfig,
+    skipBlobUpload: params.skipBlobUpload
   });
 }
 
@@ -597,17 +610,14 @@ export async function ensureVerticalShortMedia(
   let nextPublicUrl = media.publicUrl;
 
   if (options?.syncPublicBlob && process.env.BLOB_READ_WRITE_TOKEN) {
-    const uploaded = await put(
+    const uploaded = await safePutBlob(
       `social-staged/${media.id}.mp4`,
-      fs.createReadStream(media.filePath),
-      {
-        access: 'public',
-        addRandomSuffix: false,
-        allowOverwrite: true,
-        contentType: 'video/mp4'
-      }
+      () => fs.createReadStream(media.filePath),
+      { contentType: 'video/mp4' }
     );
-    nextPublicUrl = uploaded.url;
+    if (uploaded?.url) {
+      nextPublicUrl = uploaded.url;
+    }
   }
 
   const updated: StagedMediaRecord = {
