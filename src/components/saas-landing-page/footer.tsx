@@ -2,29 +2,29 @@
 
 import React from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { SiKick, SiTiktok, SiTwitch, SiX, SiYoutube } from "react-icons/si";
+import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from "react-icons/si";
 
 const footerLinks = {
   Produto: [
     { label: "Recursos", href: "#features" },
     { label: "Como funciona", href: "#how-it-works" },
-    { label: "Editor 9:16", href: "#features" },
-    { label: "Planos", href: "#pricing" },
+    { label: "Estúdio 9:16", href: "#features" },
+    { label: "Beta Gratuito", href: "#pricing" },
     { label: "FAQ", href: "#faq" },
   ],
   Plataformas: [
     { label: "Conectar Twitch", href: "/auth/twitch" },
     { label: "Conectar Kick", href: "/auth/kick" },
-    { label: "Cortes para TikTok", href: "#how-it-works" },
+    { label: "Publicar no TikTok", href: "#how-it-works" },
+    { label: "Instagram Reels", href: "#how-it-works" },
     { label: "YouTube Shorts", href: "#how-it-works" },
-    { label: "Clipes para X (Twitter)", href: "#how-it-works" },
   ],
   Clipadores: [
-    { label: "Depoimentos", href: "#customers" },
+    { label: "Casos de uso", href: "#customers" },
     { label: "Radar ao vivo (60s)", href: "#features" },
     { label: "Download MP4", href: "#features" },
     { label: "Detecção de webcam IA", href: "#features" },
-    { label: "Contato", href: "#contact" },
+    { label: "Contato por e-mail", href: "mailto:filipegomesdejesus2005@gmail.com" },
   ],
   Legal: [
     { label: "Termos de Uso", href: "/terms" },
@@ -51,14 +51,14 @@ const socialLinks = [
     icon: <SiTiktok className="size-5 text-neutral-900 dark:text-white" />,
   },
   {
-    name: "YouTube",
+    name: "Instagram Reels",
     href: "#how-it-works",
-    icon: <SiYoutube className="size-5 text-[#FF0000]" />,
+    icon: <SiInstagram className="size-5 text-[#E4405F]" />,
   },
   {
-    name: "X (Twitter)",
+    name: "YouTube Shorts",
     href: "#how-it-works",
-    icon: <SiX className="size-4.5 text-neutral-900 dark:text-white" />,
+    icon: <SiYoutube className="size-5 text-[#FF0000]" />,
   },
 ];
 
@@ -104,8 +104,8 @@ export function Footer() {
               </span>
             </a>
             <p className="mt-4 max-w-xs text-sm text-neutral-600 dark:text-neutral-400">
-              Feito para facilitar a vida de clipadores: cortes da Twitch e Kick
-              em 9:16 prontos para TikTok, YouTube Shorts e X (Twitter).
+              100% gratuito no Beta Aberto: cortes da Twitch e Kick em 9:16
+              prontos para TikTok, Instagram Reels e YouTube Shorts.
             </p>
             <div className="mt-6 flex items-center gap-4">
               {socialLinks.map((social) => (
@@ -125,8 +125,7 @@ export function Footer() {
 
         <div className="mt-12 border-t border-neutral-200 pt-8 dark:border-neutral-800">
           <p className="text-center text-sm text-neutral-500 dark:text-neutral-400">
-            © {new Date().getFullYear()} Viral Radar. Todos os direitos
-            reservados.
+            © {new Date().getFullYear()} Viral Radar · Beta Aberto Gratuito. Todos os direitos reservados.
           </p>
         </div>
       </div>

@@ -148,7 +148,7 @@ const WIDE_LAYOUT: DiagramLayout = {
     { text: "Twitch & Kick", variant: "pill", x: 432, y: 88 },
     { text: "Cortes 9:16", variant: "pill", x: 768, y: 88 },
     { text: "Lives e clipes ao vivo", variant: "note", x: 408, y: 248 },
-    { text: "Pronto para TikTok, YouTube e X", variant: "note", x: 792, y: 248 },
+    { text: "TikTok, Reels e Shorts", variant: "note", x: 792, y: 248 },
   ],
 };
 
@@ -193,15 +193,15 @@ const NARROW_LAYOUT: DiagramLayout = {
     { text: "Twitch & Kick", variant: "pill", x: 180, y: 120 },
     { text: "Cortes 9:16", variant: "pill", x: 180, y: 320 },
     { text: "Lives ao vivo", variant: "note", x: 270, y: 162 },
-    { text: "TikTok, YouTube e X", variant: "note", x: 270, y: 278 },
+    { text: "TikTok, Reels e Shorts", variant: "note", x: 270, y: 278 },
   ],
 };
 
 const NAV_LINKS = [
   { href: "#features", label: "Recursos" },
   { href: "#how-it-works", label: "Como funciona" },
-  { href: "#customers", label: "Clipadores" },
-  { href: "#pricing", label: "Planos" },
+  { href: "#customers", label: "Para Clipadores" },
+  { href: "#pricing", label: "Beta Gratuito" },
   { href: "#faq", label: "FAQ" },
 ] as const;
 
@@ -551,7 +551,7 @@ function Diagram() {
       <DiagramCanvas layout={WIDE_LAYOUT} className="max-md:hidden" />
       <figcaption className="sr-only">
         Lives e clipes da Twitch e da Kick entram no Viral Radar e saem em
-        cortes 9:16 prontos para TikTok, YouTube Shorts e X (Twitter).
+        cortes 9:16 prontos para TikTok, Instagram Reels e YouTube Shorts.
       </figcaption>
     </figure>
   );
@@ -591,7 +591,7 @@ export function Hero() {
           <div className="inline-flex items-center gap-2 rounded-full bg-(--folio-card) px-3.5 py-1.5 text-xs font-medium text-(--folio-muted) ring-1 ring-black/8 dark:ring-white/10">
             <SiTwitch className="size-3.5 text-[#9146FF]" />
             <SiKick className="size-3.5 text-[#22c55e] dark:text-[#53FC18]" />
-            <span>Feito para facilitar a vida de clipadores</span>
+            <span>100% Gratuito · Beta Aberto para Clipadores</span>
           </div>
 
           <h1
@@ -599,12 +599,12 @@ export function Hero() {
             className="text-center text-4xl font-medium tracking-tight text-balance sm:text-5xl lg:text-6xl"
           >
             Cortes da Twitch e Kick <br className="max-sm:hidden" />
-            prontos para postar em minutos
+            prontos para postar em segundos
           </h1>
-          <p className={cn(text.lead, "max-w-[50ch] text-center")}>
+          <p className={cn(text.lead, "max-w-[52ch] text-center")}>
             Monitore lives e clipes que estão explodindo na Twitch e na Kick,
             edite no formato vertical 9:16 direto no navegador e publique rápido
-            no TikTok, YouTube Shorts e X (Twitter).
+            no TikTok, Instagram Reels e YouTube Shorts.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <Button href="/auth/twitch" variant="solid">

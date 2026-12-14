@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { IconCheck } from "@tabler/icons-react";
 import React from "react";
+import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from "react-icons/si";
 import {
   Button,
   Section,
@@ -8,73 +9,24 @@ import {
   text,
 } from "@/components/saas-landing-page/ui";
 
-type Plan = {
-  id: string;
-  name: string;
-  description: string;
-  price: number;
-  features: string[];
-  buttonText: string;
-  href: string;
-  featured?: boolean;
-};
-
-const plans: Plan[] = [
-  {
-    id: "starter",
-    name: "Iniciante",
-    description: "Para quem está começando o primeiro canal de cortes",
-    price: 0,
-    features: [
-      "Busca em canais da Twitch e Kick",
-      "Ordenação por views/hora, popularidade e data",
-      "Download MP4 direto (incluindo Kick HLS)",
-      "Editor Vertical 9:16 no navegador",
-      "Atualização automática a cada 60s",
-    ],
-    buttonText: "Começar grátis com Twitch",
-    href: "/auth/twitch",
-  },
-  {
-    id: "pro",
-    name: "Clipador Pro",
-    description: "Para clipadores que postam todo dia no TikTok, Shorts e X",
-    price: 29,
-    features: [
-      "Tudo do plano Iniciante",
-      "Canais seguidos ilimitados (Twitch + Kick)",
-      "Auto-detecção de webcam por IA no 9:16",
-      "Presets de enquadramento para TikTok, YouTube e X",
-      "Feed personalizado priorizando quem está ao vivo",
-    ],
-    buttonText: "Conectar conta agora",
-    href: "/auth/kick",
-    featured: true,
-  },
-  {
-    id: "agency",
-    name: "Rede de Cortes",
-    description: "Para equipes e agências com vários canais de cortes",
-    price: 79,
-    features: [
-      "Múltiplos editores no mesmo painel",
-      "Monitoramento simultâneo de dezenas de lives",
-      "Exportação prioritária sem fila",
-      "Listas compartilhadas de streamers",
-      "Suporte dedicado",
-    ],
-    buttonText: "Começar agora",
-    href: "/auth/twitch",
-  },
+const betaCoreFeatures = [
+  "Monitoramento simultâneo de canais seguidos na Twitch e na Kick",
+  "Ranking em tempo real por views/hora, visualizações totais e data",
+  "Conversão automática de clipes HLS (.m3u8) da Kick para MP4 limpo",
+  "Estúdio Vertical 9:16 com detecção automática de webcam por IA",
+  "Renderização rápida em MP4 H.264/AAC no servidor (sem travar o PC)",
+  "Publicação direta via OAuth 2.0 no TikTok, Instagram Reels e YouTube Shorts",
+  "Fila Turbo em 2º plano para enviar vários cortes seguidos sem esperar",
+  "Atualização automática do radar a cada 60 segundos",
 ];
 
-const enterpriseFeatures = [
-  "Monitoramento 24/7 de Twitch e Kick",
-  "Conversão HLS (.m3u8) para MP4 sem perda",
-  "Editor vertical 9:16 com detecção facial",
-  "Filtros de viralidade (views/hora)",
-  "Pronto para TikTok, YouTube Shorts e X",
-  "Sem programas pesados instalados",
+const platformHighlights = [
+  "OAuth oficial Twitch & Kick (PKCE)",
+  "TikTok Content Posting API v2",
+  "Instagram Reels via Meta Graph API",
+  "YouTube Shorts 9:16 nativo",
+  "Tokens criptografados (AES-256-GCM)",
+  "Limpeza automática de cache a cada 5 min",
 ];
 
 export function Pricing() {
@@ -82,70 +34,82 @@ export function Pricing() {
     <Section id="pricing" tone="tinted">
       <SectionHeader
         align="center"
-        title="Planos pensados para a rotina de quem faz cortes"
-        description="Comece grátis conectando sua conta da Twitch ou da Kick e escale conforme seus canais crescem."
+        title="100% Gratuito durante o Beta Aberto"
+        description="Todos os recursos de monitoramento, edição vertical 9:16 e publicação direta estão liberados gratuitamente para clipadores e canais de cortes."
       />
 
-      <div className="mt-12 grid grid-cols-1 gap-4 md:mt-16 md:grid-cols-2 lg:grid-cols-3">
-        {plans.map((plan) => (
-          <PlanCard plan={plan} key={plan.id} />
-        ))}
+      <div className="mx-auto mt-12 max-w-4xl md:mt-16">
+        <div className="flex flex-col rounded-3xl bg-white p-6 shadow-lg shadow-black/5 ring-1 ring-black/10 md:p-10 dark:bg-neutral-900 dark:ring-white/15">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                Acesso Liberado · Sem cartão de crédito
+              </span>
+              <h3 className={cn(text.h3, "mt-3 text-2xl")}>
+                Acesso Completo — Beta Aberto
+              </h3>
+              <p className={cn(text.body, "mt-1")}>
+                Use todas as ferramentas do Viral Radar sem limites de marca d&apos;água ou assinatura mensal.
+              </p>
+            </div>
+
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-5xl font-semibold tracking-tight text-neutral-900 dark:text-white">
+                R$ 0
+              </span>
+              <span className="text-sm text-neutral-500 dark:text-neutral-400">
+                / mês no Beta
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <Button href="/auth/twitch" variant="solid">
+              <SiTwitch className="mr-2 size-4 text-[#c4b5fd]" />
+              Começar grátis com Twitch
+            </Button>
+            <Button href="/auth/kick" variant="outline">
+              <SiKick className="mr-2 size-4 text-[#22c55e] dark:text-[#53FC18]" />
+              Começar grátis com Kick
+            </Button>
+            <div className="ml-auto flex items-center gap-2.5 text-neutral-500 dark:text-neutral-400">
+              <SiTiktok className="size-4" title="TikTok" />
+              <SiInstagram className="size-4 text-[#E4405F]" title="Instagram Reels" />
+              <SiYoutube className="size-4.5 text-[#FF0000]" title="YouTube Shorts" />
+            </div>
+          </div>
+
+          <div className="my-8 h-px w-full bg-neutral-200 dark:bg-neutral-800" />
+
+          <ul className="grid grid-cols-1 gap-x-8 gap-y-3.5 sm:grid-cols-2">
+            {betaCoreFeatures.map((feature) => (
+              <Step key={feature}>{feature}</Step>
+            ))}
+          </ul>
+        </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-10 rounded-2xl bg-white p-6 ring-1 ring-black/8 md:p-8 lg:grid-cols-3 lg:gap-16 dark:bg-neutral-900 dark:ring-white/10">
-        <div className="flex flex-col items-start gap-3">
-          <h3 className={text.h3}>Viral Radar para equipes de cortes</h3>
+      <div className="mx-auto mt-4 grid max-w-4xl grid-cols-1 gap-8 rounded-2xl bg-white p-6 ring-1 ring-black/8 md:p-8 lg:grid-cols-3 lg:gap-12 dark:bg-neutral-900 dark:ring-white/10">
+        <div className="flex flex-col items-start gap-2.5">
+          <h3 className={text.h3}>Dúvidas ou feedback do Beta?</h3>
           <p className={text.body}>
-            Gerencia vários canais de cortes no TikTok, YouTube Shorts e X?
-            Centralize a busca de clipes da Twitch e da Kick para todo o time.
+            Opera uma rede de cortes ou quer sugerir melhorias diretas no fluxo de upload? Fale direto com o desenvolvedor.
           </p>
-          <Button href="#contact" variant="outline" className="mt-3">
-            Falar com a equipe
+          <Button
+            href="mailto:filipegomesdejesus2005@gmail.com?subject=Feedback%20Viral%20Radar%20Beta"
+            variant="outline"
+            className="mt-2"
+          >
+            Enviar feedback por e-mail
           </Button>
         </div>
-        <ul className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:col-span-2 lg:grid-cols-3">
-          {enterpriseFeatures.map((feature) => (
+        <ul className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:col-span-2">
+          {platformHighlights.map((feature) => (
             <Step key={feature}>{feature}</Step>
           ))}
         </ul>
       </div>
     </Section>
-  );
-}
-
-function PlanCard({ plan }: { plan: Plan }) {
-  return (
-    <div
-      className={cn(
-        "flex flex-col rounded-2xl p-6 ring-1 md:p-8",
-        plan.featured
-          ? "bg-white shadow-lg shadow-black/5 ring-black/10 dark:bg-neutral-900 dark:ring-white/15"
-          : "bg-white/50 ring-black/6 dark:bg-neutral-900/40 dark:ring-white/8",
-      )}
-    >
-      <h3 className={text.h3}>{plan.name}</h3>
-      <p className={cn(text.body, "mt-1 md:min-h-12")}>{plan.description}</p>
-      <p className="mt-6 flex items-baseline gap-1.5">
-        <span className="text-4xl font-medium tracking-tight text-neutral-900 dark:text-white">
-          R${plan.price}
-        </span>
-        <span className="text-sm text-neutral-500 dark:text-neutral-400">
-          / mês
-        </span>
-      </p>
-      <Button
-        href={plan.href}
-        variant={plan.featured ? "solid" : "outline"}
-        className="mt-6 w-full"
-      >
-        {plan.buttonText}
-      </Button>
-      <ul className="mt-6 flex flex-col gap-3">
-        {plan.features.map((feature) => (
-          <Step key={feature}>{feature}</Step>
-        ))}
-      </ul>
-    </div>
   );
 }
 

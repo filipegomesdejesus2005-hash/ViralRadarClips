@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ quiet: true });
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
@@ -460,7 +460,7 @@ function createApp(deps = {}) {
         res,
         {
           provider: 'twitch',
-          userId: twitchUser?.id || undefined,
+          userId: twitchUser?.id ? String(twitchUser.id) : sid,
           username: twitchUser?.display_name || undefined,
           createdAt: Date.now()
         },
@@ -524,6 +524,7 @@ function createApp(deps = {}) {
       const sid = kickSessionStore.ensureSid(req, res);
       setAppAuthCookie(res, {
         provider: 'quick',
+        userId: sid,
         username: username || 'Criador',
         createdAt: Date.now()
       }, req);
@@ -803,7 +804,16 @@ function createApp(deps = {}) {
         kickSessionStore.mergeAnonFollowsIntoUser(sid, userSummary.user_id);
       }
 
-      setAppAuthCookie(res, { provider: 'kick', createdAt: Date.now() }, req);
+      setAppAuthCookie(
+        res,
+        {
+          provider: 'kick',
+          userId: userSummary.user_id ? String(userSummary.user_id) : sid,
+          username: userSummary.username || userSummary.name || undefined,
+          createdAt: Date.now()
+        },
+        req
+      );
       return res.redirect('/dashboard?kick_connected=1');
     } catch (err) {
       console.error('Erro no callback OAuth da Kick:', err);

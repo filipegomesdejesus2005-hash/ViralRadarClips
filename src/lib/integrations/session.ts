@@ -62,6 +62,9 @@ function safeId(raw: string): string {
  * Returns null if the request has no valid signed session.
  */
 export function getAuthenticatedUser(req: NextRequest): AuthenticatedUser | null {
+  const kickCookie = req.cookies.get(KICK_COOKIE_NAME)?.value;
+  const verifiedKickSid = kickCookie ? verifySignedValue(kickCookie) : null;
+
   const appCookie = req.cookies.get(APP_COOKIE_NAME)?.value;
   if (appCookie) {
     const verified = verifySignedValue(appCookie);
@@ -80,16 +83,26 @@ export function getAuthenticatedUser(req: NextRequest): AuthenticatedUser | null
             username: parsed.username
           };
         }
-        if (parsed.username) {
+        // Proteção retroativa para sessões antigas sem userId explícito: usa o SID criptográfico único ou hash completo do payload
+        if (verifiedKickSid) {
+          return {
+            userId: safeId(`${prov}:${verifiedKickSid.slice(0, 32)}`),
+            provider: prov,
+            username: parsed.username
+          };
+        }
+        if (parsed.username && prov !== 'quick') {
           return {
             userId: safeId(`${prov}:${parsed.username}`),
             provider: prov,
             username: parsed.username
           };
         }
+        const payloadHash = crypto.createHash('sha256').update(verified).digest('hex').slice(0, 24);
         return {
-          userId: safeId(`${prov}:${verified.slice(0, 24)}`),
-          provider: prov
+          userId: safeId(`${prov}:${payloadHash}`),
+          provider: prov,
+          username: parsed.username
         };
       } catch {
         // fall through to kick cookie
@@ -97,15 +110,11 @@ export function getAuthenticatedUser(req: NextRequest): AuthenticatedUser | null
     }
   }
 
-  const kickCookie = req.cookies.get(KICK_COOKIE_NAME)?.value;
-  if (kickCookie) {
-    const verifiedKickSid = verifySignedValue(kickCookie);
-    if (verifiedKickSid) {
-      return {
-        userId: safeId(`kick:${verifiedKickSid.slice(0, 32)}`),
-        provider: 'kick'
-      };
-    }
+  if (verifiedKickSid) {
+    return {
+      userId: safeId(`kick:${verifiedKickSid.slice(0, 32)}`),
+      provider: 'kick'
+    };
   }
 
   const igUidCookie = req.cookies.get(IG_UID_COOKIE_NAME)?.value;

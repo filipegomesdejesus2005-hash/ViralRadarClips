@@ -1,10 +1,44 @@
 import type { Metadata } from 'next';
 import './globals.css';
 
+const siteUrl =
+  process.env.NEXT_PUBLIC_BASE_URL?.replace(/\/+$/, '') ||
+  'https://viralradarclips.vercel.app';
+
 export const metadata: Metadata = {
-  title: 'Viral Radar — Twitch & Kick Clip Intelligence',
+  metadataBase: new URL(siteUrl),
+  applicationName: 'Viral Radar',
+  title: {
+    default: 'Viral Radar — Cortes da Twitch e Kick em 9:16 (Beta Gratuito)',
+    template: '%s | Viral Radar'
+  },
   description:
-    'Monitore lives e clipes virais da Twitch e Kick em tempo real e edite no formato vertical 9:16 direto no navegador.'
+    'Monitore lives e clipes virais da Twitch e da Kick em tempo real, corte em 9:16 com IA no navegador e publique direto no TikTok, Instagram Reels e YouTube Shorts. 100% gratuito no Beta Aberto.',
+  keywords: [
+    'cortes twitch',
+    'cortes kick',
+    'clipador',
+    'editor vertical 9:16',
+    'baixar clipes kick mp4',
+    'tiktok clips',
+    'instagram reels',
+    'youtube shorts'
+  ],
+  openGraph: {
+    type: 'website',
+    locale: 'pt_BR',
+    url: siteUrl,
+    siteName: 'Viral Radar',
+    title: 'Viral Radar — Cortes da Twitch e Kick em 9:16 (Beta Gratuito)',
+    description:
+      'Monitore lives e clipes virais da Twitch e da Kick em tempo real, edite em 9:16 com IA e publique direto no TikTok, Instagram Reels e YouTube Shorts.'
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Viral Radar — Cortes da Twitch e Kick em 9:16 (Beta Gratuito)',
+    description:
+      'Monitore lives e clipes virais da Twitch e da Kick e publique cortes 9:16 no TikTok, Instagram Reels e YouTube Shorts.'
+  }
 };
 
 export default function RootLayout({

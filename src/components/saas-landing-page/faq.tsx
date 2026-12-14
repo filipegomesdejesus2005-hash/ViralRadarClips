@@ -17,6 +17,11 @@ type Question = {
 
 const DEFAULT_QUESTIONS: Question[] = [
   {
+    question: "O Viral Radar é 100% gratuito?",
+    answer:
+      "Sim! Durante o Beta Aberto, todos os recursos estão liberados gratuitamente e sem marca d'água — incluindo monitoramento Twitch e Kick, download MP4, Estúdio Vertical 9:16 e publicação direta no TikTok, Instagram Reels e YouTube Shorts.",
+  },
+  {
     question: "Como funciona a integração com Twitch e Kick?",
     answer:
       "Você conecta sua conta da Twitch e/ou da Kick via OAuth oficial em segundos. Na Twitch, seus canais seguidos aparecem automaticamente; na Kick, você também pode adicionar e acompanhar qualquer streamer pelo nome diretamente no painel.",
@@ -24,12 +29,12 @@ const DEFAULT_QUESTIONS: Question[] = [
   {
     question: "Consigo baixar clipes da Kick em MP4 mesmo vindo em .m3u8?",
     answer:
-      "Sim. O servidor do Viral Radar converte o stream HLS (.m3u8) da Kick para MP4 automaticamente sem recodificação pesada, para você baixar pronto ou abrir direto no Editor Vertical 9:16.",
+      "Sim. O servidor do Viral Radar converte o stream HLS (.m3u8) da Kick para MP4 automaticamente sem recodificação pesada, para você baixar pronto ou abrir direto no Estúdio Vertical 9:16.",
   },
   {
-    question: "O editor vertical 9:16 serve para TikTok, YouTube Shorts e X?",
+    question: "Consigo postar direto no TikTok, Instagram Reels e YouTube Shorts?",
     answer:
-      "Sim. Você enquadra a webcam (com detecção automática de rosto por IA ou presets rápidos de canto) e a gameplay no formato vertical 9:16 direto no navegador e exporta pronto para TikTok, YouTube Shorts, Reels e X (Twitter).",
+      "Sim, cada plataforma possui seu botão individual de publicação via OAuth 2.0 oficial. Você também pode enviar vários vídeos seguidos usando a Fila Turbo em 2º plano sem travar a tela.",
   },
   {
     question: "Como o radar descobre os clipes que estão viralizando?",
@@ -37,14 +42,9 @@ const DEFAULT_QUESTIONS: Question[] = [
       "Em vez de olhar apenas visualizações totais, calculamos a velocidade de crescimento em views/hora e atualizamos o feed automaticamente a cada 60 segundos — assim você encontra o clipe enquanto ele ainda está subindo.",
   },
   {
-    question: "Preciso instalar algum programa pesado no computador?",
-    answer:
-      "Não. Todo o monitoramento de lives, busca de clipes, download MP4 e corte vertical 9:16 roda direto no navegador.",
-  },
-  {
     question: "Minhas credenciais e tokens ficam seguros?",
     answer:
-      "Sim. A autenticação da Kick usa OAuth 2.1 com PKCE e os tokens ficam armazenados exclusivamente no servidor em sessão protegida por cookie HttpOnly.",
+      "Sim. Todos os tokens OAuth são criptografados com AES-256-GCM exclusivamente no servidor, protegidos por cookies HttpOnly e Row-Level Security no banco de dados. Você pode desconectar qualquer conta com um clique.",
   },
 ];
 

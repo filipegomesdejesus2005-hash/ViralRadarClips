@@ -923,3 +923,48 @@ test('Twitch OAuth uses CSRF state, stores encrypted token server-side without U
   assert.equal(logoutRes.status, 200);
   assert.equal(revokedTwitch, true);
 });
+
+test('Multi-user quick-login assigns unique cryptographic userId per visitor without account collision', async (t) => {
+  const { dir, file } = makeTempStorePath();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const sessionStore = new KickSessionStore({ storePath: file, secret: 'multi-user-secret' });
+  const app = createApp({ kickSessionStore: sessionStore });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const loginA = await fetch(`${baseUrl}/api/auth/quick-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: '', platform: 'all' })
+  });
+  const loginB = await fetch(`${baseUrl}/api/auth/quick-login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: '', platform: 'all' })
+  });
+
+  assert.equal(loginA.status, 200);
+  assert.equal(loginB.status, 200);
+
+  const extractAppPayload = (res) => {
+    const cookies = res.headers.getSetCookie?.() || [res.headers.get('set-cookie')];
+    const appCookieLine = cookies.find((c) => c && c.startsWith('radar_app_sid='));
+    assert.ok(appCookieLine, 'radar_app_sid cookie must be set');
+    const rawVal = decodeURIComponent(appCookieLine.split(';')[0].split('=')[1]);
+    const verified = sessionStore.verifySignedSid(rawVal);
+    assert.ok(verified, 'HMAC signature must be valid');
+    return JSON.parse(Buffer.from(verified, 'base64url').toString('utf8'));
+  };
+
+  const payloadA = extractAppPayload(loginA);
+  const payloadB = extractAppPayload(loginB);
+
+  assert.ok(payloadA.userId && payloadA.userId.length >= 20);
+  assert.ok(payloadB.userId && payloadB.userId.length >= 20);
+  assert.notEqual(payloadA.userId, payloadB.userId, 'Two visitors must never share the same userId');
+});

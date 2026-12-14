@@ -8,6 +8,7 @@ import {
 } from '@/lib/integrations/mediaPipeline';
 import { getAppBaseUrl, getAuthenticatedUser } from '@/lib/integrations/session';
 import type { VerticalCropConfig } from '@/lib/integrations/types';
+import { checkRateLimit } from '@/lib/rateLimit';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { ensurePeriodicFiveMinuteCleanup } =
@@ -22,6 +23,14 @@ export const maxDuration = 300;
 export async function POST(req: NextRequest) {
   const startedAt = performance.now();
   ensurePeriodicFiveMinuteCleanup();
+
+  const rl = checkRateLimit(req, 'media-stage', 40, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Muitas requisições seguidas deste IP. Aguarde ${rl.retryAfterSec}s.` },
+      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+    );
+  }
 
   const user = getAuthenticatedUser(req);
   if (!user) {

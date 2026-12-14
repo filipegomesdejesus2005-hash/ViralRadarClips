@@ -21,6 +21,7 @@ import {
   translatePublishError
 } from '@/lib/integrations/publishService';
 import type { VerticalCropConfig } from '@/lib/integrations/types';
+import { checkRateLimit } from '@/lib/rateLimit';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { ensurePeriodicFiveMinuteCleanup } =
@@ -58,6 +59,15 @@ function composeCaption(captionRaw: string, hashtagsRaw?: string): string {
 export async function POST(req: NextRequest) {
   const startedAt = performance.now();
   ensurePeriodicFiveMinuteCleanup();
+
+  const rl = checkRateLimit(req, 'instagram-publish', 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { ok: false, error: `Muitas publicações seguidas deste IP. Aguarde ${rl.retryAfterSec}s.` },
+      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+    );
+  }
+
   const session = await resolveInstagramSession(req);
 
   if (!session || !session.accessToken || !session.igUserId) {

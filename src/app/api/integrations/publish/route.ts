@@ -11,6 +11,7 @@ import {
   type SocialProvider,
   type StagedMediaRecord
 } from '@/lib/integrations/types';
+import { checkRateLimit } from '@/lib/rateLimit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,6 +29,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const rl = checkRateLimit(req, 'social-publish', 40, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Muitas publicações seguidas deste IP. Aguarde ${rl.retryAfterSec}s.` },
+      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+    );
+  }
+
   const user = getAuthenticatedUser(req);
   if (!user) {
     return NextResponse.json({ error: 'Sessão não autenticada.' }, { status: 401 });

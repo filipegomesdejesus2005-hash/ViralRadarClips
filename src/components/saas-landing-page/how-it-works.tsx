@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode, SVGProps } from "react";
-import { SiKick, SiTiktok, SiTwitch, SiX, SiYoutube } from "react-icons/si";
+import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from "react-icons/si";
 import { cn } from "@/lib/utils";
 import {
   Section,
@@ -81,9 +81,9 @@ const features = [
     visual: "hero" as const,
   },
   {
-    title: "Corte em 9:16 e publique em todas as redes",
+    title: "Corte em 9:16 e publique direto nas redes",
     description:
-      "Ajuste webcam e gameplay no editor vertical integrado, baixe o vídeo pronto e poste no TikTok, YouTube Shorts e X (Twitter).",
+      "Ajuste webcam e gameplay no editor vertical integrado e publique direto via OAuth 2.0 no TikTok, Instagram Reels e YouTube Shorts.",
     visual: "timeline" as const,
   },
 ];
@@ -273,8 +273,8 @@ function TimelineVisual() {
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2 @sm:gap-2.5">
                   <SiTiktok className="size-3.5 shrink-0 text-neutral-900 @sm:size-4 dark:text-white" />
+                  <SiInstagram className="size-3.5 shrink-0 text-[#E4405F] @sm:size-4" />
                   <SiYoutube className="size-3.5 shrink-0 text-[#FF0000] @sm:size-4" />
-                  <SiX className="size-3 shrink-0 text-neutral-900 @sm:size-3.5 dark:text-white" />
                   <span className="truncate text-xs font-medium text-neutral-900 @sm:text-sm dark:text-neutral-100">
                     Pronto para publicar
                   </span>
@@ -289,7 +289,7 @@ function TimelineVisual() {
                   Formato →
                 </span>
                 <span className="rounded border border-neutral-900/10 bg-neutral-50 px-2 py-1 text-xs font-medium tracking-wide text-neutral-900/80 shadow-sm @sm:px-3 dark:border-white/10 dark:bg-neutral-800 dark:text-neutral-200 dark:shadow-none">
-                  Vertical 9:16 · 1080p
+                  Vertical 9:16 · MP4 H.264
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 @sm:gap-2">
@@ -297,7 +297,7 @@ function TimelineVisual() {
                   Destinos →
                 </span>
                 <span className="rounded border border-neutral-900/10 bg-neutral-50 px-2 py-1 text-xs font-medium tracking-wide text-neutral-900/80 shadow-sm @sm:px-3 dark:border-white/10 dark:bg-neutral-800 dark:text-neutral-200 dark:shadow-none">
-                  TikTok · Shorts · X
+                  TikTok · Reels · Shorts
                 </span>
               </div>
               <span className="text-xs font-medium tracking-wide text-neutral-900/60 dark:text-neutral-400">
@@ -335,7 +335,7 @@ export function HowItWorks() {
             <br className="max-sm:hidden" /> para achar um único corte
           </>
         }
-        description="Conecte Twitch e Kick, encontre os clipes que estão explodindo agora e exporte cortes verticais prontos para TikTok, YouTube Shorts e X."
+        description="Conecte Twitch e Kick gratuitamente, encontre os clipes que estão explodindo agora e publique cortes verticais no TikTok, Instagram Reels e YouTube Shorts."
       />
 
       <div className="mt-12 grid grid-cols-1 gap-10 md:mt-16 lg:grid-cols-3 lg:gap-5">

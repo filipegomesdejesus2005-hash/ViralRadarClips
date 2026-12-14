@@ -2,10 +2,10 @@
 
 import type { ReactNode, SVGProps } from "react";
 import {
+  SiInstagram,
   SiKick,
   SiTiktok,
   SiTwitch,
-  SiX,
   SiYoutube,
 } from "react-icons/si";
 import { cn } from "@/lib/utils";
@@ -203,15 +203,15 @@ function ShareIcons({ tone = "dark" }: { tone?: "dark" | "light" }) {
       </div>
       <div
         className={cn("flex size-6 items-center justify-center rounded", box)}
-        title="YouTube Shorts"
+        title="Instagram Reels"
       >
-        <SiYoutube className="size-3.5 text-[#FF0000]" />
+        <SiInstagram className="size-3.5 text-[#E4405F]" />
       </div>
       <div
         className={cn("flex size-6 items-center justify-center rounded", box)}
-        title="X (Twitter)"
+        title="YouTube Shorts"
       >
-        <SiX className={cn("size-3", ink)} />
+        <SiYoutube className="size-3.5 text-[#FF0000]" />
       </div>
     </div>
   );
@@ -327,9 +327,9 @@ function RealtimeVisual() {
 
 function MemoryVisual() {
   const readyCuts = [
-    "Corte 9:16 — TikTok (60fps)",
-    "Shorts vertical — YouTube",
-    "Clipe viral — X (Twitter)",
+    "Corte 9:16 — TikTok",
+    "Reel vertical — Instagram",
+    "Shorts 9:16 — YouTube",
   ];
 
   return (
@@ -445,8 +445,8 @@ function CaptureVisual() {
                 perda de qualidade.
               </p>
               <p className="text-xs leading-4 text-black dark:text-neutral-200">
-                2. Baixe em 1 clique ou abra no Editor 9:16 pronto para subir no
-                TikTok, YouTube Shorts e X.
+                2. Baixe em 1 clique ou publique em 9:16 direto no TikTok,
+                Instagram Reels e YouTube Shorts.
               </p>
               <div className="flex flex-col gap-1.5">
                 <div className="h-3.5 w-full max-w-xs bg-neutral-100 dark:bg-neutral-800" />
@@ -479,11 +479,11 @@ const columns = [
     visual: "memory" as const,
   },
   {
-    label: "Download MP4 imediato",
+    label: "Publicação & MP4 imediato",
     icon: QuillIcon,
     title: "Clipes da Twitch e Kick prontos para postar",
     description:
-      "Esqueça sites cheios de anúncio ou arquivos .m3u8 quebrados. Baixe o MP4 limpo e publique no TikTok, YouTube Shorts e Twitter (X).",
+      "Esqueça sites cheios de anúncio ou arquivos .m3u8 quebrados. Baixe o MP4 limpo ou publique direto no TikTok, Instagram Reels e YouTube Shorts.",
     visual: "capture" as const,
   },
 ];
@@ -502,9 +502,9 @@ export function Features() {
   return (
     <Section id="features">
       <SectionHeader
-        title="Tudo que um clipador precisa para produzir mais rápido"
-        description="Acompanhe canais da Twitch e da Kick, filtre os melhores momentos por velocidade de views e exporte cortes verticais prontos para TikTok, YouTube e X."
-        action={<Button href="/auth/twitch">Começar agora</Button>}
+        title="Tudo que um clipador precisa — 100% gratuito no Beta"
+        description="Acompanhe canais da Twitch e da Kick, filtre os melhores momentos por velocidade de views e publique cortes verticais no TikTok, Instagram Reels e YouTube Shorts."
+        action={<Button href="/auth/twitch">Começar grátis</Button>}
       />
 
       <div className="mt-12 grid grid-cols-1 gap-10 md:mt-16 lg:grid-cols-3 lg:gap-5">

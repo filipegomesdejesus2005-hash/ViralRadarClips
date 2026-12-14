@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAuthenticatedUser } from '@/lib/integrations/session';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { isPostgresConfigured, dbQuery } = require('@/../services/postgresDb') as {
@@ -31,7 +32,9 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const forcePurge = req.nextUrl.searchParams.get('purge') === '1';
+  const requestedPurge = req.nextUrl.searchParams.get('purge') === '1';
+  const isAuthenticated = Boolean(getAuthenticatedUser(req));
+  const forcePurge = requestedPurge && isAuthenticated;
   const blobConfigured = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
   const blobStats = blobConfigured
     ? await pruneVercelBlobStorage({ forceAllCache: forcePurge })

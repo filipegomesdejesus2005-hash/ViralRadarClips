@@ -62,7 +62,7 @@ class KickSessionStore {
       || process.env.SESSION_SECRET
       || process.env.KICK_CLIENT_SECRET
       || process.env.TWITCH_CLIENT_SECRET
-      || crypto.randomBytes(32).toString('hex');
+      || 'viral-radar-local-dev-secret';
 
     this.pkceStates = new Map();
     this.sessions = new Map();
