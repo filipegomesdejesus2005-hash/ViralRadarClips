@@ -1,4 +1,5 @@
 import { Readable } from 'stream';
+import { metric } from '@vercel/functions';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   getPublicMediaBaseUrl,
@@ -8,11 +9,20 @@ import {
 import { getAppBaseUrl, getAuthenticatedUser } from '@/lib/integrations/session';
 import type { VerticalCropConfig } from '@/lib/integrations/types';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { ensurePeriodicFiveMinuteCleanup } =
+  require('@/../services/blobStorageManager') as {
+    ensurePeriodicFiveMinuteCleanup: () => void;
+  };
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
 
 export async function POST(req: NextRequest) {
+  const startedAt = performance.now();
+  ensurePeriodicFiveMinuteCleanup();
+
   const user = getAuthenticatedUser(req);
   if (!user) {
     return NextResponse.json({ error: 'Sessão não autenticada.' }, { status: 401 });
@@ -80,6 +90,7 @@ export async function POST(req: NextRequest) {
       cropConfig: body.cropConfig || null
     });
 
+    metric('social.media_stage', 1, { outcome: 'success', source: 'url' });
     return NextResponse.json({
       media: {
         id: staged.id,
@@ -93,8 +104,11 @@ export async function POST(req: NextRequest) {
       }
     });
   } catch (err) {
+    metric('social.media_stage', 1, { outcome: 'error', source: 'any' });
     const message =
       err instanceof Error ? err.message : 'Falha ao preparar mídia para publicação.';
     return NextResponse.json({ error: message }, { status: 400 });
+  } finally {
+    metric('social.media_stage_duration_ms', performance.now() - startedAt);
   }
 }

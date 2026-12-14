@@ -19,11 +19,12 @@ import { LivestreamsGrid } from './LivestreamsGrid';
 import { ClipsGrid } from './ClipsGrid';
 import { PlayerModal } from './PlayerModal';
 import { VerticalEditorModal } from './VerticalEditorModal';
-import { ViralTrendsRadar } from '@/components/treg/ViralTrendsRadar';
-import { CompetitorInsightsPanel } from '@/components/treg/CompetitorInsightsPanel';
-import { TikTokPublishModal } from '@/components/treg/TikTokPublishModal';
 import { InstagramPublishModal } from './InstagramPublishModal';
 import { IntegrationsPanel } from './IntegrationsPanel';
+import {
+  PublishQueueDock,
+  type BackgroundUploadItem
+} from './PublishQueueDock';
 import { SocialPublishModal } from './SocialPublishModal';
 import { KickFollowsSyncModal } from './KickFollowsSyncModal';
 import type { ProviderConfigStatus, SocialProvider } from '@/lib/integrations/types';
@@ -104,12 +105,6 @@ export function DashboardClient() {
     platform: Platform;
     title?: string;
   } | null>(null);
-  const [quotaExceeded, setQuotaExceeded] = useState(false);
-  const [tiktokClip, setTiktokClip] = useState<{
-    title: string;
-    videoUrl: string;
-    previewUrl: string;
-  } | null>(null);
   const [instagramClip, setInstagramClip] = useState<{
     title: string;
     videoUrl: string;
@@ -130,6 +125,30 @@ export function DashboardClient() {
     previewUrl: string;
     durationSeconds: number | null;
   } | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<BackgroundUploadItem[]>([]);
+
+  const enqueueUpload = useCallback((item: BackgroundUploadItem) => {
+    setUploadQueue((prev) => [item, ...prev].slice(0, 20));
+  }, []);
+
+  const updateUpload = useCallback(
+    (id: string, patch: Partial<BackgroundUploadItem>) => {
+      setUploadQueue((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
+      );
+    },
+    []
+  );
+
+  const dismissUpload = useCallback((id: string) => {
+    setUploadQueue((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const clearFinishedUploads = useCallback(() => {
+    setUploadQueue((prev) =>
+      prev.filter((item) => item.status === 'staging' || item.status === 'publishing')
+    );
+  }, []);
 
   const editorOpenRef = useRef(false);
   useEffect(() => {
@@ -514,6 +533,16 @@ export function DashboardClient() {
     return () => clearInterval(id);
   }, [autoRefresh, activeSearch, runChannelSearch, loadUnifiedFeed]);
 
+  // Limpeza automática de cache de 5 em 5 minutos (Vercel Blob + /tmp), preservando uploads em andamento
+  useEffect(() => {
+    const FIVE_MINUTES_MS = 5 * 60 * 1000;
+    const sweep = () => {
+      fetch('/api/health/storage', { cache: 'no-store' }).catch(() => {});
+    };
+    const timer = setInterval(sweep, FIVE_MINUTES_MS);
+    return () => clearInterval(timer);
+  }, []);
+
   async function handleGlobalLogout() {
     localStorage.removeItem('twitch_user_token');
     setTwitchToken(null);
@@ -691,10 +720,8 @@ export function DashboardClient() {
     !activeSearch && (activeTab === 'feed' || activeTab === 'live');
   const showClipsSection =
     Boolean(activeSearch) || activeTab === 'feed' || activeTab === 'clips';
-  const showTrendsSection = !activeSearch && activeTab === 'trends';
-  const showInsightsSection = !activeSearch && activeTab === 'insights';
   const showIntegrationsSection = !activeSearch && activeTab === 'integrations';
-  const showKpiBento = !showTrendsSection && !showInsightsSection && !showIntegrationsSection;
+  const showKpiBento = !showIntegrationsSection;
 
   return (
     <div className="min-h-screen bg-[#09090b] text-zinc-100 bg-[radial-gradient(ellipse_at_top,rgba(145,70,255,0.13)_0%,transparent_48%)]">
@@ -736,7 +763,6 @@ export function DashboardClient() {
         onGlobalLogout={handleGlobalLogout}
         onOpenKickSync={() => setKickSyncModalOpen(true)}
         kickWebAutoSync={kickWebAutoSync}
-        quotaExceeded={quotaExceeded}
       />
 
       {/* Coluna 2: Área Principal */}
@@ -787,12 +813,6 @@ export function DashboardClient() {
           {statusMessage && (
             <div className="rounded-xl border border-white/[0.08] bg-[#121216] px-4 py-3 text-xs sm:text-sm text-zinc-300">
               {statusMessage}
-            </div>
-          )}
-
-          {quotaExceeded && (
-            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-200">
-              ⚠️ Você atingiu o limite diário de uso dos módulos de IA/tendências do seu plano. Faça upgrade para o plano Pro para liberar mais consultas diárias.
             </div>
           )}
 
@@ -902,17 +922,7 @@ export function DashboardClient() {
             />
           )}
 
-          {/* Seção 3: Radar de Tendências e Áudios Virais (treg.to) */}
-          {showTrendsSection && (
-            <ViralTrendsRadar onQuotaExceeded={() => setQuotaExceeded(true)} />
-          )}
-
-          {/* Seção 4: Espião de Concorrentes e Gerador de Hooks (treg.to) */}
-          {showInsightsSection && (
-            <CompetitorInsightsPanel onQuotaExceeded={() => setQuotaExceeded(true)} />
-          )}
-
-          {/* Seção 5: Integrações OAuth (TikTok, YouTube Shorts, Instagram Reels) */}
+          {/* Seção: Integrações OAuth (TikTok, YouTube Shorts, Instagram Reels) */}
           {showIntegrationsSection && (
             <IntegrationsPanel
               providers={socialProviders}
@@ -952,21 +962,13 @@ export function DashboardClient() {
         clipTitle={editorClip?.title || ''}
         socialProviders={socialProviders}
         onRefreshIntegrations={() => void fetchSocialProviders()}
+        onEnqueueUpload={enqueueUpload}
+        onUpdateUpload={updateUpload}
         onOpenIntegrations={() => {
           setActiveSearch(null);
           setActiveTab('integrations');
         }}
         onClose={() => setEditorClip(null)}
-      />
-
-      {/* Modal Envio Direto para o TikTok (cards de clipes) */}
-      <TikTokPublishModal
-        isOpen={Boolean(tiktokClip)}
-        onClose={() => setTiktokClip(null)}
-        videoBlob={null}
-        videoUrl={tiktokClip?.videoUrl}
-        previewUrl={tiktokClip?.previewUrl}
-        defaultTitle={tiktokClip?.title || ''}
       />
 
       {/* Modal Envio Direto para o Instagram Reels (cards de clipes) */}
@@ -979,6 +981,8 @@ export function DashboardClient() {
         defaultTitle={instagramClip?.title || ''}
         durationSeconds={instagramClip?.durationSeconds ?? null}
         onConnectionChanged={() => void fetchSocialProviders()}
+        onEnqueueUpload={enqueueUpload}
+        onUpdateUpload={updateUpload}
       />
 
       {/* Modal Individual por Plataforma (TikTok ou YouTube Shorts) */}
@@ -988,6 +992,8 @@ export function DashboardClient() {
         providers={socialProviders}
         targetProvider={socialPublishClip?.provider || null}
         onRefreshProviders={() => void fetchSocialProviders()}
+        onEnqueueUpload={enqueueUpload}
+        onUpdateUpload={updateUpload}
         onOpenIntegrations={() => {
           setSocialPublishClip(null);
           setActiveSearch(null);
@@ -998,6 +1004,14 @@ export function DashboardClient() {
         previewUrl={socialPublishClip?.previewUrl}
         defaultTitle={socialPublishClip?.title || ''}
         durationSeconds={socialPublishClip?.durationSeconds ?? null}
+      />
+
+      {/* Fila Flutuante Turbo de Uploads em 2º Plano */}
+      <PublishQueueDock
+        items={uploadQueue}
+        onUpdateItem={updateUpload}
+        onDismissItem={dismissUpload}
+        onClearFinished={clearFinishedUploads}
       />
       {/* Modal Sincronizar Seguidos da Kick */}
       <KickFollowsSyncModal

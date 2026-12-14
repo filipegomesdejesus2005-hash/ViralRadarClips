@@ -1,11 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Pause, Play, Send, Sparkles, X } from 'lucide-react';
+import { Download, Pause, Play, Sparkles, X } from 'lucide-react';
 import type { Platform } from '@/types/radar';
-import { DirectPublishModal } from '@/components/treg/DirectPublishModal';
-import { TikTokPublishModal } from '@/components/treg/TikTokPublishModal';
 import { InstagramPublishModal } from './InstagramPublishModal';
+import type { BackgroundUploadItem } from './PublishQueueDock';
 import { SocialPublishModal } from './SocialPublishModal';
 import type { ProviderConfigStatus, SocialProvider } from '@/lib/integrations/types';
 import { SiInstagram, SiTiktok, SiYoutube } from 'react-icons/si';
@@ -24,6 +23,8 @@ interface VerticalEditorModalProps {
   socialProviders?: ProviderConfigStatus[];
   onOpenIntegrations?: () => void;
   onRefreshIntegrations?: () => void;
+  onEnqueueUpload?: (item: BackgroundUploadItem) => void;
+  onUpdateUpload?: (id: string, patch: Partial<BackgroundUploadItem>) => void;
   onClose: () => void;
 }
 
@@ -101,6 +102,8 @@ export function VerticalEditorModal({
   socialProviders = [],
   onOpenIntegrations,
   onRefreshIntegrations,
+  onEnqueueUpload,
+  onUpdateUpload,
   onClose
 }: VerticalEditorModalProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -121,10 +124,8 @@ export function VerticalEditorModal({
   const [aiStatus, setAiStatus] = useState('');
   const [exportStatus, setExportStatus] = useState('');
   const [isExporting, setIsExporting] = useState(false);
-  const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [exportedBlob, setExportedBlob] = useState<Blob | null>(null);
   const [posterSnapshot, setPosterSnapshot] = useState<string | null>(null);
-  const [tiktokModalOpen, setTiktokModalOpen] = useState(false);
   const [instagramModalOpen, setInstagramModalOpen] = useState(false);
   const [socialTargetProvider, setSocialTargetProvider] = useState<SocialProvider | null>(null);
 
@@ -293,7 +294,6 @@ export function VerticalEditorModal({
     setAiStatus('');
     setExportedBlob(null);
     setPosterSnapshot(null);
-    setTiktokModalOpen(false);
     setInstagramModalOpen(false);
     setSocialTargetProvider(null);
 
@@ -367,11 +367,11 @@ export function VerticalEditorModal({
   useEffect(() => {
     if (!clipId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !instagramModalOpen && !socialTargetProvider) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [clipId, onClose]);
+  }, [clipId, onClose, instagramModalOpen, socialTargetProvider]);
 
   useEffect(() => {
     if (isVideoReady) renderVerticalFrame();
@@ -891,21 +891,6 @@ export function VerticalEditorModal({
         </div>
       </div>
 
-      <DirectPublishModal
-        open={publishModalOpen}
-        onClose={() => setPublishModalOpen(false)}
-        clipId={clipId}
-        platform={platform}
-        defaultTitle={clipTitle}
-      />
-
-      <TikTokPublishModal
-        isOpen={tiktokModalOpen}
-        onClose={() => setTiktokModalOpen(false)}
-        videoBlob={exportedBlob}
-        defaultTitle={clipTitle}
-      />
-
       <InstagramPublishModal
         isOpen={instagramModalOpen}
         onClose={() => setInstagramModalOpen(false)}
@@ -921,6 +906,8 @@ export function VerticalEditorModal({
         defaultTitle={clipTitle}
         durationSeconds={duration || null}
         onConnectionChanged={onRefreshIntegrations}
+        onEnqueueUpload={onEnqueueUpload}
+        onUpdateUpload={onUpdateUpload}
       />
 
       <SocialPublishModal
@@ -929,6 +916,8 @@ export function VerticalEditorModal({
         providers={socialProviders}
         targetProvider={socialTargetProvider}
         onRefreshProviders={onRefreshIntegrations}
+        onEnqueueUpload={onEnqueueUpload}
+        onUpdateUpload={onUpdateUpload}
         onOpenIntegrations={() => {
           setSocialTargetProvider(null);
           onClose();

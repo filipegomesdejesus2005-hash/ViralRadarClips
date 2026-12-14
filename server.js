@@ -14,7 +14,10 @@ const {
   sanitizeSlugForFilename,
   streamLocalMp4WithRange
 } = require('./services/kickMediaService');
-const { safePutBlob } = require('./services/blobStorageManager');
+const {
+  ensurePeriodicFiveMinuteCleanup,
+  safePutBlob
+} = require('./services/blobStorageManager');
 
 function detectPlatform(slug, requestedPlatform) {
   if (requestedPlatform === 'kick' || requestedPlatform === 'twitch') {
@@ -46,7 +49,6 @@ function createApp(deps = {}) {
   const jsonParser = express.json();
   app.use((req, res, next) => {
     if (
-      req.path.startsWith('/api/treg') ||
       req.path.startsWith('/api/integrations') ||
       req.path.startsWith('/api/auth/instagram') ||
       req.path.startsWith('/api/instagram')
@@ -69,6 +71,7 @@ function createApp(deps = {}) {
   const APP_COOKIE_NAME = 'radar_app_sid';
 
   app.use(async (req, _res, next) => {
+    ensurePeriodicFiveMinuteCleanup();
     kickSessionStore.hydrateFromRequest(req);
     await kickSessionStore.syncRequestFromDb(req);
     next();
@@ -1566,7 +1569,7 @@ function createApp(deps = {}) {
     if (!process.env.VERCEL || !process.env.BLOB_READ_WRITE_TOKEN) return null;
     const safeId = sanitizeSlugForFilename(slug);
     const cached = twitchBlobUrlCache.get(safeId);
-    if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
+    if (cached && Date.now() - cached.ts < 5 * 60 * 1000) {
       return cached.url;
     }
 

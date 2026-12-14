@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { upload } from '@vercel/blob/client';
 import {
   AlertTriangle,
@@ -8,12 +8,15 @@ import {
   ExternalLink,
   Link2,
   Loader2,
+  RotateCcw,
   Send,
   Unlink,
-  X
+  X,
+  Zap
 } from 'lucide-react';
 import { SiInstagram } from 'react-icons/si';
 import { cn } from '@/lib/utils';
+import type { BackgroundUploadItem } from './PublishQueueDock';
 import type { VerticalCropConfig } from '@/lib/integrations/types';
 
 export interface InstagramPublishModalProps {
@@ -27,6 +30,8 @@ export interface InstagramPublishModalProps {
   defaultTitle?: string;
   durationSeconds?: number | null;
   onConnectionChanged?: () => void;
+  onEnqueueUpload?: (item: BackgroundUploadItem) => void;
+  onUpdateUpload?: (id: string, patch: Partial<BackgroundUploadItem>) => void;
 }
 
 interface IgAuthStatus {
@@ -64,8 +69,11 @@ export function InstagramPublishModal({
   cropConfig = null,
   defaultTitle = '',
   durationSeconds = null,
-  onConnectionChanged
+  onConnectionChanged,
+  onEnqueueUpload,
+  onUpdateUpload
 }: InstagramPublishModalProps) {
+  const sessionRunRef = useRef(0);
   const [caption, setCaption] = useState(defaultTitle);
   const [hashtags, setHashtags] = useState('#reels #clips #viral');
   const [shareToFeed, setShareToFeed] = useState(true);
@@ -90,6 +98,7 @@ export function InstagramPublishModal({
   }, []);
 
   useEffect(() => {
+    sessionRunRef.current += 1;
     if (!isOpen) return;
     setCaption(defaultTitle);
     setHashtags('#reels #clips #viral');
@@ -114,11 +123,11 @@ export function InstagramPublishModal({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isBusy) onClose();
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose, isBusy]);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -158,6 +167,17 @@ export function InstagramPublishModal({
       return;
     }
 
+    const currentRun = sessionRunRef.current;
+    const clipLabel = caption.trim() || defaultTitle.trim() || 'Reel Viral';
+    const queueId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}_instagram`;
+    onEnqueueUpload?.({
+      id: queueId,
+      provider: 'instagram',
+      title: clipLabel,
+      status: 'publishing',
+      createdAt: Date.now()
+    });
+
     setPublishState({
       kind: 'uploading',
       stepLabel: 'Enviando vídeo MP4 para a Meta Graph API...'
@@ -170,17 +190,17 @@ export function InstagramPublishModal({
         const ext = videoBlob.type.includes('webm') ? 'webm' : 'mp4';
         let uploadedPublicUrl: string | null = null;
 
-        // Para vídeos maiores (> 4 MB) em ambiente serverless, tenta upload direto ao Vercel Blob;
-        // para vídeos menores ou ambiente local, envia o Blob direto para Resumable Upload (rupload.facebook.com).
         if (videoBlob.size > 4 * 1024 * 1024) {
           try {
             const cfgRes = await fetch('/api/integrations/media/blob-upload');
             const cfgJson = (await cfgRes.json().catch(() => ({}))) as { enabled?: boolean };
             if (cfgRes.ok && cfgJson.enabled) {
-              setPublishState({
-                kind: 'uploading',
-                stepLabel: 'Transferindo vídeo 9:16 para o storage de alta velocidade...'
-              });
+              if (sessionRunRef.current === currentRun) {
+                setPublishState({
+                  kind: 'uploading',
+                  stepLabel: 'Transferindo vídeo 9:16 para o storage de alta velocidade...'
+                });
+              }
               const uploaded = await upload(
                 `instagram-uploads/reel-${Date.now()}.${ext}`,
                 videoBlob,
@@ -197,11 +217,13 @@ export function InstagramPublishModal({
           }
         }
 
-        setPublishState({
-          kind: 'uploading',
-          stepLabel:
-            'Criando container REELS, aguardando processamento da Meta e publicando...'
-        });
+        if (sessionRunRef.current === currentRun) {
+          setPublishState({
+            kind: 'uploading',
+            stepLabel:
+              'Criando container REELS, aguardando processamento da Meta e publicando...'
+          });
+        }
 
         if (uploadedPublicUrl) {
           response = await fetch('/api/instagram/publish', {
@@ -212,7 +234,8 @@ export function InstagramPublishModal({
               caption: caption.trim(),
               hashtags: hashtags.trim(),
               shareToFeed
-            })
+            }),
+            signal: AbortSignal.timeout(180_000)
           });
         } else {
           const form = new FormData();
@@ -223,14 +246,17 @@ export function InstagramPublishModal({
 
           response = await fetch('/api/instagram/publish', {
             method: 'POST',
-            body: form
+            body: form,
+            signal: AbortSignal.timeout(180_000)
           });
         }
       } else {
-        setPublishState({
-          kind: 'uploading',
-          stepLabel: 'Preparando MP4 e publicando Reel no Instagram...'
-        });
+        if (sessionRunRef.current === currentRun) {
+          setPublishState({
+            kind: 'uploading',
+            stepLabel: 'Preparando MP4 e publicando Reel no Instagram...'
+          });
+        }
 
         response = await fetch('/api/instagram/publish', {
           method: 'POST',
@@ -241,7 +267,8 @@ export function InstagramPublishModal({
             caption: caption.trim(),
             hashtags: hashtags.trim(),
             shareToFeed
-          })
+          }),
+          signal: AbortSignal.timeout(180_000)
         });
       }
 
@@ -258,20 +285,35 @@ export function InstagramPublishModal({
         throw new Error(data.error || 'Falha ao publicar o Reel no Instagram.');
       }
 
-      setPublishState({
-        kind: 'success',
-        mediaId: data.mediaId || data.id || '',
-        permalink: data.permalink || null,
-        username: data.username || igAuth?.username || null
+      onUpdateUpload?.(queueId, {
+        status: 'published',
+        externalUrl: data.permalink || null,
+        errorMessage: null
       });
+
+      if (sessionRunRef.current === currentRun) {
+        setPublishState({
+          kind: 'success',
+          mediaId: data.mediaId || data.id || '',
+          permalink: data.permalink || null,
+          username: data.username || igAuth?.username || null
+        });
+      }
     } catch (err) {
-      setPublishState({
-        kind: 'error',
-        message:
-          err instanceof Error
-            ? err.message
-            : 'Erro de conexão ao publicar no Instagram Reels.'
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Erro de conexão ao publicar no Instagram Reels.';
+      onUpdateUpload?.(queueId, {
+        status: 'error',
+        errorMessage: msg
       });
+      if (sessionRunRef.current === currentRun) {
+        setPublishState({
+          kind: 'error',
+          message: msg
+        });
+      }
     }
   }
 
@@ -282,7 +324,7 @@ export function InstagramPublishModal({
       aria-modal="true"
       aria-labelledby="instagram-publish-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isBusy) onClose();
+        if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/[0.1] bg-[#121216] text-zinc-100 shadow-2xl">
@@ -305,9 +347,8 @@ export function InstagramPublishModal({
           <button
             type="button"
             onClick={onClose}
-            disabled={isBusy}
             aria-label="Fechar"
-            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
+            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -546,38 +587,61 @@ export function InstagramPublishModal({
               </div>
             )}
 
-            {/* Submit Button */}
-            <button
-              type="button"
-              onClick={handlePublishReel}
-              disabled={
-                !igAuth?.connected ||
-                !hasVideo ||
-                overLimit ||
-                overDuration ||
-                underDuration ||
-                isBusy ||
-                publishState.kind === 'success'
-              }
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] text-xs font-bold text-white shadow-[0_6px_20px_rgba(221,42,123,0.3)] transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-            >
-              {isBusy ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Publicando Reel...
-                </>
-              ) : publishState.kind === 'success' ? (
-                <>
-                  <CheckCircle2 className="h-4 w-4" />
-                  Reel Publicado
-                </>
+            {/* Submit / Next Action Buttons */}
+            <div className="space-y-2">
+              {publishState.kind === 'success' ? (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 text-xs font-bold text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  Publicar próximo clipe
+                </button>
               ) : (
-                <>
-                  <Send className="h-3.5 w-3.5" />
-                  Publicar no Instagram Reels
-                </>
+                <button
+                  type="button"
+                  onClick={() => void handlePublishReel()}
+                  disabled={
+                    !igAuth?.connected ||
+                    !hasVideo ||
+                    overLimit ||
+                    overDuration ||
+                    underDuration ||
+                    isBusy
+                  }
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] text-xs font-bold text-white shadow-[0_6px_20px_rgba(221,42,123,0.3)] transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                >
+                  {isBusy ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Publicando Reel...
+                    </>
+                  ) : publishState.kind === 'error' ? (
+                    <>
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Tentar novamente no Instagram Reels
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-3.5 w-3.5" />
+                      Publicar no Instagram Reels
+                    </>
+                  )}
+                </button>
               )}
-            </button>
+
+              {isBusy && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-pink-500/35 bg-pink-500/10 text-xs font-semibold text-pink-200 transition hover:bg-pink-500/20 cursor-pointer"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  Enviar em 2º plano e continuar clipando
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

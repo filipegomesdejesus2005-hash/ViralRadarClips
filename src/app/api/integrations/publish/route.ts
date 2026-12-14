@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const job = startAsyncPublishJob({
+  const job = await startAsyncPublishJob({
     userId: user.userId,
     providers,
     media: validation.media,

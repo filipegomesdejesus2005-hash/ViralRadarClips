@@ -5,7 +5,7 @@ const { spawn } = require('child_process');
 const { pruneLocalTmpCache, safePutBlob } = require('./blobStorageManager');
 
 const DEFAULT_CACHE_DIR = path.join(os.tmpdir(), 'radar-kick-clips-cache');
-const DEFAULT_TTL_MS = 30 * 60 * 1000;
+const DEFAULT_TTL_MS = 5 * 60 * 1000; // 5 minutos
 
 function resolveFfmpegBin() {
   if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;

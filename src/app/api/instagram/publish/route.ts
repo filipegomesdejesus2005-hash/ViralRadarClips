@@ -16,11 +16,32 @@ import {
   stageVideoFromUrl
 } from '@/lib/integrations/mediaPipeline';
 import { getAuthenticatedUser } from '@/lib/integrations/session';
+import {
+  isTransientPublishError,
+  translatePublishError
+} from '@/lib/integrations/publishService';
 import type { VerticalCropConfig } from '@/lib/integrations/types';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { ensurePeriodicFiveMinuteCleanup } =
+  require('@/../services/blobStorageManager') as {
+    ensurePeriodicFiveMinuteCleanup: () => void;
+  };
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
+
+async function withInstagramRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!isTransientPublishError(msg)) throw err;
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    return await fn();
+  }
+}
 
 function composeCaption(captionRaw: string, hashtagsRaw?: string): string {
   const base = (captionRaw || '').trim();
@@ -36,6 +57,7 @@ function composeCaption(captionRaw: string, hashtagsRaw?: string): string {
 
 export async function POST(req: NextRequest) {
   const startedAt = performance.now();
+  ensurePeriodicFiveMinuteCleanup();
   const session = await resolveInstagramSession(req);
 
   if (!session || !session.accessToken || !session.igUserId) {
@@ -128,13 +150,15 @@ export async function POST(req: NextRequest) {
 
       try {
         const mp4Buffer = fs.readFileSync(/* turbopackIgnore: true */ staged.filePath);
-        const result = await publishInstagramReel({
-          accessToken: session.accessToken,
-          igUserId: session.igUserId,
-          caption: finalCaption,
-          shareToFeed,
-          videoBuffer: mp4Buffer
-        });
+        const result = await withInstagramRetry(() =>
+          publishInstagramReel({
+            accessToken: session.accessToken,
+            igUserId: session.igUserId,
+            caption: finalCaption,
+            shareToFeed,
+            videoBuffer: mp4Buffer
+          })
+        );
 
         metric('instagram.reels_published', 1, {
           outcome: 'success',
@@ -181,13 +205,15 @@ export async function POST(req: NextRequest) {
 
     if (isDirectPublicMp4) {
       try {
-        const result = await publishInstagramReel({
-          accessToken: session.accessToken,
-          igUserId: session.igUserId,
-          caption: finalCaption,
-          shareToFeed,
-          publicVideoUrl: resolvedUrl
-        });
+        const result = await withInstagramRetry(() =>
+          publishInstagramReel({
+            accessToken: session.accessToken,
+            igUserId: session.igUserId,
+            caption: finalCaption,
+            shareToFeed,
+            publicVideoUrl: resolvedUrl
+          })
+        );
 
         metric('instagram.reels_published', 1, {
           outcome: 'success',
@@ -232,14 +258,16 @@ export async function POST(req: NextRequest) {
         !staged.publicUrl.includes('localhost') &&
         !staged.publicUrl.includes('127.0.0.1');
 
-      const result = await publishInstagramReel({
-        accessToken: session.accessToken,
-        igUserId: session.igUserId,
-        caption: finalCaption,
-        shareToFeed,
-        publicVideoUrl: hasHttpsStagedUrl ? staged.publicUrl : undefined,
-        localFilePath: staged.filePath
-      });
+      const result = await withInstagramRetry(() =>
+        publishInstagramReel({
+          accessToken: session.accessToken,
+          igUserId: session.igUserId,
+          caption: finalCaption,
+          shareToFeed,
+          publicVideoUrl: hasHttpsStagedUrl ? staged.publicUrl : undefined,
+          localFilePath: staged.filePath
+        })
+      );
 
       metric('instagram.reels_published', 1, {
         outcome: 'success',
@@ -273,8 +301,9 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     metric('instagram.reels_published', 1, { outcome: 'error', strategy: 'unknown' });
     const status = err instanceof InstagramApiError ? err.status : 500;
-    const message =
+    const rawMessage =
       err instanceof Error ? err.message : 'Falha inesperada ao publicar Reel no Instagram.';
+    const message = translatePublishError('instagram', rawMessage);
     return NextResponse.json({ ok: false, error: message }, { status });
   } finally {
     metric('instagram.reels_publish_duration_ms', performance.now() - startedAt);

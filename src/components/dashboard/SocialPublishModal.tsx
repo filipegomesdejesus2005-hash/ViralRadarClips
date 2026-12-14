@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { upload } from '@vercel/blob/client';
 import {
   AlertTriangle,
@@ -9,12 +9,15 @@ import {
   ExternalLink,
   Link2,
   Loader2,
+  RotateCcw,
   Send,
   Unlink,
-  X
+  X,
+  Zap
 } from 'lucide-react';
 import { SiInstagram, SiTiktok, SiYoutube } from 'react-icons/si';
 import { cn } from '@/lib/utils';
+import type { BackgroundUploadItem } from './PublishQueueDock';
 import type {
   ProviderConfigStatus,
   PublishJobRecord,
@@ -34,6 +37,8 @@ export interface SocialPublishModalProps {
   targetProvider?: SocialProvider | null;
   onOpenIntegrations: () => void;
   onRefreshProviders?: () => void;
+  onEnqueueUpload?: (item: BackgroundUploadItem) => void;
+  onUpdateUpload?: (id: string, patch: Partial<BackgroundUploadItem>) => void;
   videoBlob?: Blob | null;
   videoUrl?: string;
   previewUrl?: string;
@@ -134,6 +139,8 @@ export function SocialPublishModal({
   targetProvider = null,
   onOpenIntegrations,
   onRefreshProviders,
+  onEnqueueUpload,
+  onUpdateUpload,
   videoBlob = null,
   videoUrl,
   previewUrl,
@@ -142,6 +149,7 @@ export function SocialPublishModal({
   defaultTitle = '',
   durationSeconds = null
 }: SocialPublishModalProps) {
+  const sessionRunRef = useRef(0);
   const singleConfig = useMemo(
     () => (targetProvider ? providers.find((p) => p.provider === targetProvider) || null : null),
     [providers, targetProvider]
@@ -187,6 +195,7 @@ export function SocialPublishModal({
   }, [blobUrl]);
 
   useEffect(() => {
+    sessionRunRef.current += 1;
     if (!isOpen) return;
     if (targetProvider) {
       setSelected([targetProvider]);
@@ -268,11 +277,11 @@ export function SocialPublishModal({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && phase !== 'staging') onClose();
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose, phase]);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -356,8 +365,24 @@ export function SocialPublishModal({
     }
   }
 
-  async function handlePublish() {
-    if (!canSubmit) return;
+  async function handlePublish(isRetry = false) {
+    if (!canSubmit && !isRetry) return;
+    const currentRun = sessionRunRef.current;
+    const clipLabel = title.trim() || caption.trim() || defaultTitle.trim() || 'Clipe Viral';
+    const queueIdsByProvider: Partial<Record<SocialProvider, string>> = {};
+
+    for (const provider of activeProviders) {
+      const qId = `q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${provider}`;
+      queueIdsByProvider[provider] = qId;
+      onEnqueueUpload?.({
+        id: qId,
+        provider,
+        title: clipLabel,
+        status: 'staging',
+        createdAt: Date.now()
+      });
+    }
+
     setError(null);
     setPhase('staging');
 
@@ -390,21 +415,24 @@ export function SocialPublishModal({
           stageRes = await fetch('/api/integrations/media/stage', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ blobUrl: uploadedBlobUrl })
+            body: JSON.stringify({ blobUrl: uploadedBlobUrl }),
+            signal: AbortSignal.timeout(120_000)
           });
         } else {
           const form = new FormData();
           form.append('video', videoBlob, `viral-radar-9x16.${ext}`);
           stageRes = await fetch('/api/integrations/media/stage', {
             method: 'POST',
-            body: form
+            body: form,
+            signal: AbortSignal.timeout(120_000)
           });
         }
       } else {
         stageRes = await fetch('/api/integrations/media/stage', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ videoUrl, cropConfig })
+          body: JSON.stringify({ videoUrl, cropConfig }),
+          signal: AbortSignal.timeout(120_000)
         });
       }
 
@@ -463,9 +491,10 @@ export function SocialPublishModal({
           providers: activeProviders,
           stagedMediaId: stageJson.media.id,
           stagedMedia: stageJson.media,
-          clipTitle: title.trim() || caption.trim() || 'Clipe Viral',
+          clipTitle: clipLabel,
           metadata
-        })
+        }),
+        signal: AbortSignal.timeout(60_000)
       });
 
       const pubJson = (await pubRes.json().catch(() => ({}))) as {
@@ -476,11 +505,35 @@ export function SocialPublishModal({
         throw new Error(pubJson.error || 'Falha ao iniciar publicação.');
       }
 
-      setJob(pubJson.job);
-      setPhase('tracking');
+      for (const provider of activeProviders) {
+        const qId = queueIdsByProvider[provider];
+        if (qId) {
+          onUpdateUpload?.(qId, {
+            jobId: pubJson.job.id,
+            status: 'publishing'
+          });
+        }
+      }
+
+      if (sessionRunRef.current === currentRun) {
+        setJob(pubJson.job);
+        setPhase('tracking');
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao publicar clipe.');
-      setPhase('idle');
+      const msg = err instanceof Error ? err.message : 'Erro ao publicar clipe.';
+      for (const provider of activeProviders) {
+        const qId = queueIdsByProvider[provider];
+        if (qId) {
+          onUpdateUpload?.(qId, {
+            status: 'error',
+            errorMessage: msg
+          });
+        }
+      }
+      if (sessionRunRef.current === currentRun) {
+        setError(msg);
+        setPhase('idle');
+      }
     }
   }
 
@@ -492,7 +545,7 @@ export function SocialPublishModal({
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
-        if (e.target === e.currentTarget && phase !== 'staging') onClose();
+        if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="relative flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#121216] text-zinc-100 shadow-2xl">
@@ -521,8 +574,8 @@ export function SocialPublishModal({
           <button
             type="button"
             onClick={onClose}
-            disabled={phase === 'staging'}
-            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100 disabled:opacity-40 cursor-pointer"
+            aria-label="Fechar modal"
+            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -630,6 +683,56 @@ export function SocialPublishModal({
                       </div>
                     );
                   })}
+                </div>
+
+                {/* Botões de ação rápida para não travar o clipador */}
+                <div className="flex flex-wrap items-center gap-2 pt-2">
+                  {job.targets.some(
+                    (t) => t.status === 'pending' || t.status === 'publishing'
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-purple-500/40 bg-purple-500/15 px-3.5 py-2.5 text-xs font-semibold text-purple-200 transition hover:bg-purple-500/25 cursor-pointer"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      Continuar clipando em 2º plano
+                    </button>
+                  )}
+
+                  {job.targets.some((t) => t.status === 'error') && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handlePublish(true)}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-zinc-100 px-3.5 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-white cursor-pointer"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Tentar novamente
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhase('idle');
+                          setJob(null);
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-3.5 py-2.5 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.1] cursor-pointer"
+                      >
+                        Editar opções
+                      </button>
+                    </>
+                  )}
+
+                  {job.targets.every((t) => t.status === 'published') && (
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      Publicar próximo clipe
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (
@@ -1041,33 +1144,46 @@ export function SocialPublishModal({
                 )}
 
                 {/* Submit Button inside right column (matching InstagramPublishModal) */}
-                <button
-                  type="button"
-                  onClick={handlePublish}
-                  disabled={!canSubmit}
-                  className={cn(
-                    'inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl text-xs transition disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer',
-                    singleTheme
-                      ? singleTheme.submitBtn
-                      : 'bg-gradient-to-r from-[#9146ff] to-[#6d28d9] font-semibold text-white hover:brightness-110'
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => void handlePublish(false)}
+                    disabled={!canSubmit}
+                    className={cn(
+                      'inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl text-xs transition disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer',
+                      singleTheme
+                        ? singleTheme.submitBtn
+                        : 'bg-gradient-to-r from-[#9146ff] to-[#6d28d9] font-semibold text-white hover:brightness-110'
+                    )}
+                  >
+                    {phase === 'staging' ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Preparando e enviando MP4...
+                      </>
+                    ) : (
+                      <>
+                        <Send className="h-3.5 w-3.5" />
+                        {targetProvider
+                          ? `Publicar no ${PROVIDER_LABEL[targetProvider]}`
+                          : `Publicar em ${activeProviders.length} ${
+                              activeProviders.length === 1 ? 'conta' : 'contas'
+                            }`}
+                      </>
+                    )}
+                  </button>
+
+                  {phase === 'staging' && (
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-purple-500/35 bg-purple-500/10 text-xs font-semibold text-purple-200 transition hover:bg-purple-500/20 cursor-pointer"
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                      Enviar em 2º plano e continuar clipando
+                    </button>
                   )}
-                >
-                  {phase === 'staging' ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Preparando e enviando MP4...
-                    </>
-                  ) : (
-                    <>
-                      <Send className="h-3.5 w-3.5" />
-                      {targetProvider
-                        ? `Publicar no ${PROVIDER_LABEL[targetProvider]}`
-                        : `Publicar em ${activeProviders.length} ${
-                            activeProviders.length === 1 ? 'conta' : 'contas'
-                          }`}
-                    </>
-                  )}
-                </button>
+                </div>
               </>
             )}
           </div>

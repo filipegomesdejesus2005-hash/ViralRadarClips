@@ -10,14 +10,11 @@ import {
   Plus,
   Radio,
   RefreshCw,
-  Sparkles,
-  TrendingUp,
   X,
   Zap
 } from 'lucide-react';
 import { SiKick, SiTwitch } from 'react-icons/si';
 import { cn } from '@/lib/utils';
-import { UsageQuotaBadge } from '@/components/treg/UsageQuotaBadge';
 import type {
   FollowedChannel,
   KickSessionState,
@@ -25,13 +22,7 @@ import type {
   PlatformFilter
 } from '@/types/radar';
 
-export type DashboardSectionTab =
-  | 'feed'
-  | 'live'
-  | 'clips'
-  | 'trends'
-  | 'insights'
-  | 'integrations';
+export type DashboardSectionTab = 'feed' | 'live' | 'clips' | 'integrations';
 
 interface DashboardSidebarProps {
   mobileOpen: boolean;
@@ -55,7 +46,6 @@ interface DashboardSidebarProps {
   onGlobalLogout: () => void;
   onOpenKickSync?: () => void;
   kickWebAutoSync?: boolean;
-  quotaExceeded?: boolean;
 }
 
 export function DashboardSidebar({
@@ -79,8 +69,7 @@ export function DashboardSidebar({
   onDisconnectKick,
   onGlobalLogout,
   onOpenKickSync,
-  kickWebAutoSync = false,
-  quotaExceeded = false
+  kickWebAutoSync = false
 }: DashboardSidebarProps) {
   const navItems: Array<{
     id: DashboardSectionTab;
@@ -101,16 +90,6 @@ export function DashboardSidebar({
       id: 'clips',
       label: 'Clipes Virais',
       icon: <Flame className="h-4 w-4" />
-    },
-    {
-      id: 'trends',
-      label: 'Radar de Tendências',
-      icon: <TrendingUp className="h-4 w-4" />
-    },
-    {
-      id: 'insights',
-      label: 'Espião & Hooks',
-      icon: <Sparkles className="h-4 w-4" />
     },
     {
       id: 'integrations',
@@ -350,15 +329,8 @@ export function DashboardSidebar({
         </div>
       </div>
 
-      {/* Rodapé Minimalista da Sidebar: TREG + Contas Conectadas + Sair */}
+      {/* Rodapé Minimalista da Sidebar: Contas Conectadas + Sair */}
       <div className="relative z-10 shrink-0 border-t border-white/[0.08] bg-[#0a0a0e] p-2.5 space-y-1.5">
-        <UsageQuotaBadge
-          forceQuotaExceeded={quotaExceeded}
-          onClick={() => {
-            onSelectTab('trends');
-            onCloseMobile();
-          }}
-        />
 
         {/* Conta Twitch Minimalista */}
         {twitchUser ? (

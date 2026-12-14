@@ -1,20 +1,22 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import { head } from '@vercel/blob';
-import { waitUntil } from '@vercel/functions';
+import { metric, waitUntil } from '@vercel/functions';
 import {
   cleanupRemoteBlobIfTemporary,
   ensureStagedMediaAvailable
 } from './mediaPipeline';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { safePutBlob } = require('../../../services/blobStorageManager') as {
-  safePutBlob: (
-    pathname: string,
-    bodyOrFactory: string,
-    opts?: { contentType?: string }
-  ) => Promise<{ url: string } | null>;
-};
+const { ensurePeriodicFiveMinuteCleanup, safePutBlob } =
+  require('../../../services/blobStorageManager') as {
+    ensurePeriodicFiveMinuteCleanup: () => void;
+    safePutBlob: (
+      pathname: string,
+      bodyOrFactory: string,
+      opts?: { contentType?: string }
+    ) => Promise<{ url: string } | null>;
+  };
 import { getProviderAdapter } from './providers';
 import { getSocialIntegrationsStore } from './store';
 import { withAutoRefresh } from './tokenManager';
@@ -28,12 +30,73 @@ import type {
   StagedMediaRecord
 } from './types';
 
+// Mapa em memória para isolar múltiplos uploads simultâneos no mesmo container sem condição de corrida em disco
+const inFlightJobs = new Map<string, PublishJobRecord>();
+
 function computeOverallJobStatus(targets: PublishJobTarget[]): PublishTargetState {
   if (targets.some((t) => t.status === 'publishing')) return 'publishing';
   if (targets.some((t) => t.status === 'pending')) return 'pending';
   if (targets.every((t) => t.status === 'published')) return 'published';
   if (targets.every((t) => t.status === 'error')) return 'error';
   return 'published';
+}
+
+export function isTransientPublishError(rawMessage: string): boolean {
+  const lower = rawMessage.toLowerCase();
+  if (
+    lower.includes('exceeded the number of videos') ||
+    lower.includes('uploadlimitexceeded') ||
+    lower.includes('quotaexceeded')
+  ) {
+    return false;
+  }
+  return (
+    lower.includes('429') ||
+    lower.includes('rate_limit') ||
+    lower.includes('too many requests') ||
+    lower.includes('500') ||
+    lower.includes('502') ||
+    lower.includes('503') ||
+    lower.includes('504') ||
+    lower.includes('econnreset') ||
+    lower.includes('etimedout') ||
+    lower.includes('fetch failed') ||
+    lower.includes('socket hang up') ||
+    lower.includes('temporarily unavailable')
+  );
+}
+
+export function translatePublishError(provider: SocialProvider, rawMessage: string): string {
+  const lower = rawMessage.toLowerCase();
+
+  if (
+    provider === 'youtube' &&
+    (lower.includes('exceeded the number of videos') || lower.includes('uploadlimitexceeded'))
+  ) {
+    return 'Limite diário de envios do canal atingido no YouTube. Para liberar até 100+ Shorts/dia no seu canal, ative os "Recursos avançados" em YouTube Studio → Configurações → Canal → Qualificação para recursos (enquanto isso, TikTok e Instagram Reels continuam liberados normalmente).';
+  }
+
+  if (provider === 'youtube' && lower.includes('quotaexceeded')) {
+    return 'Cota diária gratuita da API YouTube Data v3 atingida no Google Cloud (reseta automaticamente à meia-noite PT, ou solicite aumento gratuito de cota no Google Cloud Console).';
+  }
+
+  if (
+    provider === 'tiktok' &&
+    (lower.includes('spam_risk_too_many_posts') ||
+      lower.includes('spam_risk_user_banned_from_posting'))
+  ) {
+    return 'Limite temporário de postagens rápidas da conta atingido no TikTok. Aguarde alguns instantes e clique em Tentar novamente.';
+  }
+
+  if (
+    lower.includes('429') ||
+    lower.includes('rate_limit') ||
+    lower.includes('too many requests')
+  ) {
+    return `A plataforma (${provider}) recebeu muitos envios seguidos em poucos segundos. Aguarde 10s e clique em Tentar novamente.`;
+  }
+
+  return rawMessage;
 }
 
 async function syncJobToRemoteBlob(job: PublishJobRecord): Promise<void> {
@@ -47,6 +110,11 @@ export async function readJobWithRemoteFallback(
   jobId: string,
   userId: string
 ): Promise<PublishJobRecord | null> {
+  const inMemory = inFlightJobs.get(jobId);
+  if (inMemory && inMemory.userId === userId) {
+    return inMemory;
+  }
+
   const store = getSocialIntegrationsStore();
   const persisted = await store.getJobPersisted(jobId, userId);
   if (persisted) return persisted;
@@ -123,13 +191,14 @@ export async function validatePublishRequest(params: {
   return { ok: true, media, validationByProvider };
 }
 
-export function startAsyncPublishJob(params: {
+export async function startAsyncPublishJob(params: {
   userId: string;
   providers: SocialProvider[];
   media: StagedMediaRecord;
   clipTitle: string;
   metadata: PublishMetadataByProvider;
-}): PublishJobRecord {
+}): Promise<PublishJobRecord> {
+  ensurePeriodicFiveMinuteCleanup();
   const store = getSocialIntegrationsStore();
   const now = new Date().toISOString();
 
@@ -158,11 +227,14 @@ export function startAsyncPublishJob(params: {
     updatedAt: now
   };
 
+  inFlightJobs.set(job.id, job);
   store.createJob(job);
+
+  // Persiste no Postgres ANTES de devolver 202 para evitar 404 entre instâncias serverless em uploads rápidos seguidos
+  await store.saveJobToPostgres(job);
 
   // Usa waitUntil do @vercel/functions para manter a Function viva no Fluid Compute até concluir todos os uploads
   const backgroundPromise = (async () => {
-    await store.saveJobToPostgres(job);
     await syncJobToRemoteBlob(job);
     await executePublishJob(job.id, params.userId, params.media, params.metadata);
   })();
@@ -172,34 +244,54 @@ export function startAsyncPublishJob(params: {
   return job;
 }
 
+async function publishWithTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!isTransientPublishError(msg)) {
+      throw err;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    return await fn();
+  }
+}
+
 async function executePublishJob(
   jobId: string,
   userId: string,
   media: StagedMediaRecord,
   metadata: PublishMetadataByProvider
 ): Promise<void> {
+  const startedAt = performance.now();
   const store = getSocialIntegrationsStore();
-  const currentJob = store.getJob(jobId, userId);
+  const currentJob =
+    inFlightJobs.get(jobId) ||
+    store.getJob(jobId, userId) ||
+    (await store.getJobPersisted(jobId, userId));
   if (!currentJob) return;
+
+  inFlightJobs.set(jobId, currentJob);
 
   const updateTarget = async (
     provider: SocialProvider,
     patch: Partial<PublishJobTarget>
   ) => {
-    const updated = store.updateJob(jobId, (job) => {
-      const nextTargets = job.targets.map((t) =>
-        t.provider === provider ? { ...t, ...patch, updatedAt: new Date().toISOString() } : t
-      );
-      return {
-        ...job,
-        targets: nextTargets,
-        status: computeOverallJobStatus(nextTargets)
-      };
-    });
-    if (updated) {
-      await store.saveJobToPostgres(updated);
-      await syncJobToRemoteBlob(updated);
-    }
+    const baseJob = inFlightJobs.get(jobId) || currentJob;
+    const nowIso = new Date().toISOString();
+    const nextTargets = baseJob.targets.map((t) =>
+      t.provider === provider ? { ...t, ...patch, updatedAt: nowIso } : t
+    );
+    const nextJob: PublishJobRecord = {
+      ...baseJob,
+      targets: nextTargets,
+      status: computeOverallJobStatus(nextTargets),
+      updatedAt: nowIso
+    };
+    inFlightJobs.set(jobId, nextJob);
+    store.updateJob(jobId, () => nextJob);
+    await store.saveJobToPostgres(nextJob);
+    await syncJobToRemoteBlob(nextJob);
   };
 
   try {
@@ -208,12 +300,18 @@ async function executePublishJob(
         await updateTarget(target.provider, { status: 'publishing', errorMessage: null });
         const adapter = getProviderAdapter(target.provider);
         try {
-          const outcome = await withAutoRefresh(
-            userId,
-            target.provider,
-            async ({ account, accessToken }) =>
-              adapter.publishVideo({ account, accessToken, media, metadata })
+          const outcome = await publishWithTransientRetry(() =>
+            withAutoRefresh(
+              userId,
+              target.provider,
+              async ({ account, accessToken }) =>
+                adapter.publishVideo({ account, accessToken, media, metadata })
+            )
           );
+          metric('social.publish_job', 1, {
+            provider: target.provider,
+            outcome: 'success'
+          });
           await updateTarget(target.provider, {
             status: 'published',
             externalPostId: outcome.externalPostId,
@@ -221,16 +319,27 @@ async function executePublishJob(
             errorMessage: null
           });
         } catch (err) {
-          const message =
+          metric('social.publish_job', 1, {
+            provider: target.provider,
+            outcome: 'error'
+          });
+          const rawMessage =
             err instanceof Error ? err.message : `Falha ao publicar em ${adapter.label}.`;
+          const friendlyMessage = translatePublishError(target.provider, rawMessage);
           await updateTarget(target.provider, {
             status: 'error',
-            errorMessage: message
+            errorMessage: friendlyMessage
           });
         }
       })
     );
   } finally {
+    metric('social.publish_duration_ms', performance.now() - startedAt);
+    // Mantém em memória por 30s após finalizar para leituras imediatas e depois libera
+    setTimeout(() => {
+      inFlightJobs.delete(jobId);
+    }, 30_000).unref?.();
+
     await cleanupRemoteBlobIfTemporary(media.publicUrl);
     if (media.filePath && fs.existsSync(/* turbopackIgnore: true */ media.filePath)) {
       try {
