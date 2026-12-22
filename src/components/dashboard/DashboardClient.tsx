@@ -724,7 +724,13 @@ export function DashboardClient() {
   const showKpiBento = !showIntegrationsSection;
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100 bg-[radial-gradient(ellipse_at_top,rgba(145,70,255,0.13)_0%,transparent_48%)]">
+    <div className="relative min-h-screen bg-[#08090d] text-zinc-100">
+      {/* Glow radial roxo fixo no topo da área principal para quebrar o preto chapado com profundidade */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-0 h-[460px] lg:left-64 bg-[radial-gradient(ellipse_80%_55%_at_50%_-10%,rgba(139,92,246,0.12)_0%,rgba(139,92,246,0.04)_48%,transparent_100%)]"
+      />
+
       {/* Coluna 1: Sidebar Fixa (Desktop) / Drawer (Mobile) */}
       <DashboardSidebar
         mobileOpen={mobileMenuOpen}
@@ -766,7 +772,7 @@ export function DashboardClient() {
       />
 
       {/* Coluna 2: Área Principal */}
-      <div className="flex min-h-screen flex-col lg:pl-64">
+      <div className="relative z-10 flex min-h-screen flex-col lg:pl-64">
         {/* Topbar enxuta (NÃO sticky para liberar espaço vertical ao rolar) */}
         <DashboardTopbar
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -818,7 +824,13 @@ export function DashboardClient() {
 
           {/* Faixa de KPIs (Bento Grid 3 colunas) */}
           {showKpiBento && (
-            <KpiBentoGrid livestreams={visibleLivestreams} clips={displayedClips} />
+            <KpiBentoGrid
+              livestreams={visibleLivestreams}
+              clips={displayedClips}
+              onSelectTopClip={(clip) =>
+                setPlayerClip({ id: clip.id, platform: clip.platform })
+              }
+            />
           )}
 
           {/* Header de canal buscado (quando houver busca ativa) */}

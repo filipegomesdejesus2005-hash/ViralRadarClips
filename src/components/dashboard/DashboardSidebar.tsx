@@ -99,9 +99,9 @@ export function DashboardSidebar({
   ];
 
   const sidebarContent = (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#0e0e12] border-r border-white/[0.08] text-zinc-100">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#0c0d12] border-r border-white/[0.06] text-zinc-100">
       {/* Topo: Logo */}
-      <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/[0.08] px-4">
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/[0.06] px-4">
         <Link
           href="/dashboard"
           onClick={() => {
@@ -168,11 +168,36 @@ export function DashboardSidebar({
 
       {/* Canais Seguidos / Acompanhados */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-white/[0.06] px-3 pt-3">
-        <div className="mb-2 flex items-center justify-between px-1">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-            Canais ({followedChannels.length})
-          </span>
-          <div className="inline-flex rounded-md border border-white/[0.08] bg-[#09090b] p-0.5 text-[10px] font-semibold">
+        <div className="mb-2 flex items-center justify-between gap-1.5 px-1">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              Canais ({followedChannels.length})
+            </span>
+            {onOpenKickSync && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenKickSync();
+                  onCloseMobile();
+                }}
+                title={
+                  kickWebAutoSync
+                    ? 'Auto-Sync Kick ativo (clique para gerenciar)'
+                    : 'Sincronizar canais seguidos na Kick'
+                }
+                aria-label="Sincronizar canais seguidos na Kick"
+                className={cn(
+                  'inline-flex h-5 w-5 items-center justify-center rounded-md border transition cursor-pointer',
+                  kickWebAutoSync
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
+                    : 'border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:bg-white/[0.07] hover:text-zinc-200'
+                )}
+              >
+                <RefreshCw className="h-2.5 w-2.5" />
+              </button>
+            )}
+          </div>
+          <div className="inline-flex rounded-md border border-white/[0.07] bg-[#08090d] p-0.5 text-[10px] font-semibold">
             {(['all', 'twitch', 'kick'] as const).map((tab) => (
               <button
                 key={tab}
@@ -195,7 +220,7 @@ export function DashboardSidebar({
           </div>
         </div>
 
-        {/* Adicionar canal da Kick + Sincronizar Seguidos */}
+        {/* Adicionar canal da Kick + Ação discreta de sincronização */}
         <form onSubmit={onSubmitKickFollow} className="mb-1.5 flex items-center gap-1.5">
           <input
             type="text"
@@ -203,13 +228,13 @@ export function DashboardSidebar({
             onChange={(e) => onChangeKickFollowInput(e.target.value)}
             placeholder="+ Seguir canal da Kick"
             aria-label="Seguir canal da Kick"
-            className="h-8 min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#09090b] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-[#00e676]/60"
+            className="h-8 min-w-0 flex-1 rounded-lg border border-white/[0.07] bg-[#08090d] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition focus:border-emerald-500/50"
           />
           <button
             type="submit"
             disabled={kickFollowLoading}
             title="Seguir canal na Kick"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#00e676]/30 bg-[#00e676]/15 text-[#53fc18] hover:bg-[#00e676]/25 transition disabled:opacity-50 cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-zinc-300 hover:border-emerald-500/40 hover:bg-emerald-500/15 hover:text-emerald-300 transition disabled:opacity-50 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -222,11 +247,16 @@ export function DashboardSidebar({
               onOpenKickSync();
               onCloseMobile();
             }}
-            className="mb-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#00e676]/25 bg-[#00e676]/[0.08] px-2.5 py-1.5 text-[11px] font-semibold text-[#53fc18] hover:border-[#00e676]/45 hover:bg-[#00e676]/15 transition cursor-pointer"
+            className="mb-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.02] px-2.5 py-1 text-[11px] font-medium text-zinc-400 hover:border-white/15 hover:bg-white/[0.05] hover:text-zinc-200 transition cursor-pointer"
           >
-            <RefreshCw className="h-3 w-3 shrink-0" />
+            <RefreshCw
+              className={cn(
+                'h-3 w-3 shrink-0',
+                kickWebAutoSync ? 'text-emerald-400' : 'text-zinc-500'
+              )}
+            />
             <span className="truncate">
-              {kickWebAutoSync ? 'Auto-Sync Kick Ativo' : 'Sincronizar quem sigo na Kick'}
+              {kickWebAutoSync ? 'Auto-Sync Kick ativo' : 'Sincronizar seguidos da Kick'}
             </span>
           </button>
         )}
