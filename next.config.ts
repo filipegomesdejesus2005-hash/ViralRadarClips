@@ -16,11 +16,11 @@ const nextConfig: NextConfig = {
     return [
       {
         source: '/:file(tiktok.*\\.txt)',
-        destination: '/api/tiktok-verify'
+        destination: '/api/tiktok-verify?file=:file'
       },
       {
         source: '/:prefix+/:file(tiktok.*\\.txt)',
-        destination: '/api/tiktok-verify'
+        destination: '/api/tiktok-verify?file=:file'
       }
     ];
   }

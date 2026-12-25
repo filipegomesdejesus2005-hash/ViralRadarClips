@@ -51,6 +51,10 @@ export default function RootLayout({
       <head>
         <meta
           name="tiktok-developers-site-verification"
+          content="3IQo1adpHEtnCXnbsC7hBDYdh6WCVhv4"
+        />
+        <meta
+          name="tiktok-developers-site-verification"
           content="nD96mIKKHRQKSQm03EIkWWQ8vcx8eyhW"
         />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
