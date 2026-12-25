@@ -43,8 +43,8 @@ const PROVIDER_META: Record<
     accentText: 'text-cyan-300',
     buttonClass:
       'bg-gradient-to-r from-[#ff0050] to-[#00f2ea] text-zinc-950 font-semibold hover:opacity-90',
-    description: 'Publique clipes 9:16 direto no seu perfil via Content Posting API v2 (OAuth 2.0 + PKCE).',
-    requirements: 'Escopos: user.info.basic, video.publish, video.upload • Vídeos de 3s a 10min.'
+    description: 'Publique clipes 9:16 direto no seu perfil via Content Posting API v2 (Login Kit for Web OAuth 2.0).',
+    requirements: 'Escopos: user.info.basic, video.publish • Vídeos de 3s a 10min.'
   },
   youtube: {
     icon: <SiYoutube className="h-5 w-5" />,
@@ -232,6 +232,14 @@ export function IntegrationsPanel({
 
                 <p className="mt-3 text-xs leading-relaxed text-zinc-400">{meta.description}</p>
                 <p className="mt-2 text-[11px] text-zinc-500">{meta.requirements}</p>
+
+                {item.sandboxMode && (
+                  <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-2.5 text-[11px] leading-relaxed text-amber-200/90">
+                    <strong className="font-semibold text-amber-300">Modo Sandbox ativo (sbaw...):</strong>{' '}
+                    enquanto usar a chave Sandbox do TikTok, a conta precisa estar listada em{' '}
+                    <span className="font-mono text-amber-200">Target Users</span> no painel TikTok for Developers (ou substitua pela Client Key de Produção).
+                  </div>
+                )}
 
                 {/* Connected Account Box */}
                 {account && (

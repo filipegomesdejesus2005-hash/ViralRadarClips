@@ -4,13 +4,36 @@ import {
   clearOAuthStateCookie,
   getAppBaseUrl,
   getAuthenticatedUser,
-  readAndVerifyOAuthStateCookie
+  readAndVerifyOAuthStateCookie,
+  restoreBrowserSessionCookieIfWebUser
 } from '@/lib/integrations/session';
 import { getSocialIntegrationsStore } from '@/lib/integrations/store';
-import { isSocialProvider } from '@/lib/integrations/types';
+import { isSocialProvider, type SocialProvider } from '@/lib/integrations/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+function formatFriendlyOAuthError(provider: SocialProvider, rawError: string, rawDesc?: string | null): string {
+  const combined = `${rawError} ${rawDesc || ''}`.trim();
+  const lower = combined.toLowerCase();
+
+  if (provider === 'tiktok') {
+    if (lower.includes('non_sandbox_target')) {
+      return 'O app do TikTok está em modo Sandbox (chave sbaw...) e esta conta ainda não foi adicionada em "Target Users" no painel TikTok for Developers — adicione sua conta lá ou troque para a Client Key de Produção (aw...).';
+    }
+    if (lower.includes('redirect_uri')) {
+      return 'A Redirect URI não coincide com o painel TikTok for Developers. Verifique se https://viralradarclips.vercel.app/api/integrations/tiktok/callback está cadastrada em Login Kit.';
+    }
+    if (lower.includes('client_key') || lower.includes('invalid_client')) {
+      return 'TIKTOK_CLIENT_KEY ou TIKTOK_CLIENT_SECRET inválidos. Confira se as chaves na Vercel pertencem ao mesmo ambiente (Sandbox ou Produção) no TikTok for Developers.';
+    }
+    if (lower.includes('access_denied') || lower.includes('auth_ denied')) {
+      return 'Autorização cancelada no TikTok. Clique em "Conectar TikTok" e aprove as permissões para continuar.';
+    }
+  }
+
+  return rawDesc || rawError;
+}
 
 export async function GET(
   req: NextRequest,
@@ -24,7 +47,7 @@ export async function GET(
       `${baseUrl}/dashboard?tab=integrations&integration_error=${encodeURIComponent(message)}`
     );
     if (isSocialProvider(provider)) {
-      clearOAuthStateCookie(res, provider);
+      clearOAuthStateCookie(res, provider, req);
     }
     return res;
   };
@@ -34,10 +57,11 @@ export async function GET(
   }
 
   const searchParams = req.nextUrl.searchParams;
-  const oauthError = searchParams.get('error');
+  const oauthError = searchParams.get('error') || searchParams.get('err_code');
   if (oauthError) {
-    const desc = searchParams.get('error_description') || oauthError;
-    return redirectWithError(`Autorização cancelada ou recusada: ${desc}`);
+    const desc = searchParams.get('error_description') || searchParams.get('err_msg');
+    const friendly = formatFriendlyOAuthError(provider, oauthError, desc);
+    return redirectWithError(`Não foi possível conectar ${provider === 'tiktok' ? 'TikTok' : provider}: ${friendly}`);
   }
 
   const code = searchParams.get('code');
@@ -51,9 +75,10 @@ export async function GET(
     return redirectWithError('Falha de validação CSRF (state inválido ou expirado). Tente conectar novamente.');
   }
 
-  const user = getAuthenticatedUser(req);
-  if (!user || user.userId !== statePayload.userId) {
-    return redirectWithError('Sessão do usuário expirada ou divergente durante o login OAuth.');
+  const currentUser = getAuthenticatedUser(req);
+  const targetUserId = currentUser?.userId || statePayload.userId;
+  if (!targetUserId) {
+    return redirectWithError('Sessão do usuário expirada durante o login OAuth. Faça login novamente.');
   }
 
   const adapter = getProviderAdapter(provider);
@@ -68,10 +93,10 @@ export async function GET(
 
     const profile = await adapter.fetchProfile(tokenBundle.accessToken, tokenBundle);
     const store = getSocialIntegrationsStore();
-    await store.hydrateUser(req, user.userId);
+    await store.hydrateUser(req, targetUserId);
 
     await store.upsertAccountPersisted({
-      userId: user.userId,
+      userId: targetUserId,
       provider,
       providerAccountId: profile.providerAccountId,
       handle: profile.handle,
@@ -87,14 +112,17 @@ export async function GET(
     const res = NextResponse.redirect(
       `${baseUrl}/dashboard?tab=integrations&connected=${encodeURIComponent(provider)}`
     );
-    clearOAuthStateCookie(res, provider);
-    store.syncAccountsToResponseCookie(res, user.userId);
+    if (!currentUser) {
+      restoreBrowserSessionCookieIfWebUser(res, targetUserId, req);
+    }
+    clearOAuthStateCookie(res, provider, req);
+    store.syncAccountsToResponseCookie(res, targetUserId);
     return res;
   } catch (err) {
-    const msg =
+    const rawMsg =
       err instanceof Error
         ? err.message
         : `Erro inesperado ao finalizar conexão com ${adapter.label}.`;
-    return redirectWithError(msg);
+    return redirectWithError(formatFriendlyOAuthError(provider, rawMsg));
   }
 }

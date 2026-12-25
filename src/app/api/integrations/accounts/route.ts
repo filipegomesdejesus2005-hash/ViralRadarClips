@@ -44,10 +44,15 @@ export async function GET(req: NextRequest) {
       };
     }
 
+    const isTiktokSandbox =
+      adapter.provider === 'tiktok' &&
+      Boolean(process.env.TIKTOK_CLIENT_KEY?.trim().startsWith('sbaw'));
+
     return {
       provider: adapter.provider,
       label: adapter.label,
       configured: cfg.configured,
+      sandboxMode: isTiktokSandbox,
       missingEnvVars: cfg.missingEnvVars,
       account: publicAccount
     };

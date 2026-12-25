@@ -49,16 +49,20 @@ export async function GET(
   });
 
   const res = NextResponse.redirect(authUrl);
-  const user = getAuthenticatedUser(req) || createBrowserSessionUser(res);
+  const user = getAuthenticatedUser(req) || createBrowserSessionUser(res, req);
 
-  setOAuthStateCookie(res, {
-    state,
-    provider,
-    userId: user.userId,
-    codeVerifier: pkce?.codeVerifier,
-    returnTo: '/dashboard?tab=integrations',
-    iat: Date.now()
-  });
+  setOAuthStateCookie(
+    res,
+    {
+      state,
+      provider,
+      userId: user.userId,
+      codeVerifier: pkce?.codeVerifier,
+      returnTo: '/dashboard?tab=integrations',
+      iat: Date.now()
+    },
+    req
+  );
 
   return res;
 }

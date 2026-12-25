@@ -16,8 +16,9 @@ import type {
 const TIKTOK_AUTH_URL = 'https://www.tiktok.com/v2/auth/authorize/';
 const TIKTOK_TOKEN_URL = 'https://open.tiktokapis.com/v2/oauth/token/';
 const TIKTOK_REVOKE_URL = 'https://open.tiktokapis.com/v2/oauth/revoke/';
+// Apenas campos cobertos por user.info.basic (o campo "username" exige user.info.profile e causava 401 scope_not_authorized; obtemos @username via creator_info/query com video.publish)
 const TIKTOK_USER_INFO_URL =
-  'https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,avatar_url,display_name,username';
+  'https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,avatar_url,display_name';
 const TIKTOK_CREATOR_INFO_URL = 'https://open.tiktokapis.com/v2/post/publish/creator_info/query/';
 const TIKTOK_PUBLISH_INIT_URL = 'https://open.tiktokapis.com/v2/post/publish/video/init/';
 const TIKTOK_PUBLISH_STATUS_URL = 'https://open.tiktokapis.com/v2/post/publish/status/fetch/';
@@ -105,7 +106,8 @@ function sleep(ms: number): Promise<void> {
 export const tiktokAdapter: SocialProviderAdapter = {
   provider: 'tiktok',
   label: 'TikTok',
-  usesPkce: true,
+  // Login Kit for Web usa client_secret no backend (PKCE no TikTok v2 é voltado a Desktop/Mobile e pode rejeitar code_verifier no gateway Web)
+  usesPkce: false,
 
   isConfigured() {
     const missingEnvVars: string[] = [];
@@ -128,7 +130,7 @@ export const tiktokAdapter: SocialProviderAdapter = {
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('state', state);
-    if (codeChallenge) {
+    if (this.usesPkce && codeChallenge) {
       url.searchParams.set('code_challenge', codeChallenge);
       url.searchParams.set('code_challenge_method', 'S256');
     }
@@ -136,45 +138,76 @@ export const tiktokAdapter: SocialProviderAdapter = {
   },
 
   async exchangeCode({ code, codeVerifier, redirectUri }): Promise<OAuthTokenBundle> {
+    let normalizedCode = code;
+    try {
+      if (normalizedCode.includes('%')) {
+        normalizedCode = decodeURIComponent(normalizedCode);
+      }
+    } catch {
+      // keep raw code
+    }
+
     const body = new URLSearchParams({
       client_key: getClientKey(),
       client_secret: getClientSecret(),
-      code,
+      code: normalizedCode,
       grant_type: 'authorization_code',
       redirect_uri: redirectUri
     });
-    if (codeVerifier) body.set('code_verifier', codeVerifier);
+    if (this.usesPkce && codeVerifier) {
+      body.set('code_verifier', codeVerifier);
+    }
 
     const res = await fetch(TIKTOK_TOKEN_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Cache-Control': 'no-cache'
+      },
       body: body.toString()
     });
-    const data = (await res.json().catch(() => ({}))) as {
+    const raw = (await res.json().catch(() => ({}))) as {
       access_token?: string;
       refresh_token?: string;
       expires_in?: number;
       scope?: string;
       open_id?: string;
-      error?: string;
+      error?: string | { code?: string; message?: string };
       error_description?: string;
+      message?: string;
+      data?: {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        scope?: string;
+        open_id?: string;
+        description?: string;
+      };
     };
 
-    if (!res.ok || !data.access_token) {
-      throw new ProviderHttpError(
-        'tiktok',
-        res.status,
-        data.error_description || data.error || 'Falha ao trocar código OAuth do TikTok.'
-      );
+    const accessToken = raw.access_token || raw.data?.access_token;
+    const refreshToken = raw.refresh_token || raw.data?.refresh_token || null;
+    const expiresIn = raw.expires_in ?? raw.data?.expires_in;
+    const rawScope = raw.scope || raw.data?.scope;
+    const openId = raw.open_id || raw.data?.open_id;
+
+    if (!res.ok || !accessToken) {
+      const errDetail =
+        raw.error_description ||
+        (typeof raw.error === 'object' ? raw.error?.message || raw.error?.code : raw.error) ||
+        raw.data?.description ||
+        raw.message ||
+        'Falha ao trocar código OAuth do TikTok.';
+      throw new ProviderHttpError('tiktok', res.status || 400, errDetail);
     }
 
     return {
-      accessToken: data.access_token,
-      refreshToken: data.refresh_token || null,
-      expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : null,
-      scopes: data.scope ? data.scope.split(/[,\s]+/).filter(Boolean) : TIKTOK_SCOPES,
-      providerAccountId: data.open_id,
-      meta: data.open_id ? { openId: data.open_id } : undefined
+      accessToken,
+      refreshToken,
+      expiresAt: expiresIn ? Date.now() + expiresIn * 1000 : null,
+      scopes: rawScope ? rawScope.split(/[,\s]+/).filter(Boolean) : TIKTOK_SCOPES,
+      providerAccountId: openId,
+      meta: openId ? { openId } : undefined
     };
   },
 
@@ -218,37 +251,49 @@ export const tiktokAdapter: SocialProviderAdapter = {
   },
 
   async fetchProfile(accessToken: string, tokenBundle?: OAuthTokenBundle): Promise<ProviderProfile> {
-    const res = await fetch(TIKTOK_USER_INFO_URL, {
-      headers: { Authorization: `Bearer ${accessToken}` }
-    });
-    const json = (await res.json().catch(() => ({}))) as {
-      data?: {
-        user?: {
-          open_id?: string;
-          display_name?: string;
-          username?: string;
-          avatar_url?: string;
-        };
-      };
-      error?: { code?: string; message?: string };
-    };
+    const [basicResult, creatorInfo] = await Promise.all([
+      fetch(TIKTOK_USER_INFO_URL, {
+        headers: { Authorization: `Bearer ${accessToken}` }
+      })
+        .then(async (r) => {
+          const j = (await r.json().catch(() => ({}))) as {
+            data?: {
+              user?: {
+                open_id?: string;
+                display_name?: string;
+                username?: string;
+                avatar_url?: string;
+              };
+            };
+            error?: { code?: string; message?: string };
+          };
+          return { ok: r.ok, status: r.status, json: j };
+        })
+        .catch(() => null),
+      queryTikTokCreatorInfo(accessToken).catch(() => null)
+    ]);
 
-    const user = json.data?.user;
-    if (!res.ok || !user) {
-      throw new ProviderHttpError(
-        'tiktok',
-        res.status,
-        json.error?.message || 'Não foi possível obter perfil da conta TikTok.'
-      );
-    }
+    const user = basicResult?.json?.data?.user;
+    const openId =
+      user?.open_id ||
+      tokenBundle?.providerAccountId ||
+      (creatorInfo?.creatorUsername ? `tk_${creatorInfo.creatorUsername}` : 'tiktok_user');
 
-    const openId = user.open_id || tokenBundle?.providerAccountId || 'tiktok_user';
-    const handle = user.username ? `@${user.username.replace(/^@/, '')}` : user.display_name || openId;
+    const rawUsername = creatorInfo?.creatorUsername || user?.username || '';
+    const displayName =
+      user?.display_name ||
+      creatorInfo?.creatorNickname ||
+      (rawUsername ? `@${rawUsername.replace(/^@/, '')}` : 'Conta TikTok');
+    const handle = rawUsername
+      ? `@${rawUsername.replace(/^@/, '')}`
+      : user?.display_name || displayName;
+    const avatarUrl = user?.avatar_url || creatorInfo?.creatorAvatarUrl || null;
+
     return {
       providerAccountId: openId,
       handle,
-      displayName: user.display_name || handle,
-      avatarUrl: user.avatar_url || null,
+      displayName,
+      avatarUrl,
       meta: { openId }
     };
   },

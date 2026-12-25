@@ -50,6 +50,7 @@ export interface ProviderConfigStatus {
   provider: SocialProvider;
   label: string;
   configured: boolean;
+  sandboxMode?: boolean;
   missingEnvVars: string[];
   account: PublicSocialAccount | null;
 }

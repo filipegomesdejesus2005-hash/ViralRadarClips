@@ -153,14 +153,28 @@ export function getAuthenticatedUser(req: NextRequest): AuthenticatedUser | null
   return null;
 }
 
-export function createBrowserSessionUser(res: NextResponse): AuthenticatedUser {
+function shouldUseSecureCookie(req?: NextRequest): boolean {
+  if (process.env.VERCEL === '1') return true;
+  if (req) {
+    const proto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+    if (proto === 'https') return true;
+    if (req.nextUrl?.protocol === 'https:') return true;
+    return false;
+  }
+  return process.env.NODE_ENV === 'production';
+}
+
+export function createBrowserSessionUser(
+  res: NextResponse,
+  req?: NextRequest
+): AuthenticatedUser {
   const rawId = crypto.randomBytes(16).toString('hex');
   res.cookies.set({
     name: BROWSER_UID_COOKIE_NAME,
     value: signValue(rawId),
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production' || process.env.VERCEL === '1',
+    secure: shouldUseSecureCookie(req),
     path: '/',
     maxAge: 90 * 24 * 60 * 60
   });
@@ -168,6 +182,25 @@ export function createBrowserSessionUser(res: NextResponse): AuthenticatedUser {
     userId: safeId(`web:${rawId}`),
     provider: 'web'
   };
+}
+
+export function restoreBrowserSessionCookieIfWebUser(
+  res: NextResponse,
+  userId: string,
+  req?: NextRequest
+): void {
+  if (!userId.startsWith('web:')) return;
+  const rawId = userId.slice('web:'.length);
+  if (!rawId) return;
+  res.cookies.set({
+    name: BROWSER_UID_COOKIE_NAME,
+    value: signValue(rawId),
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: shouldUseSecureCookie(req),
+    path: '/',
+    maxAge: 90 * 24 * 60 * 60
+  });
 }
 
 export function getAppBaseUrl(req?: NextRequest): string {
@@ -198,7 +231,11 @@ export function generateOAuthState(): string {
   return crypto.randomBytes(24).toString('base64url');
 }
 
-export function setOAuthStateCookie(res: NextResponse, payload: OAuthStatePayload): void {
+export function setOAuthStateCookie(
+  res: NextResponse,
+  payload: OAuthStatePayload,
+  req?: NextRequest
+): void {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const signed = signValue(encoded);
   res.cookies.set({
@@ -206,7 +243,7 @@ export function setOAuthStateCookie(res: NextResponse, payload: OAuthStatePayloa
     value: signed,
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: shouldUseSecureCookie(req),
     path: '/',
     maxAge: OAUTH_STATE_TTL_SECONDS
   });
@@ -229,13 +266,17 @@ export function readAndVerifyOAuthStateCookie(
   }
 }
 
-export function clearOAuthStateCookie(res: NextResponse, provider: SocialProvider): void {
+export function clearOAuthStateCookie(
+  res: NextResponse,
+  provider: SocialProvider,
+  req?: NextRequest
+): void {
   res.cookies.set({
     name: getOAuthStateCookieName(provider),
     value: '',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: shouldUseSecureCookie(req),
     path: '/',
     maxAge: 0
   });
