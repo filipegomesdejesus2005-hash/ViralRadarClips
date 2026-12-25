@@ -4,6 +4,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const KNOWN_TOKENS: Record<string, string> = {
+  'tiktok8OQu4ivmaUS3qB31W5v5bFEnuftHJFbJ.txt':
+    'tiktok-developers-site-verification=8OQu4ivmaUS3qB31W5v5bFEnuftHJFbJ',
   'tiktok3IQo1adpHEtnCXnbsC7hBDYdh6WCVhv4.txt':
     'tiktok-developers-site-verification=3IQo1adpHEtnCXnbsC7hBDYdh6WCVhv4',
   'tiktoknD96mIKKHRQKSQm03EIkWWQ8vcx8eyhW.txt':
@@ -12,7 +14,7 @@ const KNOWN_TOKENS: Record<string, string> = {
 
 const DEFAULT_VERIFICATION =
   process.env.TIKTOK_SITE_VERIFICATION?.trim() ||
-  'tiktok-developers-site-verification=3IQo1adpHEtnCXnbsC7hBDYdh6WCVhv4';
+  'tiktok-developers-site-verification=8OQu4ivmaUS3qB31W5v5bFEnuftHJFbJ';
 
 export async function GET(req: NextRequest) {
   const requestedFile = req.nextUrl.searchParams.get('file') || '';

@@ -51,6 +51,10 @@ export default function RootLayout({
       <head>
         <meta
           name="tiktok-developers-site-verification"
+          content="8OQu4ivmaUS3qB31W5v5bFEnuftHJFbJ"
+        />
+        <meta
+          name="tiktok-developers-site-verification"
           content="3IQo1adpHEtnCXnbsC7hBDYdh6WCVhv4"
         />
         <meta
