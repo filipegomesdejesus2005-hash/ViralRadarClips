@@ -1398,8 +1398,66 @@ function createApp(deps = {}) {
   });
 
   // ==========================================
-  // 4. CLIPES E FEED PERSONALIZADO DA KICK (ISOLADO v2)
+  // 4. CLIPES E FEED PERSONALIZADO DA KICK (ISOLADO v1/v2)
   // ==========================================
+  async function prioritizeFollowedKickChannels(followed, sid) {
+    if (!Array.isArray(followed) || followed.length <= 1) {
+      return Array.isArray(followed) ? [...followed] : [];
+    }
+
+    const liveSlugs = new Set();
+    const activeKickSlugs = new Set();
+
+    try {
+      const authExec = await withKickOfficialAuth(sid, async (token) =>
+        fetchOfficialChannelsBatched(
+          token,
+          followed.map((c) => c.slug).filter(Boolean)
+        )
+      );
+      if (authExec.usedAuth && Array.isArray(authExec.result)) {
+        for (const ch of authExec.result) {
+          const s = String(ch?.slug || '').toLowerCase();
+          if (!s) continue;
+          if (ch?.stream?.is_live) {
+            liveSlugs.add(s);
+          }
+          if (ch?.stream?.is_live || ch?.stream_title || ch?.category?.name) {
+            activeKickSlugs.add(s);
+          }
+        }
+      }
+    } catch {
+      // fallback para ordenação local por broadcaster_user_id e added_at DESC
+    }
+
+    return followed
+      .map((ch, idx) => ({ ch, idx }))
+      .sort((a, b) => {
+        const slugA = String(a.ch.slug || '').toLowerCase();
+        const slugB = String(b.ch.slug || '').toLowerCase();
+
+        const liveDiff = Number(liveSlugs.has(slugB)) - Number(liveSlugs.has(slugA));
+        if (liveDiff !== 0) return liveDiff;
+
+        const explicitDiff =
+          Number(Boolean(b.ch.broadcaster_user_id)) - Number(Boolean(a.ch.broadcaster_user_id));
+        if (explicitDiff !== 0) return explicitDiff;
+
+        const activeDiff =
+          Number(activeKickSlugs.has(slugB)) - Number(activeKickSlugs.has(slugA));
+        if (activeDiff !== 0) return activeDiff;
+
+        const tsA = a.ch.added_at ? new Date(a.ch.added_at).getTime() : 0;
+        const tsB = b.ch.added_at ? new Date(b.ch.added_at).getTime() : 0;
+        if (!Number.isNaN(tsA) && !Number.isNaN(tsB) && tsB !== tsA) {
+          return tsB - tsA;
+        }
+        return b.idx - a.idx;
+      })
+      .map((entry) => entry.ch);
+  }
+
   app.get('/api/kick/clips', async (req, res) => {
     try {
       const days = parseInt(req.query.days, 10) || 7;
@@ -1432,18 +1490,28 @@ function createApp(deps = {}) {
       let nextCursor = null;
 
       if (followed.length > 0 && scope !== 'discover') {
-        const perChannelResults = await Promise.all(
-          followed.slice(0, 15).map((ch) =>
-            kickUnofficialApi
-              .getChannelClips(ch.slug, { days, sortBy })
-              .catch(() => null)
-          )
-        );
+        const prioritized = (await prioritizeFollowedKickChannels(followed, sid)).slice(0, 100);
+        const batchSize = 15;
 
-        for (const result of perChannelResults) {
-          for (const clip of result?.clips || []) {
-            if (!clipMap.has(clip.id)) {
-              clipMap.set(clip.id, { ...clip, is_followed: true });
+        for (let i = 0; i < prioritized.length; i += batchSize) {
+          const batch = prioritized.slice(i, i + batchSize);
+          const perChannelResults = await Promise.all(
+            batch.map((ch, batchIdx) =>
+              kickUnofficialApi
+                .getChannelClips(ch.slug, {
+                  days,
+                  sortBy,
+                  singlePage: i + batchIdx >= 20
+                })
+                .catch(() => null)
+            )
+          );
+
+          for (const result of perChannelResults) {
+            for (const clip of result?.clips || []) {
+              if (!clipMap.has(clip.id)) {
+                clipMap.set(clip.id, { ...clip, is_followed: true });
+              }
             }
           }
         }
@@ -1679,10 +1747,29 @@ function createApp(deps = {}) {
         const kickSess = kickSessionStore.getSession(sid);
         if (kickSess?.user && (kickSess.user.username || kickSess.user.name || kickSess.user.user_id)) {
           const uname = String(kickSess.user.username || kickSess.user.name || '').trim();
+          let resolvedSlug = uname.toLowerCase().replace(/[\s_]+/g, '-');
+
+          if (kickSess.user.user_id != null) {
+            try {
+              const chLookup = await withKickOfficialAuth(sid, async (token) =>
+                kickOfficialApi.getChannels(token, {
+                  broadcasterUserIds: [kickSess.user.user_id]
+                })
+              );
+              const ownCh = chLookup?.usedAuth ? chLookup.result?.[0] : null;
+              if (ownCh?.slug) {
+                resolvedSlug = String(ownCh.slug).toLowerCase();
+              }
+            } catch {
+              // fallback para slug derivado do username
+            }
+          }
+
           kickIdentity = {
             connected: true,
             user_id: kickSess.user.user_id != null ? String(kickSess.user.user_id) : null,
             username: uname.toLowerCase(),
+            slug: resolvedSlug,
             display_name: kickSess.user.name || uname,
             avatar: kickSess.user.profile_picture || ''
           };
@@ -1692,6 +1779,7 @@ function createApp(deps = {}) {
             connected: false,
             user_id: pub?.broadcaster_user_id != null ? String(pub.broadcaster_user_id) : null,
             username: (pub?.slug || manualKickUser).toLowerCase(),
+            slug: (pub?.slug || manualKickUser).toLowerCase().replace(/[\s_]+/g, '-'),
             display_name: pub?.name || manualKickUser,
             avatar: pub?.profile_picture || ''
           };
@@ -1878,9 +1966,11 @@ function createApp(deps = {}) {
         if (specificChannel) {
           pushSlug(specificChannel);
         } else {
+          if (kickIdentity.slug) pushSlug(kickIdentity.slug);
           if (kickIdentity.username) pushSlug(kickIdentity.username);
           const followedKick = kickSessionStore.listFollowedChannels(ownerKey);
-          for (const ch of followedKick.slice(0, 30)) {
+          const prioritizedFollowed = await prioritizeFollowedKickChannels(followedKick, sid);
+          for (const ch of prioritizedFollowed) {
             pushSlug(ch.slug);
           }
         }
@@ -1889,8 +1979,9 @@ function createApp(deps = {}) {
         const kickDaysArg = daysNum || 3650;
         const kickUserId = kickIdentity.user_id ? String(kickIdentity.user_id) : null;
         const kickUname = String(kickIdentity.username || '').toLowerCase();
+        const kickSlug = String(kickIdentity.slug || '').toLowerCase();
         const kickDisplay = String(kickIdentity.display_name || '').toLowerCase();
-        const kickUnameCompact = kickUname.replace(/[_-]/g, '');
+        const kickUnameCompact = kickUname.replace(/[\s_-]/g, '');
 
         const isCreatedByKickUser = (clip) => {
           if (kickUserId && clip.creator_id && String(clip.creator_id) === kickUserId) {
@@ -1900,44 +1991,87 @@ function createApp(deps = {}) {
           const cSlug = String(clip.creator_slug || '').trim().toLowerCase();
           if (!cName && !cSlug) return false;
           if (kickUname && (cName === kickUname || cSlug === kickUname)) return true;
+          if (kickSlug && (cName === kickSlug || cSlug === kickSlug)) return true;
           if (kickDisplay && (cName === kickDisplay || cSlug === kickDisplay)) return true;
-          if (kickUnameCompact && cName.replace(/[_-]/g, '') === kickUnameCompact) return true;
+          if (
+            kickUnameCompact &&
+            (cName.replace(/[\s_-]/g, '') === kickUnameCompact ||
+              cSlug.replace(/[\s_-]/g, '') === kickUnameCompact)
+          ) {
+            return true;
+          }
           return false;
         };
 
-        const maxPages = specificChannel ? 4 : 1;
-        const batchSize = 6;
+        const collectMatchingClips = (list) => {
+          for (const clip of list || []) {
+            if (!isCreatedByKickUser(clip)) continue;
+            const key = `kick:${clip.id}`;
+            if (collectedMap.has(key)) continue;
+
+            if (cutoffMs && clip.created_at) {
+              const ts = new Date(clip.created_at).getTime();
+              if (!Number.isNaN(ts) && ts < cutoffMs) continue;
+            }
+            collectedMap.set(key, clip);
+          }
+        };
+
+        const maxDatePages = specificChannel ? 10 : 4;
+        const batchSize = 12;
 
         for (let i = 0; i < kickSlugs.length; i += batchSize) {
           const batch = kickSlugs.slice(i, i + batchSize);
           await Promise.all(
             batch.map(async (slug) => {
               let cursor = null;
-              for (let page = 0; page < maxPages; page += 1) {
+              let firstPageFull = false;
+
+              for (let page = 0; page < maxDatePages; page += 1) {
                 try {
                   const resPage = await kickUnofficialApi.getChannelClips(slug, {
                     days: kickDaysArg,
-                    sortBy: page === 0 && !specificChannel ? 'velocity' : 'date',
-                    cursor
+                    sortBy: 'date',
+                    cursor,
+                    singlePage: true
                   });
                   if (!resPage) break;
 
-                  for (const clip of resPage.clips || []) {
-                    if (!isCreatedByKickUser(clip)) continue;
-                    const key = `kick:${clip.id}`;
-                    if (collectedMap.has(key)) continue;
+                  const pageClips = resPage.clips || [];
+                  collectMatchingClips(pageClips);
 
-                    if (cutoffMs && clip.created_at) {
-                      const ts = new Date(clip.created_at).getTime();
-                      if (!Number.isNaN(ts) && ts < cutoffMs) continue;
+                  if (page === 0 && pageClips.length >= 20) {
+                    firstPageFull = true;
+                  }
+
+                  if (cutoffMs && pageClips.length > 0) {
+                    const lastClip = pageClips[pageClips.length - 1];
+                    const lastTs = lastClip?.created_at ? new Date(lastClip.created_at).getTime() : NaN;
+                    if (!Number.isNaN(lastTs) && lastTs < cutoffMs) {
+                      break;
                     }
-                    collectedMap.set(key, clip);
                   }
 
                   cursor = resPage.nextCursor || null;
-                  if (!cursor) break;
+                  if (!cursor || pageClips.length < 20) break;
                 } catch {
                   break;
+                }
+              }
+
+              // Para canais ativos com >= 20 clipes, também verifica os mais vistos do período
+              if (firstPageFull) {
+                try {
+                  const topViewsPage = await kickUnofficialApi.getChannelClips(slug, {
+                    days: kickDaysArg,
+                    sortBy: 'views',
+                    singlePage: true
+                  });
+                  if (topViewsPage?.clips) {
+                    collectMatchingClips(topViewsPage.clips);
+                  }
+                } catch {
+                  // ignore top views scan error
                 }
               }
             })

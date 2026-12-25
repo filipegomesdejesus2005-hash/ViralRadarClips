@@ -39,6 +39,21 @@ interface ActiveSearchState {
   nextCursor: string | null;
 }
 
+function parseChannelSearchInput(raw: string): { slug: string; forcedPlatform: Platform | null } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { slug: '', forcedPlatform: null };
+
+  const kickMatch = /kick\.com\/([a-zA-Z0-9_-]+)/i.exec(trimmed);
+  if (kickMatch) {
+    return { slug: kickMatch[1].toLowerCase(), forcedPlatform: 'kick' };
+  }
+  const twitchMatch = /twitch\.tv\/([a-zA-Z0-9_]+)/i.exec(trimmed);
+  if (twitchMatch) {
+    return { slug: twitchMatch[1].toLowerCase(), forcedPlatform: 'twitch' };
+  }
+  return { slug: trimmed.replace(/^@/, ''), forcedPlatform: null };
+}
+
 function sortClipsList(clips: ClipItem[], sortBy: SortMode): ClipItem[] {
   const copy = [...clips];
   if (sortBy === 'date') {
@@ -380,8 +395,8 @@ export function DashboardClient() {
 
   const runChannelSearch = useCallback(
     async (
-      username: string,
-      platform: Platform,
+      rawUsername: string,
+      platform: Platform | 'both',
       options: {
         silent?: boolean;
         cursor?: string | null;
@@ -398,28 +413,95 @@ export function DashboardClient() {
         targetSort = sortBy
       } = options;
 
-      const label = platform === 'kick' ? 'Kick' : 'Twitch';
+      const parsed = parseChannelSearchInput(rawUsername);
+      const username = parsed.slug;
+      if (!username) return;
+      const effectiveMode: Platform | 'both' = parsed.forcedPlatform || platform;
+
+      const fetchSinglePlatform = async (p: Platform) => {
+        const params = new URLSearchParams({
+          days: targetDays,
+          sort: targetSort,
+          platform: p
+        });
+        if (cursor) params.set('cursor', cursor);
+        const res = await fetch(`/api/clips/${encodeURIComponent(username)}?${params.toString()}`);
+        const data = await res.json().catch(() => ({}));
+        return { ok: res.ok, status: res.status, data, platform: p };
+      };
+
+      if (effectiveMode === 'both' && !append) {
+        if (!silent) {
+          setStatusMessage(`Buscando clipes virais de ${username} na Twitch & Kick...`);
+        }
+        try {
+          const [twRes, kkRes] = await Promise.all([
+            fetchSinglePlatform('twitch').catch(() => null),
+            fetchSinglePlatform('kick').catch(() => null)
+          ]);
+
+          const twClips: ClipItem[] = twRes?.ok ? twRes.data.clips || [] : [];
+          const kkClips: ClipItem[] = kkRes?.ok ? kkRes.data.clips || [] : [];
+
+          if (!twRes?.ok && !kkRes?.ok) {
+            throw new Error(
+              kkRes?.data?.error || twRes?.data?.error || 'Streamer não encontrado na Twitch nem na Kick.'
+            );
+          }
+
+          setStatusMessage(null);
+          const mergedClips = sortClipsList([...twClips, ...kkClips], targetSort);
+          const primaryPlatform: Platform =
+            kkClips.length > 0 && twClips.length === 0
+              ? 'kick'
+              : !twRes?.ok && kkRes?.ok
+                ? 'kick'
+                : 'twitch';
+
+          const streamerLabel =
+            twClips.length > 0 && kkClips.length > 0
+              ? `${kkRes?.data?.streamer?.display_name || twRes?.data?.streamer?.display_name || username} (Twitch + Kick)`
+              : primaryPlatform === 'kick'
+                ? `${kkRes?.data?.streamer?.display_name || username} (Kick)`
+                : `${twRes?.data?.streamer?.display_name || username} (Twitch)`;
+
+          const streamerAvatar =
+            primaryPlatform === 'kick'
+              ? kkRes?.data?.streamer?.profile_image_url || twRes?.data?.streamer?.profile_image_url || ''
+              : twRes?.data?.streamer?.profile_image_url || kkRes?.data?.streamer?.profile_image_url || '';
+
+          setActiveSearch({
+            username,
+            platform: primaryPlatform,
+            streamerName: streamerLabel,
+            streamerAvatar,
+            clips: mergedClips,
+            nextCursor: kkRes?.ok ? kkRes.data.nextCursor || null : null
+          });
+          updateSyncTime();
+        } catch (err) {
+          if (!silent) {
+            setStatusMessage(`❌ ${err instanceof Error ? err.message : 'Erro na busca'}`);
+          }
+        }
+        return;
+      }
+
+      const singlePlatform: Platform = effectiveMode === 'both' ? 'kick' : effectiveMode;
+      const label = singlePlatform === 'kick' ? 'Kick' : 'Twitch';
       if (!silent && !append) {
         setStatusMessage(`Buscando clipes virais de ${username} na ${label}...`);
       }
 
       try {
-        const params = new URLSearchParams({
-          days: targetDays,
-          sort: targetSort,
-          platform
-        });
-        if (cursor) params.set('cursor', cursor);
-
-        const res = await fetch(`/api/clips/${encodeURIComponent(username)}?${params.toString()}`);
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || 'Erro ao buscar clipes');
+        const result = await fetchSinglePlatform(singlePlatform);
+        if (!result.ok) {
+          throw new Error(result.data?.error || 'Erro ao buscar clipes');
         }
 
         setStatusMessage(null);
         setActiveSearch((prev) => {
-          const incoming: ClipItem[] = data.clips || [];
+          const incoming: ClipItem[] = result.data.clips || [];
           let finalClips = incoming;
           if (append && prev) {
             const seen = new Set(prev.clips.map((c) => c.id));
@@ -427,11 +509,11 @@ export function DashboardClient() {
           }
           return {
             username,
-            platform,
-            streamerName: `${data.streamer.display_name} (${label})`,
-            streamerAvatar: data.streamer.profile_image_url || '',
+            platform: singlePlatform,
+            streamerName: `${result.data.streamer.display_name} (${label})`,
+            streamerAvatar: result.data.streamer.profile_image_url || '',
             clips: finalClips,
-            nextCursor: data.nextCursor || null
+            nextCursor: result.data.nextCursor || null
           };
         });
         updateSyncTime();
@@ -634,8 +716,8 @@ export function DashboardClient() {
       loadUnifiedFeed();
       return;
     }
-    const targetPlatform: Platform = platformFilter === 'all' ? 'twitch' : platformFilter;
-    runChannelSearch(trimmed, targetPlatform);
+    const targetMode: Platform | 'both' = platformFilter === 'all' ? 'both' : platformFilter;
+    runChannelSearch(trimmed, targetMode);
   }
 
   async function handleLoadMore() {

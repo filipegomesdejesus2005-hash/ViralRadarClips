@@ -15,6 +15,7 @@ const { HttpError, TtlCache, fetchJsonWithRetry } = require('./httpClient');
  */
 
 const KICK_V2_BASE = 'https://kick.com/api/v2';
+const KICK_WEB_V1_BASE = 'https://web.kick.com/api/v1';
 
 function mapDaysToKickTime(days) {
   if (days <= 1) return 'day';
@@ -28,6 +29,29 @@ function serializeCursor(cursor) {
   return typeof cursor === 'string' ? cursor : JSON.stringify(cursor);
 }
 
+function extractClipsPayload(payload) {
+  if (payload && !Array.isArray(payload.data) && Array.isArray(payload.data?.clips)) {
+    const clips = payload.data.clips;
+    const rawCursor =
+      payload.data.cursor ?? payload.data.nextCursor ?? payload.data.next_cursor ?? null;
+    return {
+      authoritativeV1: true,
+      clips,
+      nextCursor: clips.length > 0 ? serializeCursor(rawCursor) || null : null
+    };
+  }
+  if (Array.isArray(payload?.clips)) {
+    const clips = payload.clips;
+    const rawCursor = payload.nextCursor ?? payload.next_cursor ?? payload.cursor ?? null;
+    return {
+      authoritativeV1: false,
+      clips,
+      nextCursor: clips.length > 0 ? serializeCursor(rawCursor) || null : null
+    };
+  }
+  return { authoritativeV1: false, clips: [], nextCursor: null };
+}
+
 function normalizeKickClip(clip, fallbackChannel = {}) {
   const now = Date.now();
   const createdAtMs = clip?.created_at ? new Date(clip.created_at).getTime() : NaN;
@@ -35,7 +59,7 @@ function normalizeKickClip(clip, fallbackChannel = {}) {
     ? 1
     : Math.max((now - createdAtMs) / (1000 * 60 * 60), 0.1);
 
-  const viewCount = Number(clip?.view_count ?? clip?.views ?? 0);
+  const viewCount = Number(clip?.views_count ?? clip?.view_count ?? clip?.views ?? 0);
   const likesCount = Number(clip?.likes_count ?? clip?.likes ?? 0);
   const channelSlug = clip?.channel?.slug || fallbackChannel.slug || '';
   const channelName = clip?.channel?.username || fallbackChannel.name || channelSlug;
@@ -49,7 +73,7 @@ function normalizeKickClip(clip, fallbackChannel = {}) {
       ? `https://kick.com/${channelSlug}/clips/${clip.id}`
       : `https://kick.com/clips/${clip.id}`,
     channel_url: channelSlug ? `https://kick.com/${channelSlug}` : 'https://kick.com',
-    video_url: clip.clip_url || clip.video_url || '',
+    video_url: clip.playback_url || clip.clip_url || clip.video_url || '',
     broadcaster_name: channelName,
     broadcaster_slug: channelSlug,
     broadcaster_avatar: channelAvatar,
@@ -61,11 +85,13 @@ function normalizeKickClip(clip, fallbackChannel = {}) {
     thumbnail_url: clip.thumbnail_url || '',
     duration: Number(clip.duration) || 0,
     vod_offset:
-      clip?.video_offset != null
-        ? Number(clip.video_offset)
-        : clip?.vod_offset != null
-          ? Number(clip.vod_offset)
-          : null,
+      clip?.video?.offset != null
+        ? Number(clip.video.offset)
+        : clip?.video_offset != null
+          ? Number(clip.video_offset)
+          : clip?.vod_offset != null
+            ? Number(clip.vod_offset)
+            : null,
     created_at: clip.created_at || null,
     category: clip.category
       ? {
@@ -106,6 +132,25 @@ class KickUnofficialApi {
     const run = () =>
       fetchJsonWithRetry(
         `${KICK_V2_BASE}${pathWithQuery}`,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json'
+          }
+        },
+        { fetchImpl: this.fetchImpl, maxRetries: 2 }
+      );
+
+    if (cacheKey) {
+      return this.cache.getOrCompute(cacheKey, ttlMs, run);
+    }
+    return run();
+  }
+
+  async webV1Get(pathWithQuery, cacheKey = null, ttlMs = 30000) {
+    const run = () =>
+      fetchJsonWithRetry(
+        `${KICK_WEB_V1_BASE}${pathWithQuery}`,
         {
           method: 'GET',
           headers: {
@@ -175,9 +220,13 @@ class KickUnofficialApi {
   }
 
   /**
-   * GET /api/v2/channels/{username}/clips
+   * Busca clipes de um canal via web.kick.com/api/v1/channels/{channel_id}/clips
+   * (com fallback legado para kick.com/api/v2/channels/{slug}/clips).
    */
-  async getChannelClips(username, { days = 7, sortBy = 'velocity', cursor = null } = {}) {
+  async getChannelClips(
+    username,
+    { days = 7, sortBy = 'velocity', cursor = null, singlePage = false } = {}
+  ) {
     const slug = String(username || '').trim().toLowerCase();
     if (!slug) return null;
 
@@ -187,33 +236,57 @@ class KickUnofficialApi {
     const kickTime = mapDaysToKickTime(days);
     const serializedCursor = serializeCursor(cursor);
 
-    const fetchPage = (kickSort) => {
-      const params = new URLSearchParams({
-        sort: kickSort,
+    const fetchPage = async (sortMode) => {
+      if (channelInfo.id != null) {
+        const v1Params = new URLSearchParams({
+          sort: sortMode === 'date' ? 'date' : 'views',
+          time: kickTime
+        });
+        if (serializedCursor) v1Params.set('cursor', serializedCursor);
+        const v1Query = v1Params.toString();
+        try {
+          const v1Payload = await this.webV1Get(
+            `/channels/${encodeURIComponent(channelInfo.id)}/clips?${v1Query}`,
+            `v1:ch-clips:${channelInfo.id}:${v1Query}`,
+            25000
+          );
+          const parsedV1 = extractClipsPayload(v1Payload);
+          if (parsedV1.authoritativeV1) {
+            return parsedV1;
+          }
+        } catch {
+          // fallback para endpoint legado v2
+        }
+      }
+
+      const v2Params = new URLSearchParams({
+        sort: sortMode === 'date' ? 'date' : 'view',
         time: kickTime
       });
-      if (serializedCursor) params.set('cursor', serializedCursor);
-      const query = params.toString();
-      return this.v2Get(
-        `/channels/${encodeURIComponent(channelInfo.slug)}/clips?${query}`,
-        `v2:ch-clips:${channelInfo.slug}:${query}`,
+      if (serializedCursor) v2Params.set('cursor', serializedCursor);
+      const v2Query = v2Params.toString();
+      const v2Payload = await this.v2Get(
+        `/channels/${encodeURIComponent(channelInfo.slug)}/clips?${v2Query}`,
+        `v2:ch-clips:${channelInfo.slug}:${v2Query}`,
         25000
       );
+      return extractClipsPayload(v2Payload);
     };
 
-    const requests = sortBy === 'velocity' && !serializedCursor
-      ? [fetchPage('view'), fetchPage('date')]
-      : [fetchPage(sortBy === 'date' ? 'date' : 'view')];
+    const requests =
+      sortBy === 'velocity' && !serializedCursor && !singlePage
+        ? [fetchPage('views'), fetchPage('date')]
+        : [fetchPage(sortBy === 'date' ? 'date' : 'views')];
 
-    const payloads = await Promise.all(requests);
+    const results = await Promise.all(requests);
     const clipMap = new Map();
     let nextCursor = null;
 
-    for (const payload of payloads) {
-      if (!nextCursor && payload?.nextCursor) {
-        nextCursor = serializeCursor(payload.nextCursor);
+    for (const resPage of results) {
+      if (!nextCursor && resPage?.nextCursor) {
+        nextCursor = resPage.nextCursor;
       }
-      for (const rawClip of payload?.clips || []) {
+      for (const rawClip of resPage?.clips || []) {
         if (rawClip?.id && !clipMap.has(rawClip.id)) {
           clipMap.set(rawClip.id, normalizeKickClip(rawClip, channelInfo));
         }
@@ -239,25 +312,44 @@ class KickUnofficialApi {
   }
 
   /**
-   * GET /api/v2/clips
+   * Busca clipes gerais em alta via web.kick.com/api/v1/clips (com fallback v2).
    */
   async getGeneralClips({ days = 7, sortBy = 'velocity', cursor = null } = {}) {
     const kickTime = mapDaysToKickTime(days);
     const serializedCursor = serializeCursor(cursor);
-    const kickSort = sortBy === 'date' ? 'date' : 'view';
 
-    const params = new URLSearchParams({
-      sort: kickSort,
+    let parsed = null;
+    const v1Params = new URLSearchParams({
+      sort: sortBy === 'date' ? 'date' : 'views',
       time: kickTime
     });
-    if (serializedCursor) params.set('cursor', serializedCursor);
+    if (serializedCursor) v1Params.set('cursor', serializedCursor);
+    const v1Query = v1Params.toString();
 
-    const query = params.toString();
-    const payload = await this.v2Get(`/clips?${query}`, `v2:clips:${query}`, 25000);
+    try {
+      const v1Payload = await this.webV1Get(`/clips?${v1Query}`, `v1:clips:${v1Query}`, 25000);
+      const candidate = extractClipsPayload(v1Payload);
+      if (candidate.authoritativeV1) {
+        parsed = candidate;
+      }
+    } catch {
+      // fallback para endpoint legado v2
+    }
+
+    if (!parsed) {
+      const v2Params = new URLSearchParams({
+        sort: sortBy === 'date' ? 'date' : 'view',
+        time: kickTime
+      });
+      if (serializedCursor) v2Params.set('cursor', serializedCursor);
+      const v2Query = v2Params.toString();
+      const v2Payload = await this.v2Get(`/clips?${v2Query}`, `v2:clips:${v2Query}`, 25000);
+      parsed = extractClipsPayload(v2Payload);
+    }
 
     const seen = new Set();
     const clips = [];
-    for (const rawClip of payload?.clips || []) {
+    for (const rawClip of parsed.clips || []) {
       if (rawClip?.id && !seen.has(rawClip.id)) {
         seen.add(rawClip.id);
         clips.push(normalizeKickClip(rawClip));
@@ -266,15 +358,35 @@ class KickUnofficialApi {
 
     return {
       clips: sortClipsList(clips, sortBy),
-      nextCursor: serializeCursor(payload?.nextCursor)
+      nextCursor: parsed.nextCursor || ''
     };
   }
 
   /**
-   * GET /api/v2/clips/{clip_id}
+   * Busca detalhes de um clipe via web.kick.com/api/v1/clips/{clip_id} (com fallback v2).
    */
   async getClipDetail(clipId) {
     if (!clipId) return null;
+
+    try {
+      const v1Payload = await this.webV1Get(
+        `/clips/${encodeURIComponent(clipId)}`,
+        `v1:clip:${clipId}`,
+        60000
+      );
+      const rawV1 =
+        v1Payload?.data?.clip ||
+        (!Array.isArray(v1Payload?.data) && v1Payload?.data?.id ? v1Payload.data : null) ||
+        v1Payload?.clip;
+      if (rawV1?.id) {
+        return normalizeKickClip(rawV1);
+      }
+    } catch (err) {
+      if (!(err instanceof HttpError && err.status === 404)) {
+        // continua para tentar o fallback legado v2
+      }
+    }
+
     try {
       const payload = await this.v2Get(
         `/clips/${encodeURIComponent(clipId)}`,

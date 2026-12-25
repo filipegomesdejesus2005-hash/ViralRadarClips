@@ -1141,3 +1141,202 @@ test('GET /api/my-clips returns only clips authored by the user across Twitch an
   assert.equal(twitchClip.duration, 58.4);
   assert.equal(twitchClip.vod_offset, 5040);
 });
+
+test('Kick web.kick.com/api/v1 clips migration + >80 followed channels prioritization for Feed and My Clips', async (t) => {
+  const { dir, file } = makeTempStorePath();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const mockFetch = async (url) => {
+    const u = String(url);
+
+    // Public channel metadata still lives on kick.com/api/v2/channels/{slug}
+    if (u.startsWith('https://kick.com/api/v2/channels/') && !u.includes('/clips')) {
+      const slug = u.split('/channels/')[1];
+      if (slug === 'surskity') {
+        return new Response(
+          JSON.stringify({
+            id: 987901,
+            user_id: 1031417,
+            slug: 'surskity',
+            user: { username: 'surskity', profile_pic: 'https://img/surskity.webp' },
+            livestream: { is_live: true, viewer_count: 850, session_title: 'LIVE ON' }
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          id: 1000 + slug.length,
+          user_id: 2000 + slug.length,
+          slug,
+          user: { username: slug, profile_pic: '' },
+          livestream: null
+        }),
+        { status: 200 }
+      );
+    }
+
+    // Legacy v2 clips endpoint now returns empty clips array on Kick
+    if (u.startsWith('https://kick.com/api/v2/') && u.includes('/clips')) {
+      return new Response(JSON.stringify({ clips: [], nextCursor: 'phantom_cursor' }), {
+        status: 200
+      });
+    }
+
+    // New web.kick.com/api/v1/channels/{channel_id}/clips
+    if (u.startsWith('https://web.kick.com/api/v1/channels/987901/clips')) {
+      const parsed = new URL(u);
+      const cursor = parsed.searchParams.get('cursor');
+      if (!cursor) {
+        // Page 1: 20 clips by other viewers
+        const page1Clips = Array.from({ length: 20 }, (_, idx) => ({
+          id: `clip_OTHER_${idx + 1}`,
+          title: `Clipe da galera #${idx + 1}`,
+          duration: 28,
+          views_count: 300 - idx * 5,
+          created_at: new Date(Date.now() - (idx + 1) * 60_000).toISOString(),
+          playback_url: `https://clips.kick.com/clips/other_${idx + 1}/master.m3u8`,
+          thumbnail_url: `https://clips.kick.com/clips/other_${idx + 1}/thumbnail.webp`,
+          channel: { id: 987901, slug: 'surskity', username: 'surskity', profile_picture: '' },
+          creator: { id: 999111, slug: 'random-viewer', username: 'RandomViewer' },
+          video: { id: 'vid-1', offset: 1800 + idx }
+        }));
+        return new Response(
+          JSON.stringify({
+            data: { clips: page1Clips, cursor: 'cursor_p2' },
+            message: 'success'
+          }),
+          { status: 200 }
+        );
+      }
+
+      // Page 2: contains the logged-in user's own clip!
+      return new Response(
+        JSON.stringify({
+          data: {
+            clips: [
+              {
+                id: 'clip_MY_OWN_V1',
+                title: 'Meu próprio clipe na live do surskity',
+                duration: 42,
+                views_count: 145,
+                created_at: new Date(Date.now() - 3600_000).toISOString(),
+                playback_url: 'https://clips.kick.com/clips/mine/master.m3u8',
+                thumbnail_url: 'https://clips.kick.com/clips/mine/thumbnail.webp',
+                channel: { id: 987901, slug: 'surskity', username: 'surskity', profile_picture: '' },
+                creator: { id: 52852680, slug: 'professor-td2', username: 'Professor_TD2' },
+                video: { id: 'vid-1', offset: 25428 }
+              }
+            ],
+            cursor: null
+          },
+          message: 'success'
+        }),
+        { status: 200 }
+      );
+    }
+
+    // Inactive channels on web.kick.com/api/v1 return empty data.clips
+    if (u.startsWith('https://web.kick.com/api/v1/channels/')) {
+      return new Response(
+        JSON.stringify({ data: { clips: [], cursor: null }, message: 'success' }),
+        { status: 200 }
+      );
+    }
+
+    // Single clip detail on web.kick.com/api/v1/clips/{clip_id}
+    if (u === 'https://web.kick.com/api/v1/clips/clip_MY_OWN_V1') {
+      return new Response(
+        JSON.stringify({
+          data: {
+            id: 'clip_MY_OWN_V1',
+            title: 'Meu próprio clipe na live do surskity',
+            duration: 42,
+            views_count: 145,
+            created_at: new Date(Date.now() - 3600_000).toISOString(),
+            playback_url: 'https://clips.kick.com/clips/mine/master.m3u8',
+            thumbnail_url: 'https://clips.kick.com/clips/mine/thumbnail.webp',
+            channel: { id: 987901, slug: 'surskity', username: 'surskity', profile_picture: '' },
+            creator: { id: 52852680, slug: 'professor-td2', username: 'Professor_TD2' },
+            video: { id: 'vid-1', offset: 25428 }
+          },
+          message: 'success'
+        }),
+        { status: 200 }
+      );
+    }
+
+    return new Response('Not Found', { status: 404 });
+  };
+
+  const sessionStore = new KickSessionStore({ storePath: file, secret: 'v1-migration-secret' });
+  const sid = 'sid_kick_v1_81_channels';
+  sessionStore.setSession(sid, {
+    accessToken: 'kk_tok_52852680',
+    refreshToken: 'kk_ref_52852680',
+    expiresAt: Date.now() + 3600_000,
+    refreshExpiresAt: Date.now() + 86400_000,
+    user: { user_id: 52852680, name: 'Professor_TD2', username: 'Professor_TD2', profile_picture: '' }
+  });
+
+  // Add 80 older alphabetical inactive channels first, then channel #81 (surskity) most recently
+  const bulkInactive = Array.from({ length: 80 }, (_, idx) => ({
+    slug: `inactive_ch_${String(idx + 1).padStart(2, '0')}`,
+    name: `Inactive ${idx + 1}`
+  }));
+  sessionStore.addFollowedChannelsBulk('kick:52852680', bulkInactive);
+  await new Promise((r) => setTimeout(r, 10));
+  sessionStore.addFollowedChannel('kick:52852680', {
+    slug: 'surskity',
+    name: 'surskity',
+    broadcaster_user_id: 1031417
+  });
+
+  const app = createApp({
+    kickSessionStore: sessionStore,
+    kickUnofficialApi: new KickUnofficialApi({ fetchImpl: mockFetch }),
+    fetchImpl: mockFetch
+  });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const signedCookie = `radar_kick_sid=${encodeURIComponent(sessionStore.signSid(sid))}`;
+
+  // 1) Feed Geral (scope=followed) finds other people's clips on channel #81 (surskity) via web.kick.com/api/v1
+  const feedRes = await fetch(`${baseUrl}/api/kick/feed?days=7&sort=views&scope=followed`, {
+    headers: { Cookie: signedCookie }
+  });
+  assert.equal(feedRes.status, 200);
+  const feedBody = await feedRes.json();
+  assert.equal(feedBody.followedCount, 81);
+  assert.ok(feedBody.clips.length >= 20, 'Should return surskity clips even though it is channel #81');
+  assert.equal(feedBody.clips[0].id, 'clip_OTHER_1');
+  assert.equal(feedBody.clips[0].view_count, 300);
+  assert.equal(
+    feedBody.clips[0].video_url,
+    'https://clips.kick.com/clips/other_1/master.m3u8'
+  );
+
+  // 2) Meus Clipes finds the user's own clip on page 2 of channel #81 (surskity)
+  const myRes = await fetch(`${baseUrl}/api/my-clips?platform=kick&days=all&sort=date`, {
+    headers: { Cookie: signedCookie }
+  });
+  assert.equal(myRes.status, 200);
+  const myBody = await myRes.json();
+  assert.equal(myBody.clips.length, 1);
+  assert.equal(myBody.clips[0].id, 'clip_MY_OWN_V1');
+  assert.equal(myBody.clips[0].broadcaster_slug, 'surskity');
+  assert.equal(myBody.clips[0].view_count, 145);
+  assert.equal(myBody.clips[0].duration, 42);
+  assert.equal(myBody.clips[0].vod_offset, 25428);
+  assert.equal(myBody.clips[0].video_url, 'https://clips.kick.com/clips/mine/master.m3u8');
+
+  // 3) Single clip detail works via web.kick.com/api/v1/clips/:clipId
+  const detailRes = await fetch(`${baseUrl}/api/kick/clip/clip_MY_OWN_V1`);
+  assert.equal(detailRes.status, 200);
+  const detailBody = await detailRes.json();
+  assert.equal(detailBody.clip.video_url, 'https://clips.kick.com/clips/mine/master.m3u8');
+});
