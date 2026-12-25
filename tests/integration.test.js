@@ -968,3 +968,176 @@ test('Multi-user quick-login assigns unique cryptographic userId per visitor wit
   assert.ok(payloadB.userId && payloadB.userId.length >= 20);
   assert.notEqual(payloadA.userId, payloadB.userId, 'Two visitors must never share the same userId');
 });
+
+test('GET /api/my-clips returns only clips authored by the user across Twitch and Kick with channel, date and duration', async (t) => {
+  const { dir, file } = makeTempStorePath();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const mockFetch = async (url) => {
+    const u = String(url);
+    if (u === 'https://api.twitch.tv/helix/users') {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: '777',
+              login: 'meu_clipador',
+              display_name: 'MeuClipador',
+              profile_image_url: 'https://img/me.jpg'
+            }
+          ]
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.startsWith('https://api.twitch.tv/helix/channels/followed')) {
+      return new Response(
+        JSON.stringify({
+          data: [{ broadcaster_id: '101', broadcaster_login: 'gaules', broadcaster_name: 'Gaules' }]
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.startsWith('https://api.twitch.tv/helix/users?id=')) {
+      return new Response(
+        JSON.stringify({
+          data: [{ id: '101', login: 'gaules', display_name: 'Gaules', profile_image_url: 'https://img/gau.jpg' }]
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.startsWith('https://api.twitch.tv/helix/clips?broadcaster_id=101')) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'TwClipMine',
+              url: 'https://clips.twitch.tv/TwClipMine',
+              broadcaster_id: '101',
+              broadcaster_name: 'Gaules',
+              creator_id: '777',
+              creator_name: 'MeuClipador',
+              title: 'Clutch insano que eu clipei',
+              view_count: 1400,
+              created_at: '2026-12-20T22:15:00Z',
+              thumbnail_url: 'https://img/c1.jpg',
+              duration: 58.4,
+              vod_offset: 5040
+            },
+            {
+              id: 'TwClipOther',
+              url: 'https://clips.twitch.tv/TwClipOther',
+              broadcaster_id: '101',
+              broadcaster_name: 'Gaules',
+              creator_id: '999',
+              creator_name: 'OutroCara',
+              title: 'Clipe de outra pessoa',
+              view_count: 9999,
+              created_at: '2026-12-20T23:00:00Z',
+              thumbnail_url: 'https://img/c2.jpg',
+              duration: 30
+            }
+          ]
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.startsWith('https://api.twitch.tv/helix/clips?broadcaster_id=777')) {
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    }
+    if (u.endsWith('/api/v2/channels/coringa') || u.endsWith('/api/v2/channels/meu_kick')) {
+      const slug = u.endsWith('coringa') ? 'coringa' : 'meu_kick';
+      return new Response(
+        JSON.stringify({
+          id: slug === 'coringa' ? 202 : 888,
+          user_id: slug === 'coringa' ? 202 : 888,
+          slug,
+          user: { username: slug === 'coringa' ? 'Coringa' : 'meu_kick', profile_pic: '' },
+          livestream: null
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('/api/v2/channels/coringa/clips')) {
+      return new Response(
+        JSON.stringify({
+          clips: [
+            {
+              id: 'clip_kick_mine',
+              title: 'Fuga épica clipada por mim',
+              views: 850,
+              duration: 75,
+              video_offset: 3600,
+              created_at: '2026-12-22T19:30:00Z',
+              channel: { username: 'Coringa', slug: 'coringa', profile_picture: '' },
+              creator: { id: 888, username: 'meu_kick', slug: 'meu_kick' }
+            },
+            {
+              id: 'clip_kick_other',
+              title: 'Clipe de terceiros na Kick',
+              views: 5000,
+              duration: 40,
+              created_at: '2026-12-22T20:00:00Z',
+              channel: { username: 'Coringa', slug: 'coringa', profile_picture: '' },
+              creator: { id: 1234, username: 'outro_clipper', slug: 'outro_clipper' }
+            }
+          ]
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response(JSON.stringify({ clips: [], data: [] }), { status: 200 });
+  };
+
+  const sessionStore = new KickSessionStore({ storePath: file, secret: 'my-clips-secret' });
+  const sid = 'sid_test_my_clips_123';
+  sessionStore.setTwitchSession(sid, {
+    accessToken: 'tw_tok_777',
+    refreshToken: null,
+    expiresAt: Date.now() + 3600_000,
+    user: { id: '777', login: 'meu_clipador', display_name: 'MeuClipador', profile_image_url: '' }
+  });
+  sessionStore.setSession(sid, {
+    accessToken: 'kk_tok_888',
+    refreshToken: 'kk_ref_888',
+    expiresAt: Date.now() + 3600_000,
+    refreshExpiresAt: Date.now() + 86400_000,
+    user: { user_id: 888, name: 'meu_kick', username: 'meu_kick', profile_picture: '' }
+  });
+  sessionStore.addFollowedChannel('kick:888', { slug: 'coringa', name: 'Coringa' });
+
+  const app = createApp({
+    twitchClientId: 'tw_cid',
+    twitchClientSecret: 'tw_sec',
+    kickSessionStore: sessionStore,
+    kickUnofficialApi: new KickUnofficialApi({ fetchImpl: mockFetch }),
+    fetchImpl: mockFetch
+  });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const signedCookie = `radar_kick_sid=${encodeURIComponent(sessionStore.signSid(sid))}`;
+
+  const res = await fetch(`${baseUrl}/api/my-clips?days=all&sort=date`, {
+    headers: { Cookie: signedCookie }
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+
+  assert.equal(body.clips.length, 2, 'Should return ONLY the 2 clips created by the user');
+  const ids = body.clips.map((c) => c.id);
+  assert.deepEqual(ids, ['clip_kick_mine', 'TwClipMine']);
+
+  const kickClip = body.clips.find((c) => c.platform === 'kick');
+  assert.equal(kickClip.broadcaster_name, 'Coringa');
+  assert.equal(kickClip.duration, 75);
+  assert.equal(kickClip.vod_offset, 3600);
+
+  const twitchClip = body.clips.find((c) => c.platform === 'twitch');
+  assert.equal(twitchClip.broadcaster_name, 'Gaules');
+  assert.equal(twitchClip.duration, 58.4);
+  assert.equal(twitchClip.vod_offset, 5040);
+});

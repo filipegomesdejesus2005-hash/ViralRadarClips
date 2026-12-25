@@ -10,6 +10,7 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  Scissors,
   X,
   Zap
 } from 'lucide-react';
@@ -24,7 +25,7 @@ import type {
   PlatformFilter
 } from '@/types/radar';
 
-export type DashboardSectionTab = 'feed' | 'live' | 'clips' | 'integrations';
+export type DashboardSectionTab = 'feed' | 'live' | 'clips' | 'my-clips' | 'integrations';
 
 interface DashboardSidebarProps {
   mobileOpen: boolean;
@@ -84,6 +85,7 @@ export function DashboardSidebar({
     { id: 'feed', label: 'Feed Geral', icon: <LayoutGrid className="h-[18px] w-[18px]" /> },
     { id: 'live', label: 'Transmissões ao Vivo', icon: <Radio className="h-[18px] w-[18px]" /> },
     { id: 'clips', label: 'Clipes Virais', icon: <Flame className="h-[18px] w-[18px]" /> },
+    { id: 'my-clips', label: 'Meus Clipes', icon: <Scissors className="h-[18px] w-[18px]" /> },
     { id: 'integrations', label: 'Integrações', icon: <Link2 className="h-[18px] w-[18px]" /> }
   ];
 

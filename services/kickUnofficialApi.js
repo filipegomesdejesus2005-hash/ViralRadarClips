@@ -53,11 +53,19 @@ function normalizeKickClip(clip, fallbackChannel = {}) {
     broadcaster_name: channelName,
     broadcaster_slug: channelSlug,
     broadcaster_avatar: channelAvatar,
+    creator_id: clip?.creator?.id != null ? String(clip.creator.id) : null,
+    creator_slug: clip?.creator?.slug ? String(clip.creator.slug) : '',
     creator_name: clip?.creator?.username || 'Anônimo',
     view_count: viewCount,
     likes_count: likesCount,
     thumbnail_url: clip.thumbnail_url || '',
     duration: Number(clip.duration) || 0,
+    vod_offset:
+      clip?.video_offset != null
+        ? Number(clip.video_offset)
+        : clip?.vod_offset != null
+          ? Number(clip.vod_offset)
+          : null,
     created_at: clip.created_at || null,
     category: clip.category
       ? {

@@ -17,6 +17,7 @@ import { DashboardTopbar } from './DashboardTopbar';
 import { KpiBentoGrid } from './KpiBentoGrid';
 import { LivestreamsGrid } from './LivestreamsGrid';
 import { ClipsGrid } from './ClipsGrid';
+import { MyClipsPanel } from './MyClipsPanel';
 import { PlayerModal } from './PlayerModal';
 import { VerticalEditorModal } from './VerticalEditorModal';
 import { InstagramPublishModal } from './InstagramPublishModal';
@@ -720,8 +721,9 @@ export function DashboardClient() {
     !activeSearch && (activeTab === 'feed' || activeTab === 'live');
   const showClipsSection =
     Boolean(activeSearch) || activeTab === 'feed' || activeTab === 'clips';
+  const showMyClipsSection = !activeSearch && activeTab === 'my-clips';
   const showIntegrationsSection = !activeSearch && activeTab === 'integrations';
-  const showKpiBento = !showIntegrationsSection;
+  const showKpiBento = !showIntegrationsSection && !showMyClipsSection;
 
   return (
     <div className="relative min-h-screen bg-[#0e0e10] text-[#efeff1]">
@@ -931,6 +933,50 @@ export function DashboardClient() {
               showLoadMore={showLoadMore}
               loadingMore={loadingMore}
               onLoadMore={handleLoadMore}
+            />
+          )}
+
+          {/* Seção: Meus Clipes Criados (somente clipes feitos pela própria pessoa na Twitch e na Kick) */}
+          {showMyClipsSection && (
+            <MyClipsPanel
+              downloadingIds={downloadingIds}
+              onWatch={(id, platform) => setPlayerClip({ id, platform })}
+              onDownload={handleDownloadMp4}
+              onOpenEditor={(clip) =>
+                setEditorClip({ id: clip.id, platform: clip.platform, title: clip.title })
+              }
+              onSendToTikTok={(clip) => {
+                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const encodedId = encodeURIComponent(clip.id);
+                setSocialPublishClip({
+                  provider: 'tiktok',
+                  title: clip.title,
+                  videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
+                  previewUrl: `/api/stream-mp4/${encodedId}?${qs}`,
+                  durationSeconds: clip.duration || null
+                });
+              }}
+              onSendToInstagram={(clip) => {
+                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const encodedId = encodeURIComponent(clip.id);
+                setInstagramClip({
+                  title: clip.title,
+                  videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
+                  previewUrl: `/api/stream-mp4/${encodedId}?${qs}`,
+                  durationSeconds: clip.duration || null
+                });
+              }}
+              onSendToYouTube={(clip) => {
+                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const encodedId = encodeURIComponent(clip.id);
+                setSocialPublishClip({
+                  provider: 'youtube',
+                  title: clip.title,
+                  videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
+                  previewUrl: `/api/stream-mp4/${encodedId}?${qs}`,
+                  durationSeconds: clip.duration || null
+                });
+              }}
             />
           )}
 

@@ -49,11 +49,13 @@ export interface ClipItem {
   broadcaster_name: string;
   broadcaster_slug?: string;
   broadcaster_avatar?: string;
+  creator_id?: string | null;
   creator_name: string;
   view_count: number;
   likes_count?: number;
   thumbnail_url: string;
   duration: number;
+  vod_offset?: number | null;
   created_at?: string | null;
   category?: ClipCategory | null;
   views_per_hour: number;
