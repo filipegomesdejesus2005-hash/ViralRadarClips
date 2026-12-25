@@ -35,7 +35,7 @@ export function KpiBentoGrid({
       className="grid grid-cols-1 gap-4 md:grid-cols-3"
     >
       {/* KPI 1: Canais Online Agora (brilho ambiente vermelho/rosa) */}
-      <div className="group relative overflow-hidden rounded-2xl border border-white/10 bg-[#111319]/90 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-rose-500/35">
+      <div className="group relative overflow-hidden rounded-lg border border-white/10 bg-[#18181b] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-rose-500/35">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_100%_0%,rgba(244,63,94,0.09)_0%,transparent_58%)]"
@@ -89,12 +89,12 @@ export function KpiBentoGrid({
             : undefined
         }
         className={cn(
-          'group relative rounded-2xl bg-gradient-to-br from-emerald-500/35 via-white/10 to-violet-500/35 p-px transition-all duration-200',
+          'group relative rounded-lg bg-gradient-to-br from-[#9146ff]/60 via-white/10 to-[#53fc18]/60 p-px transition-all duration-200',
           isTopClipClickable &&
-            'cursor-pointer hover:-translate-y-0.5 hover:from-emerald-400/75 hover:via-emerald-500/30 hover:to-violet-500/75 hover:shadow-[0_14px_34px_-12px_rgba(16,185,129,0.28)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60'
+            'cursor-pointer hover:-translate-y-0.5 hover:from-[#9146ff] hover:via-[#9146ff]/30 hover:to-[#53fc18] hover:shadow-[0_14px_34px_-12px_rgba(16,185,129,0.28)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60'
         )}
       >
-        <div className="relative h-full overflow-hidden rounded-[15px] bg-[#111319]/95 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+        <div className="relative h-full overflow-hidden rounded-[7px] bg-[#18181b] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_100%_0%,rgba(16,185,129,0.10)_0%,rgba(139,92,246,0.05)_42%,transparent_68%)]"
@@ -142,7 +142,7 @@ export function KpiBentoGrid({
       </div>
 
       {/* KPI 3: Total de Clipes Monitorados (brilho ambiente roxo) */}
-      <div className="group relative overflow-hidden rounded-2xl border border-white/10 bg-[#111319]/90 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-violet-500/40">
+      <div className="group relative overflow-hidden rounded-lg border border-white/10 bg-[#18181b] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-violet-500/40">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_100%_0%,rgba(139,92,246,0.10)_0%,transparent_58%)]"

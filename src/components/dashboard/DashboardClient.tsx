@@ -724,11 +724,11 @@ export function DashboardClient() {
   const showKpiBento = !showIntegrationsSection;
 
   return (
-    <div className="relative min-h-screen bg-[#08090d] text-zinc-100">
-      {/* Glow radial roxo fixo no topo da área principal para quebrar o preto chapado com profundidade */}
+    <div className="relative min-h-screen bg-[#0e0e10] text-[#efeff1]">
+      {/* Brilho duplo bem sutil: roxo Twitch à esquerda + verde Kick à direita */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-0 h-[460px] lg:left-64 bg-[radial-gradient(ellipse_80%_55%_at_50%_-10%,rgba(139,92,246,0.12)_0%,rgba(139,92,246,0.04)_48%,transparent_100%)]"
+        className="pointer-events-none fixed inset-x-0 top-0 z-0 h-[420px] lg:left-64 bg-[radial-gradient(ellipse_50%_60%_at_20%_-10%,rgba(145,70,255,0.10)_0%,transparent_70%),radial-gradient(ellipse_45%_55%_at_85%_-15%,rgba(83,252,24,0.06)_0%,transparent_70%)]"
       />
 
       {/* Coluna 1: Sidebar Fixa (Desktop) / Drawer (Mobile) */}
@@ -817,7 +817,7 @@ export function DashboardClient() {
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-8 px-4 py-6 pb-16 lg:px-6">
           {statusMessage && (
-            <div className="rounded-xl border border-white/[0.08] bg-[#121216] px-4 py-3 text-xs sm:text-sm text-zinc-300">
+            <div className="rounded-xl border border-white/[0.08] bg-[#18181b] px-4 py-3 text-xs sm:text-sm text-zinc-300">
               {statusMessage}
             </div>
           )}
@@ -835,7 +835,7 @@ export function DashboardClient() {
 
           {/* Header de canal buscado (quando houver busca ativa) */}
           {activeSearch && (
-            <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#121216] p-4">
+            <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#18181b] p-4">
               <div className="flex items-center gap-3">
                 {activeSearch.streamerAvatar ? (
                   <img
