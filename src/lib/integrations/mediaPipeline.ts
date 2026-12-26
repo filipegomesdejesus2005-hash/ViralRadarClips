@@ -176,8 +176,41 @@ function clampCropRect(rect: VerticalCropRect | undefined, fallback: VerticalCro
   };
 }
 
+const MAX_OVERLAY_PNG_BYTES = 2 * 1024 * 1024; // 2 MB (restrito a camada transparente de textos + logo/marca d'água)
+
+function decodeValidatedOverlayPng(dataUrl?: string | null): Buffer | null {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  const trimmed = dataUrl.trim();
+  const prefix = 'data:image/png;base64,';
+  if (!trimmed.startsWith(prefix)) {
+    throw new Error('Camada de sobreposição inválida (permitido apenas PNG transparente gerado pelo Estúdio 9:16).');
+  }
+  const base64Payload = trimmed.slice(prefix.length);
+  if (!base64Payload) return null;
+
+  const buf = Buffer.from(base64Payload, 'base64');
+  if (buf.byteLength === 0) return null;
+  if (buf.byteLength > MAX_OVERLAY_PNG_BYTES) {
+    throw new Error('A camada de texto/logo excedeu o limite máximo permitido de 2 MB.');
+  }
+
+  // Valida assinatura mágica oficial PNG (89 50 4E 47 0D 0A 1A 0A)
+  if (
+    buf.byteLength < 24 ||
+    buf[0] !== 0x89 ||
+    buf[1] !== 0x50 ||
+    buf[2] !== 0x4e ||
+    buf[3] !== 0x47
+  ) {
+    throw new Error('Arquivo de sobreposição inválido: assinatura PNG não reconhecida.');
+  }
+
+  return buf;
+}
+
 /**
- * Renderiza o corte vertical 9:16 personalizado (Split Webcam + Gameplay ou Tela Cheia) direto no servidor via ffmpeg-static.
+ * Renderiza o corte vertical 9:16 personalizado (Split Webcam + Gameplay ou Tela Cheia),
+ * sobreposição pixel-perfect de textos + logo/marca d'água (PNG 720x1280 RGBA) e ajuste de volume do áudio original via ffmpeg-static.
  * Elimina a necessidade de gravar o canvas em tempo real no navegador (evitando travamentos do MediaRecorder).
  */
 export async function applyCustomVerticalCropToFile(
@@ -185,30 +218,52 @@ export async function applyCustomVerticalCropToFile(
   cropConfig: VerticalCropConfig
 ): Promise<void> {
   ensureStageDir();
-  const outPath = `${filePath}.${Date.now()}.crop9x16.mp4`;
+  const stamp = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const outPath = `${filePath}.${stamp}.crop9x16.mp4`;
+  let overlayPath: string | null = null;
   const ffmpegBin = resolveFfmpegBin();
 
   const cam = clampCropRect(cropConfig.camRect, { x: 0.03, y: 0.05, w: 0.26, h: 0.3 });
   const game = clampCropRect(cropConfig.gameRect, { x: 0.26, y: 0, w: 0.48, h: 1 });
 
-  const filterComplex =
+  const overlayBuf = decodeValidatedOverlayPng(cropConfig.overlayPngDataUrl);
+  if (overlayBuf) {
+    overlayPath = `${filePath}.${stamp}.overlay.png`;
+    fs.writeFileSync(overlayPath, overlayBuf);
+  }
+
+  const baseTargetLabel = overlayPath ? 'base' : 'v';
+  const baseFilter =
     cropConfig.layoutMode === 'full'
-      ? `[0:v]crop=iw*${game.w}:ih*${game.h}:iw*${game.x}:ih*${game.y},scale=720:1280,setsar=1[v]`
+      ? `[0:v]crop=iw*${game.w}:ih*${game.h}:iw*${game.x}:ih*${game.y},scale=720:1280,setsar=1[${baseTargetLabel}]`
       : `[0:v]crop=iw*${cam.w}:ih*${cam.h}:iw*${cam.x}:ih*${cam.y},scale=720:448,drawbox=x=0:y=444:w=720:h=4:color=#9146ff:t=fill[cam];` +
         `[0:v]crop=iw*${game.w}:ih*${game.h}:iw*${game.x}:ih*${game.y},scale=720:832[game];` +
-        `[cam][game]vstack=inputs=2,setsar=1[v]`;
+        `[cam][game]vstack=inputs=2,setsar=1[${baseTargetLabel}]`;
+
+  const filterComplex = overlayPath
+    ? `${baseFilter};[1:v]scale=720:1280,format=rgba[ov];[base][ov]overlay=0:0:format=auto,setsar=1[v]`
+    : baseFilter;
+
+  const rawVol = cropConfig.clipVolume !== undefined ? Number(cropConfig.clipVolume) : 1;
+  const clampedVol = Number.isFinite(rawVol)
+    ? Math.max(0, Math.min(1.5, Math.round(rawVol * 1000) / 1000))
+    : 1;
+  const hasCustomVolume = Math.abs(clampedVol - 1) > 0.005;
+
+  const inputArgs = overlayPath ? ['-i', filePath, '-i', overlayPath] : ['-i', filePath];
+  const audioFilterArgs = hasCustomVolume ? ['-af', `volume=${clampedVol}`] : [];
 
   try {
     await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
       '-y',
-      '-i',
-      filePath,
+      ...inputArgs,
       '-filter_complex',
       filterComplex,
       '-map',
       '[v]',
       '-map',
       '0:a?',
+      ...audioFilterArgs,
       '-r',
       '30',
       '-g',
@@ -245,6 +300,14 @@ export async function applyCustomVerticalCropToFile(
       }
     }
     throw err;
+  } finally {
+    if (overlayPath && fs.existsSync(/* turbopackIgnore: true */ overlayPath)) {
+      try {
+        fs.unlinkSync(/* turbopackIgnore: true */ overlayPath);
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 

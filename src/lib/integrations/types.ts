@@ -83,6 +83,10 @@ export interface VerticalCropConfig {
   layoutMode: 'split' | 'full';
   camRect: VerticalCropRect;
   gameRect: VerticalCropRect;
+  /** Volume do áudio original do clipe (0 a 1.0, padrão 1.0) */
+  clipVolume?: number;
+  /** Camada PNG 720x1280 transparente (data:image/png;base64,...) com textos livres e logo/marca d'água */
+  overlayPngDataUrl?: string | null;
 }
 
 export interface StagedMediaRecord {
