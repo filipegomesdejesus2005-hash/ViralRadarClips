@@ -16,11 +16,13 @@ class HttpError extends Error {
 
 class TtlCache {
   /**
-   * @param {{ maxEntries?: number }} [options]
+   * @param {{ maxEntries?: number, staleMultiplier?: number }} [options]
    */
   constructor(options = {}) {
     this.maxEntries = options.maxEntries || 500;
+    this.staleMultiplier = options.staleMultiplier || 6;
     this.store = new Map();
+    this.staleStore = new Map();
     this.inFlight = new Map();
   }
 
@@ -34,23 +36,51 @@ class TtlCache {
     return entry.value;
   }
 
+  /**
+   * Retorna o último valor válido conhecido mesmo após expirar o TTL primário,
+   * permitindo fallback resiliente quando a API remota responder HTTP 429 / 5xx.
+   */
+  getStale(key) {
+    const fresh = this.get(key);
+    if (fresh !== undefined) return fresh;
+    const stale = this.staleStore.get(key);
+    if (!stale) return undefined;
+    if (Date.now() > stale.expiresAt) {
+      this.staleStore.delete(key);
+      return undefined;
+    }
+    return stale.value;
+  }
+
   set(key, value, ttlMs) {
-    if (this.store.size >= this.maxEntries) {
+    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
       const oldestKey = this.store.keys().next().value;
       if (oldestKey !== undefined) this.store.delete(oldestKey);
     }
+    if (this.staleStore.size >= this.maxEntries && !this.staleStore.has(key)) {
+      const oldestStaleKey = this.staleStore.keys().next().value;
+      if (oldestStaleKey !== undefined) this.staleStore.delete(oldestStaleKey);
+    }
+    const now = Date.now();
     this.store.set(key, {
       value,
-      expiresAt: Date.now() + ttlMs
+      expiresAt: now + ttlMs
+    });
+    const staleTtlMs = Math.max(ttlMs * this.staleMultiplier, 30 * 60 * 1000);
+    this.staleStore.set(key, {
+      value,
+      expiresAt: now + staleTtlMs
     });
   }
 
   delete(key) {
     this.store.delete(key);
+    this.staleStore.delete(key);
   }
 
   clear() {
     this.store.clear();
+    this.staleStore.clear();
     this.inFlight.clear();
   }
 
@@ -88,14 +118,14 @@ class TtlCache {
 }
 
 function parseRetryAfterMs(headerValue) {
-  if (!headerValue) return null;
+  if (headerValue === null || headerValue === undefined || headerValue === '') return null;
   const seconds = Number(headerValue);
   if (Number.isFinite(seconds) && seconds >= 0) {
-    return Math.min(seconds * 1000, 10000);
+    return Math.min(seconds * 1000, 15000);
   }
   const dateMs = Date.parse(headerValue);
   if (!Number.isNaN(dateMs)) {
-    return Math.min(Math.max(dateMs - Date.now(), 0), 10000);
+    return Math.min(Math.max(dateMs - Date.now(), 0), 15000);
   }
   return null;
 }

@@ -1,5 +1,12 @@
 import fs from 'fs';
 import { ensureVerticalShortMedia } from '../mediaPipeline';
+import {
+  computeTikTokChunkPlan,
+  TIKTOK_MULTI_CHUNK_SIZE,
+  TIKTOK_SINGLE_CHUNK_MAX_BYTES,
+  type TikTokChunkPlan,
+  type TikTokChunkRange
+} from './tiktokChunkPlan';
 import type {
   ClipValidationResult,
   OAuthTokenBundle,
@@ -25,7 +32,14 @@ const TIKTOK_PUBLISH_STATUS_URL = 'https://open.tiktokapis.com/v2/post/publish/s
 
 const TIKTOK_SCOPES = ['user.info.basic', 'video.publish'];
 const TIKTOK_MAX_DURATION_SEC = 600; // 10 min
-const TIKTOK_CHUNK_SIZE = 10 * 1024 * 1024; // 10 MB
+
+export {
+  computeTikTokChunkPlan,
+  TIKTOK_MULTI_CHUNK_SIZE,
+  TIKTOK_SINGLE_CHUNK_MAX_BYTES,
+  type TikTokChunkPlan,
+  type TikTokChunkRange
+};
 
 export class ProviderHttpError extends Error {
   readonly status: number;
@@ -345,9 +359,10 @@ export const tiktokAdapter: SocialProviderAdapter = {
     });
     const tk = metadata.tiktok;
     const caption = buildTikTokCaption(tk);
-    const totalSize = verticalMedia.sizeBytes;
-    const chunkSize = totalSize <= TIKTOK_CHUNK_SIZE ? totalSize : TIKTOK_CHUNK_SIZE;
-    const totalChunkCount = Math.max(1, Math.ceil(totalSize / chunkSize));
+
+    const diskStat = await fs.promises.stat(verticalMedia.filePath);
+    const chunkPlan = computeTikTokChunkPlan(diskStat.size);
+    const { videoSize: totalSize, chunkSize, totalChunkCount, chunks } = chunkPlan;
 
     const requestedPrivacy = tk?.privacy || 'PUBLIC_TO_EVERYONE';
 
@@ -395,36 +410,49 @@ export const tiktokAdapter: SocialProviderAdapter = {
 
     const { upload_url: uploadUrl, publish_id: publishId } = initJson.data;
 
-    // Upload em chunks lendo direto do disco sem carregar todo o arquivo na RAM
+    // Upload sequencial dos chunks exatos (o último chunk absorve quaisquer bytes restantes até o fim do arquivo)
     const handle = await fs.promises.open(verticalMedia.filePath, 'r');
     try {
-      let offset = 0;
-      while (offset < totalSize) {
-        const bytesToRead = Math.min(chunkSize, totalSize - offset);
-        const buf = Buffer.allocUnsafe(bytesToRead);
-        const { bytesRead } = await handle.read(buf, 0, bytesToRead, offset);
-        if (bytesRead <= 0) break;
-        const slice = bytesRead === bytesToRead ? buf : buf.subarray(0, bytesRead);
-        const endByte = offset + bytesRead - 1;
+      for (const chunk of chunks) {
+        const buf = Buffer.allocUnsafe(chunk.size);
+        let filled = 0;
+        while (filled < chunk.size) {
+          const { bytesRead } = await handle.read(
+            buf,
+            filled,
+            chunk.size - filled,
+            chunk.start + filled
+          );
+          if (bytesRead <= 0) break;
+          filled += bytesRead;
+        }
+
+        if (filled !== chunk.size) {
+          throw new ProviderHttpError(
+            'tiktok',
+            500,
+            `Leitura incompleta do arquivo de vídeo no chunk ${chunk.index + 1}/${totalChunkCount} (${filled}/${chunk.size} bytes).`
+          );
+        }
 
         const putRes = await fetch(uploadUrl, {
           method: 'PUT',
           headers: {
-            'Content-Type': media.mimeType || 'video/mp4',
-            'Content-Length': String(bytesRead),
-            'Content-Range': `bytes ${offset}-${endByte}/${totalSize}`
+            'Content-Type': verticalMedia.mimeType || media.mimeType || 'video/mp4',
+            'Content-Length': String(chunk.size),
+            'Content-Range': chunk.contentRange
           },
-          body: new Uint8Array(slice)
+          body: new Uint8Array(buf.buffer, buf.byteOffset, chunk.size)
         });
 
         if (!putRes.ok) {
+          const errBody = await putRes.text().catch(() => '');
           throw new ProviderHttpError(
             'tiktok',
             putRes.status,
-            `Falha ao enviar chunk de vídeo para o TikTok (HTTP ${putRes.status}).`
+            `Falha ao enviar chunk ${chunk.index + 1}/${totalChunkCount} para o TikTok (HTTP ${putRes.status}${errBody ? `: ${errBody.slice(0, 200)}` : ''}).`
           );
         }
-        offset += bytesRead;
       }
     } finally {
       await handle.close();

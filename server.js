@@ -45,6 +45,29 @@ function sortClipsUnified(clips, sortBy) {
   return copy;
 }
 
+/**
+ * Executa tarefas assíncronas com concorrência estritamente limitada (ex: máx. 2 canais por vez na Kick)
+ * para evitar rajadas Promise.all que disparam HTTP 429.
+ */
+async function mapWithConcurrency(items, maxConcurrency, worker) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return [];
+  const limit = Math.max(1, Math.min(maxConcurrency || 2, list.length));
+  const results = new Array(list.length);
+  let nextIdx = 0;
+
+  const runners = Array.from({ length: limit }, async () => {
+    while (nextIdx < list.length) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      results[idx] = await worker(list[idx], idx);
+    }
+  });
+
+  await Promise.all(runners);
+  return results;
+}
+
 function createApp(deps = {}) {
   const app = express();
   app.use(cors());
@@ -1257,10 +1280,10 @@ function createApp(deps = {}) {
       if (authExec.usedAuth && Array.isArray(authExec.result)) {
         matchedRecords = authExec.result;
       } else {
-        const probed = await Promise.all(
-          followedLogins.slice(0, 60).map((slug) =>
-            kickUnofficialApi.getPublicChannel(slug).catch(() => null)
-          )
+        const probed = await mapWithConcurrency(
+          followedLogins.slice(0, 30),
+          2,
+          (slug) => kickUnofficialApi.getPublicChannel(slug).catch(() => null)
         );
         matchedRecords = probed.filter(Boolean).map((pub) => ({
           slug: pub.slug,
@@ -1376,9 +1399,11 @@ function createApp(deps = {}) {
         });
       }
 
-      // Fallback público quando credenciais oficiais da Kick ainda não foram configuradas
-      const followedChannels = await Promise.all(
-        followed.map((c) => kickUnofficialApi.getPublicChannel(c.slug).catch(() => null))
+      // Fallback público com concorrência limitada (máx. 2 por vez) quando credenciais oficiais da Kick não estiverem ativas
+      const followedChannels = await mapWithConcurrency(
+        followed.slice(0, 25),
+        2,
+        (c) => kickUnofficialApi.getPublicChannel(c.slug).catch(() => null)
       );
 
       const livestreams = followedChannels
@@ -1494,27 +1519,43 @@ function createApp(deps = {}) {
 
       if (followed.length > 0 && scope !== 'discover') {
         const prioritized = (await prioritizeFollowedKickChannels(followed, sid)).slice(0, 100);
-        const batchSize = 15;
+        // Inclui todos os canais que já estão em cache (0ms) + até 15 canais frios priorizados (ao vivo/ativos primeiro),
+        // processados com concorrência máxima = 2 e intervalo controlado pelo scheduler do KickUnofficialApi.
+        const maxColdFetches = kickUnofficialApi.requestDelayMs > 0 ? 15 : prioritized.length;
+        let coldCount = 0;
+        const selectedChannels = [];
 
-        for (let i = 0; i < prioritized.length; i += batchSize) {
-          const batch = prioritized.slice(i, i + batchSize);
-          const perChannelResults = await Promise.all(
-            batch.map((ch, batchIdx) =>
-              kickUnofficialApi
-                .getChannelClips(ch.slug, {
-                  days,
-                  sortBy,
-                  singlePage: i + batchIdx >= 20
-                })
-                .catch(() => null)
-            )
-          );
+        for (const ch of prioritized) {
+          const isCached = kickUnofficialApi.hasFreshChannelClipsCache?.(ch.slug, {
+            days,
+            sortBy
+          });
+          if (isCached) {
+            selectedChannels.push(ch);
+          } else if (coldCount < maxColdFetches) {
+            coldCount += 1;
+            selectedChannels.push(ch);
+          }
+        }
 
-          for (const result of perChannelResults) {
-            for (const clip of result?.clips || []) {
-              if (!clipMap.has(clip.id)) {
-                clipMap.set(clip.id, { ...clip, is_followed: true });
-              }
+        const perChannelResults = await mapWithConcurrency(
+          selectedChannels,
+          2,
+          (ch, idx) =>
+            kickUnofficialApi
+              .getChannelClips(ch.slug, {
+                days,
+                sortBy,
+                singlePage: idx >= 20,
+                isolateRateLimit: true
+              })
+              .catch(() => null)
+        );
+
+        for (const result of perChannelResults) {
+          for (const clip of result?.clips || []) {
+            if (!clipMap.has(clip.id)) {
+              clipMap.set(clip.id, { ...clip, is_followed: true });
             }
           }
         }
@@ -2021,65 +2062,78 @@ function createApp(deps = {}) {
         };
 
         const maxDatePages = specificChannel ? 10 : 4;
-        const batchSize = 12;
+        const maxColdKickChannels =
+          specificChannel || !(kickUnofficialApi.requestDelayMs > 0) ? kickSlugs.length : 18;
+        let coldKickScanned = 0;
+        const targetKickSlugs = [];
 
-        for (let i = 0; i < kickSlugs.length; i += batchSize) {
-          const batch = kickSlugs.slice(i, i + batchSize);
-          await Promise.all(
-            batch.map(async (slug) => {
-              let cursor = null;
-              let firstPageFull = false;
+        for (const slug of kickSlugs) {
+          const isCached = kickUnofficialApi.hasFreshChannelClipsCache?.(slug, {
+            days: kickDaysArg,
+            sortBy: 'date'
+          });
+          if (isCached) {
+            targetKickSlugs.push(slug);
+          } else if (coldKickScanned < maxColdKickChannels) {
+            coldKickScanned += 1;
+            targetKickSlugs.push(slug);
+          }
+        }
 
-              for (let page = 0; page < maxDatePages; page += 1) {
-                try {
-                  const resPage = await kickUnofficialApi.getChannelClips(slug, {
-                    days: kickDaysArg,
-                    sortBy: 'date',
-                    cursor,
-                    singlePage: true
-                  });
-                  if (!resPage) break;
+        await mapWithConcurrency(targetKickSlugs, 2, async (slug) => {
+          let cursor = null;
+          let firstPageFull = false;
 
-                  const pageClips = resPage.clips || [];
-                  collectMatchingClips(pageClips);
+          for (let page = 0; page < maxDatePages; page += 1) {
+            try {
+              const resPage = await kickUnofficialApi.getChannelClips(slug, {
+                days: kickDaysArg,
+                sortBy: 'date',
+                cursor,
+                singlePage: true,
+                isolateRateLimit: true
+              });
+              if (!resPage || resPage.rateLimited) break;
 
-                  if (page === 0 && pageClips.length >= 20) {
-                    firstPageFull = true;
-                  }
+              const pageClips = resPage.clips || [];
+              collectMatchingClips(pageClips);
 
-                  if (cutoffMs && pageClips.length > 0) {
-                    const lastClip = pageClips[pageClips.length - 1];
-                    const lastTs = lastClip?.created_at ? new Date(lastClip.created_at).getTime() : NaN;
-                    if (!Number.isNaN(lastTs) && lastTs < cutoffMs) {
-                      break;
-                    }
-                  }
+              if (page === 0 && pageClips.length >= 20) {
+                firstPageFull = true;
+              }
 
-                  cursor = resPage.nextCursor || null;
-                  if (!cursor || pageClips.length < 20) break;
-                } catch {
+              if (cutoffMs && pageClips.length > 0) {
+                const lastClip = pageClips[pageClips.length - 1];
+                const lastTs = lastClip?.created_at ? new Date(lastClip.created_at).getTime() : NaN;
+                if (!Number.isNaN(lastTs) && lastTs < cutoffMs) {
                   break;
                 }
               }
 
-              // Para canais ativos com >= 20 clipes, também verifica os mais vistos do período
-              if (firstPageFull) {
-                try {
-                  const topViewsPage = await kickUnofficialApi.getChannelClips(slug, {
-                    days: kickDaysArg,
-                    sortBy: 'views',
-                    singlePage: true
-                  });
-                  if (topViewsPage?.clips) {
-                    collectMatchingClips(topViewsPage.clips);
-                  }
-                } catch {
-                  // ignore top views scan error
-                }
+              cursor = resPage.nextCursor || null;
+              if (!cursor || pageClips.length < 20) break;
+            } catch {
+              break;
+            }
+          }
+
+          // Para canais ativos com >= 20 clipes, também verifica os mais vistos do período
+          if (firstPageFull) {
+            try {
+              const topViewsPage = await kickUnofficialApi.getChannelClips(slug, {
+                days: kickDaysArg,
+                sortBy: 'views',
+                singlePage: true,
+                isolateRateLimit: true
+              });
+              if (topViewsPage?.clips) {
+                collectMatchingClips(topViewsPage.clips);
               }
-            })
-          );
-        }
+            } catch {
+              // ignore top views scan error
+            }
+          }
+        });
       };
 
       await Promise.all([scanTwitchTask(), scanKickTask()]);

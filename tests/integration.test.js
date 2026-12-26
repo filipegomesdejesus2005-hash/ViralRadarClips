@@ -1430,3 +1430,260 @@ test('Kick media_url CDN hint bypasses HTTP 429 Kick API blocks safely + Landing
   const streamedBuf = Buffer.from(await streamRes.arrayBuffer());
   assert.deepEqual(streamedBuf, fakeMp4Bytes);
 });
+
+test('TikTok Content Posting API v2 chunk calculation follows <=64MB single-chunk and >64MB Math.floor trailing-remainder rules', async () => {
+  const tiktokSource = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'lib', 'integrations', 'providers', 'tiktok.ts'),
+    'utf8'
+  );
+  assert.ok(
+    !tiktokSource.includes('Math.ceil(totalSize / chunkSize)'),
+    'TikTok chunk calculation must never use Math.ceil'
+  );
+
+  const {
+    computeTikTokChunkPlan,
+    TIKTOK_SINGLE_CHUNK_MAX_BYTES,
+    TIKTOK_MULTI_CHUNK_SIZE
+  } = require('../src/lib/integrations/providers/tiktokChunkPlan');
+
+  const MB = 1024 * 1024;
+  assert.equal(TIKTOK_SINGLE_CHUNK_MAX_BYTES, 64 * MB);
+  assert.equal(TIKTOK_MULTI_CHUNK_SIZE, 10 * MB);
+
+  // 1) Small video (< 5 MB, e.g. 2.4 MB): 1 chunk, chunk_size = video_size
+  const smallSize = Math.floor(2.4 * MB);
+  const smallPlan = computeTikTokChunkPlan(smallSize);
+  assert.equal(smallPlan.totalChunkCount, 1);
+  assert.equal(smallPlan.chunkSize, smallSize);
+  assert.equal(smallPlan.chunks.length, 1);
+  assert.equal(smallPlan.chunks[0].size, smallSize);
+  assert.equal(smallPlan.chunks[0].contentRange, `bytes 0-${smallSize - 1}/${smallSize}`);
+
+  // 2) Medium video (14.5 MB, > 10 MB and <= 64 MB — previously failed with total_chunk_count = 2!)
+  const midSize = Math.floor(14.5 * MB);
+  const midPlan = computeTikTokChunkPlan(midSize);
+  assert.equal(midPlan.totalChunkCount, 1);
+  assert.equal(midPlan.chunkSize, midSize);
+  assert.equal(midPlan.chunks.length, 1);
+  assert.equal(midPlan.chunks[0].contentRange, `bytes 0-${midSize - 1}/${midSize}`);
+
+  // 3) Exact 64 MB boundary: still 1 single chunk
+  const maxSingle = 64 * MB;
+  const boundaryPlan = computeTikTokChunkPlan(maxSingle);
+  assert.equal(boundaryPlan.totalChunkCount, 1);
+  assert.equal(boundaryPlan.chunkSize, maxSingle);
+
+  // 4) Large video (> 64 MB, e.g. 65 MB + 321 bytes): chunk_size = 10 MB, total_chunk_count = Math.floor = 6,
+  //    and chunk #6 absorbs the remaining 5 MB + 321 bytes up to totalSize - 1
+  const largeSize = 65 * MB + 321;
+  const largePlan = computeTikTokChunkPlan(largeSize);
+  assert.equal(largePlan.chunkSize, 10 * MB);
+  assert.equal(largePlan.totalChunkCount, 6);
+  assert.equal(largePlan.chunks.length, 6);
+
+  let sumBytes = 0;
+  for (let i = 0; i < largePlan.chunks.length; i++) {
+    const c = largePlan.chunks[i];
+    sumBytes += c.size;
+    assert.equal(c.contentRange, `bytes ${c.start}-${c.end}/${largeSize}`);
+    if (i < 5) {
+      assert.equal(c.size, 10 * MB);
+    } else {
+      // Last chunk = 10 MB + 5 MB + 321 bytes
+      assert.equal(c.size, 15 * MB + 321);
+      assert.equal(c.end, largeSize - 1);
+    }
+  }
+  assert.equal(sumBytes, largeSize);
+});
+
+test('Kick fetcher enforces browser headers, 7-min channel cache, bounded concurrency + delay, Retry-After backoff, stale cache fallback, and per-channel 429 isolation', async (t) => {
+  const { dir, file } = makeTempStorePath();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const requestTimestamps = [];
+  let currentInFlight = 0;
+  let peakInFlight = 0;
+  const observedHeaders = [];
+  let alphaCalls = 0;
+  let alphaForce429 = false;
+
+  const mockFetch = async (url, init = {}) => {
+    const u = String(url);
+    const isUnofficialKick =
+      u.startsWith('https://kick.com/api/v2') || u.startsWith('https://web.kick.com/api/v1');
+
+    if (isUnofficialKick) {
+      currentInFlight += 1;
+      peakInFlight = Math.max(peakInFlight, currentInFlight);
+      requestTimestamps.push({ url: u, ts: Date.now() });
+      observedHeaders.push(init.headers || {});
+    }
+
+    try {
+      await new Promise((r) => setTimeout(r, 15));
+
+      // Channel metadata endpoints
+      if (u.endsWith('/api/v2/channels/alpha_ch')) {
+        return new Response(
+          JSON.stringify({
+            id: 101,
+            slug: 'alpha_ch',
+            user: { username: 'Alpha', profile_pic: '' },
+            livestream: null
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.endsWith('/api/v2/channels/broken_429_ch')) {
+        return new Response(
+          JSON.stringify({
+            id: 202,
+            slug: 'broken_429_ch',
+            user: { username: 'Broken429', profile_pic: '' },
+            livestream: null
+          }),
+          { status: 200 }
+        );
+      }
+
+      // Clips for alpha_ch
+      if (u.includes('/channels/101/clips')) {
+        alphaCalls += 1;
+        if (alphaForce429) {
+          return new Response(JSON.stringify({ message: 'Too Many Requests' }), {
+            status: 429,
+            headers: { 'Retry-After': '0' }
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            data: {
+              clips: [
+                {
+                  id: 'clip_alpha_ok',
+                  title: 'Clipe Alpha em Cache',
+                  duration: 30,
+                  views_count: 900,
+                  created_at: new Date().toISOString(),
+                  playback_url: 'https://clips.kick.com/clips/alpha/master.m3u8',
+                  channel: { id: 101, slug: 'alpha_ch', username: 'Alpha' },
+                  creator: { id: 1, slug: 'viewer', username: 'Viewer' }
+                }
+              ],
+              cursor: null
+            }
+          }),
+          { status: 200 }
+        );
+      }
+
+      // Clips for broken_429_ch ALWAYS return 429
+      if (u.includes('/channels/202/clips') || u.includes('/channels/broken_429_ch/clips')) {
+        return new Response(JSON.stringify({ message: 'Too Many Requests' }), {
+          status: 429,
+          headers: { 'Retry-After': '0' }
+        });
+      }
+
+      return new Response(JSON.stringify({ data: { clips: [], cursor: null } }), { status: 200 });
+    } finally {
+      if (isUnofficialKick) {
+        currentInFlight -= 1;
+      }
+    }
+  };
+
+  // Configure short clipsCacheTtlMs (60ms) to verify both fresh cache hit AND stale cache fallback on 429,
+  // plus maxConcurrency: 1 and requestDelayMs: 120ms to verify sequential throttling
+  const kickApi = new KickUnofficialApi({
+    fetchImpl: mockFetch,
+    maxConcurrency: 1,
+    requestDelayMs: 120,
+    maxRetries: 1,
+    retryBaseDelayMs: 10,
+    clipsCacheTtlMs: 80
+  });
+
+  // 1) First fetch populates cache and sends standard browser headers
+  const firstAlpha = await kickApi.getChannelClips('alpha_ch', { days: 7, sortBy: 'views' });
+  assert.equal(firstAlpha.clips.length, 1);
+  assert.equal(firstAlpha.clips[0].id, 'clip_alpha_ok');
+  assert.equal(alphaCalls, 1);
+  assert.ok(
+    String(observedHeaders[0]['User-Agent'] || '').includes('Mozilla/5.0'),
+    'Must include standard browser User-Agent header'
+  );
+  assert.equal(observedHeaders[0].Accept, 'application/json');
+
+  // 2) Second fetch within TTL hits cache without touching network
+  const secondAlpha = await kickApi.getChannelClips('alpha_ch', { days: 7, sortBy: 'views' });
+  assert.equal(secondAlpha.clips[0].id, 'clip_alpha_ok');
+  assert.equal(alphaCalls, 1, 'Cached channel clips must not hit Kick API again within TTL');
+
+  // 3) Wait for primary TTL (80ms) to expire, then force 429 on alpha_ch -> must return stale cached clips!
+  await new Promise((r) => setTimeout(r, 110));
+  alphaForce429 = true;
+  const staleFallbackAlpha = await kickApi.getChannelClips('alpha_ch', {
+    days: 7,
+    sortBy: 'views'
+  });
+  assert.equal(
+    staleFallbackAlpha.clips[0].id,
+    'clip_alpha_ok',
+    'When Kick returns 429 after cache TTL expires, must return stale cached clips'
+  );
+
+  // 4) Multi-channel /api/kick/feed isolates an uncached 429 channel without breaking healthy channels,
+  //    and enforces maxConcurrency=1 + inter-request spacing
+  alphaForce429 = false;
+  requestTimestamps.length = 0;
+  peakInFlight = 0;
+
+  const sessionStore = new KickSessionStore({ storePath: file, secret: 'rate-limit-secret' });
+  const sid = 'sid_rl_test';
+  sessionStore.setSession(sid, {
+    accessToken: 'kk_tok',
+    refreshToken: 'kk_ref',
+    expiresAt: Date.now() + 3600_000,
+    refreshExpiresAt: Date.now() + 86400_000,
+    user: { user_id: 42, name: 'Clipper', username: 'clipper' }
+  });
+  sessionStore.addFollowedChannel('kick:42', { slug: 'alpha_ch', name: 'Alpha' });
+  sessionStore.addFollowedChannel('kick:42', { slug: 'broken_429_ch', name: 'Broken429' });
+
+  const freshKickApi = new KickUnofficialApi({
+    fetchImpl: mockFetch,
+    maxConcurrency: 1,
+    requestDelayMs: 500,
+    maxRetries: 1,
+    retryBaseDelayMs: 10
+  });
+
+  const app = createApp({
+    kickSessionStore: sessionStore,
+    kickUnofficialApi: freshKickApi,
+    fetchImpl: mockFetch
+  });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const signedCookie = `radar_kick_sid=${encodeURIComponent(sessionStore.signSid(sid))}`;
+
+  const feedRes = await fetch(`${baseUrl}/api/kick/feed?days=7&sort=views&scope=followed`, {
+    headers: { Cookie: signedCookie }
+  });
+  assert.equal(feedRes.status, 200, 'Feed must succeed even when one followed channel fails with 429');
+  const feedData = await feedRes.json();
+  assert.equal(feedData.clips.length, 1);
+  assert.equal(feedData.clips[0].id, 'clip_alpha_ok');
+  assert.equal(peakInFlight, 1, 'Outbound Kick requests must obey maxConcurrency');
+  assert.ok(requestTimestamps.length >= 2);
+  assert.ok(
+    requestTimestamps[1].ts - requestTimestamps[0].ts >= 480,
+    `Requests must be spaced by ~500ms delay (got ${requestTimestamps[1].ts - requestTimestamps[0].ts}ms)`
+  );
+});

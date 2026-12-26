@@ -17,6 +17,19 @@ const { HttpError, TtlCache, fetchJsonWithRetry } = require('./httpClient');
 const KICK_V2_BASE = 'https://kick.com/api/v2';
 const KICK_WEB_V1_BASE = 'https://web.kick.com/api/v1';
 
+const KICK_CHANNEL_CLIPS_TTL_MS = 7 * 60 * 1000; // 7 minutos (faixa recomendada de 5 a 10 min)
+const KICK_CHANNEL_META_TTL_MS = 7 * 60 * 1000; // 7 minutos
+const KICK_GENERAL_CLIPS_TTL_MS = 5 * 60 * 1000; // 5 minutos
+
+const KICK_BROWSER_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept: 'application/json',
+  'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+  Referer: 'https://kick.com/',
+  Origin: 'https://kick.com'
+};
+
 function mapDaysToKickTime(days) {
   if (days <= 1) return 'day';
   if (days <= 7) return 'week';
@@ -126,63 +139,166 @@ function sortClipsList(clips, sortBy) {
 
 class KickUnofficialApi {
   /**
-   * @param {{ fetchImpl?: typeof fetch }} [options]
+   * @param {{
+   *   fetchImpl?: typeof fetch,
+   *   maxConcurrency?: number,
+   *   requestDelayMs?: number,
+   *   maxRetries?: number,
+   *   retryBaseDelayMs?: number,
+   *   clipsCacheTtlMs?: number
+   * }} [options]
    */
   constructor(options = {}) {
     this.fetchImpl = options.fetchImpl;
-    this.cache = new TtlCache({ maxEntries: 400 });
-  }
+    this.cache = new TtlCache({ maxEntries: 1000 });
+    this.maxConcurrency = Math.max(1, Number(options.maxConcurrency) || 2);
+    this.requestDelayMs =
+      options.requestDelayMs !== undefined
+        ? Math.max(0, Number(options.requestDelayMs))
+        : options.fetchImpl
+          ? 0
+          : 600; // 600ms entre chamadas reais à Kick em produção (entre 500ms e 1000ms)
+    this.maxRetries = options.maxRetries !== undefined ? Math.max(0, Number(options.maxRetries)) : 2;
+    this.retryBaseDelayMs =
+      options.retryBaseDelayMs !== undefined
+        ? Math.max(5, Number(options.retryBaseDelayMs))
+        : options.fetchImpl
+          ? 30
+          : 800;
+    this.clipsCacheTtlMs =
+      options.clipsCacheTtlMs !== undefined
+        ? Math.max(1, Number(options.clipsCacheTtlMs))
+        : KICK_CHANNEL_CLIPS_TTL_MS;
 
-  async v2Get(pathWithQuery, cacheKey = null, ttlMs = 30000) {
-    const run = () =>
-      fetchJsonWithRetry(
-        `${KICK_V2_BASE}${pathWithQuery}`,
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json'
-          }
-        },
-        { fetchImpl: this.fetchImpl, maxRetries: 2 }
-      );
-
-    if (cacheKey) {
-      return this.cache.getOrCompute(cacheKey, ttlMs, run);
-    }
-    return run();
-  }
-
-  async webV1Get(pathWithQuery, cacheKey = null, ttlMs = 30000) {
-    const run = () =>
-      fetchJsonWithRetry(
-        `${KICK_WEB_V1_BASE}${pathWithQuery}`,
-        {
-          method: 'GET',
-          headers: {
-            Accept: 'application/json'
-          }
-        },
-        { fetchImpl: this.fetchImpl, maxRetries: 2 }
-      );
-
-    if (cacheKey) {
-      return this.cache.getOrCompute(cacheKey, ttlMs, run);
-    }
-    return run();
+    this._activeRequests = 0;
+    this._queue = [];
+    this._nextAllowedAt = 0;
   }
 
   /**
-   * Metadados públicos de canal (v2). Retorna null em 404.
+   * Fila com concorrência limitada (padrão: máx 2 simultâneas) e intervalo mínimo (padrão: 600ms)
+   * entre requisições HTTP enviadas à Kick. Hits de cache não entram na fila.
+   */
+  _scheduleRequest(taskFn) {
+    return new Promise((resolve, reject) => {
+      this._queue.push({ taskFn, resolve, reject });
+      this._drainQueue();
+    });
+  }
+
+  _drainQueue() {
+    while (this._activeRequests < this.maxConcurrency && this._queue.length > 0) {
+      const item = this._queue.shift();
+      this._activeRequests += 1;
+
+      const now = Date.now();
+      const scheduledStart = Math.max(now, this._nextAllowedAt);
+      const waitMs = scheduledStart - now;
+      if (this.requestDelayMs > 0) {
+        this._nextAllowedAt = scheduledStart + this.requestDelayMs;
+      }
+
+      const execute = async () => {
+        if (waitMs > 0) {
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
+        try {
+          const result = await item.taskFn();
+          item.resolve(result);
+        } catch (err) {
+          item.reject(err);
+        } finally {
+          this._activeRequests -= 1;
+          this._drainQueue();
+        }
+      };
+
+      execute();
+    }
+  }
+
+  async _fetchWithCacheAndStaleFallback(url, cacheKey, ttlMs, extraHeaders = {}) {
+    const run = () =>
+      this._scheduleRequest(() =>
+        fetchJsonWithRetry(
+          url,
+          {
+            method: 'GET',
+            headers: {
+              ...KICK_BROWSER_HEADERS,
+              ...extraHeaders
+            }
+          },
+          {
+            fetchImpl: this.fetchImpl,
+            maxRetries: this.maxRetries,
+            baseDelayMs: this.retryBaseDelayMs
+          }
+        )
+      );
+
+    if (!cacheKey) {
+      return run();
+    }
+
+    try {
+      return await this.cache.getOrCompute(cacheKey, ttlMs, run);
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 429 || err.status >= 500)) {
+        const stale = this.cache.getStale(cacheKey);
+        if (stale !== undefined) {
+          return stale;
+        }
+      }
+      throw err;
+    }
+  }
+
+  async v2Get(pathWithQuery, cacheKey = null, ttlMs = KICK_CHANNEL_META_TTL_MS) {
+    return this._fetchWithCacheAndStaleFallback(
+      `${KICK_V2_BASE}${pathWithQuery}`,
+      cacheKey,
+      ttlMs
+    );
+  }
+
+  async webV1Get(pathWithQuery, cacheKey = null, ttlMs = this.clipsCacheTtlMs) {
+    return this._fetchWithCacheAndStaleFallback(
+      `${KICK_WEB_V1_BASE}${pathWithQuery}`,
+      cacheKey,
+      ttlMs
+    );
+  }
+
+  _buildChannelClipsCacheKey(slug, days, sortBy, serializedCursor) {
+    const kickTime = mapDaysToKickTime(days);
+    const sortBucket = sortBy === 'date' ? 'date' : sortBy === 'views' ? 'views' : 'velocity';
+    return `ch-clips-norm:${slug}:${kickTime}:${sortBucket}:${serializedCursor || 'first'}`;
+  }
+
+  hasFreshChannelClipsCache(username, { days = 7, sortBy = 'velocity', cursor = null } = {}) {
+    const slug = String(username || '').trim().toLowerCase();
+    if (!slug) return false;
+    const key = this._buildChannelClipsCacheKey(slug, days, sortBy, serializeCursor(cursor));
+    return this.cache.get(key) !== undefined;
+  }
+
+  /**
+   * Metadados públicos de canal (v2). Retorna null em 404 e usa fallback em cache se houver 429.
    */
   async getPublicChannel(username) {
     const slug = String(username || '').trim().toLowerCase();
     if (!slug) return null;
+    const normCacheKey = `norm-channel:${slug}`;
+
+    const cachedNorm = this.cache.get(normCacheKey);
+    if (cachedNorm !== undefined) return cachedNorm;
 
     try {
       const data = await this.v2Get(
         `/channels/${encodeURIComponent(slug)}`,
         `v2:channel:${slug}`,
-        30000
+        KICK_CHANNEL_META_TTL_MS
       );
       if (!data || !data.slug) return null;
 
@@ -193,7 +309,7 @@ class KickUnofficialApi {
         ? livestream.thumbnail
         : (livestream?.thumbnail?.url || data.banner_image?.url || '');
 
-      return {
+      const normalizedChannel = {
         id: data.id,
         broadcaster_user_id: data.user_id || null,
         slug: data.slug,
@@ -216,9 +332,15 @@ class KickUnofficialApi {
           profile_url: `https://kick.com/${data.slug}`
         }
       };
+      this.cache.set(normCacheKey, normalizedChannel, KICK_CHANNEL_META_TTL_MS);
+      return normalizedChannel;
     } catch (err) {
       if (err instanceof HttpError && err.status === 404) {
         return null;
+      }
+      if (err instanceof HttpError && (err.status === 429 || err.status >= 500)) {
+        const staleChannel = this.cache.getStale(normCacheKey);
+        if (staleChannel) return staleChannel;
       }
       throw err;
     }
@@ -226,98 +348,133 @@ class KickUnofficialApi {
 
   /**
    * Busca clipes de um canal via web.kick.com/api/v1/channels/{channel_id}/clips
-   * (com fallback legado para kick.com/api/v2/channels/{slug}/clips).
+   * (com fallback legado para kick.com/api/v2/channels/{slug}/clips), cache por canal de 7 minutos
+   * e degradação graciosa em HTTP 429 (retorna cache anterior se existir ou isola a falha do canal).
    */
   async getChannelClips(
     username,
-    { days = 7, sortBy = 'velocity', cursor = null, singlePage = false } = {}
+    {
+      days = 7,
+      sortBy = 'velocity',
+      cursor = null,
+      singlePage = false,
+      isolateRateLimit = false
+    } = {}
   ) {
     const slug = String(username || '').trim().toLowerCase();
     if (!slug) return null;
 
-    const channelInfo = await this.getPublicChannel(slug);
-    if (!channelInfo) return null;
-
     const kickTime = mapDaysToKickTime(days);
     const serializedCursor = serializeCursor(cursor);
+    const resultCacheKey = this._buildChannelClipsCacheKey(slug, days, sortBy, serializedCursor);
 
-    const fetchPage = async (sortMode) => {
-      if (channelInfo.id != null) {
-        const v1Params = new URLSearchParams({
-          sort: sortMode === 'date' ? 'date' : 'views',
-          time: kickTime
-        });
-        if (serializedCursor) v1Params.set('cursor', serializedCursor);
-        const v1Query = v1Params.toString();
-        try {
-          const v1Payload = await this.webV1Get(
-            `/channels/${encodeURIComponent(channelInfo.id)}/clips?${v1Query}`,
-            `v1:ch-clips:${channelInfo.id}:${v1Query}`,
-            25000
-          );
-          const parsedV1 = extractClipsPayload(v1Payload);
-          if (parsedV1.authoritativeV1) {
-            return parsedV1;
-          }
-        } catch {
-          // fallback para endpoint legado v2
-        }
-      }
-
-      const v2Params = new URLSearchParams({
-        sort: sortMode === 'date' ? 'date' : 'view',
-        time: kickTime
-      });
-      if (serializedCursor) v2Params.set('cursor', serializedCursor);
-      const v2Query = v2Params.toString();
-      const v2Payload = await this.v2Get(
-        `/channels/${encodeURIComponent(channelInfo.slug)}/clips?${v2Query}`,
-        `v2:ch-clips:${channelInfo.slug}:${v2Query}`,
-        25000
-      );
-      return extractClipsPayload(v2Payload);
-    };
-
-    const requests =
-      sortBy === 'velocity' && !serializedCursor && !singlePage
-        ? [fetchPage('views'), fetchPage('date')]
-        : [fetchPage(sortBy === 'date' ? 'date' : 'views')];
-
-    const results = await Promise.all(requests);
-    const clipMap = new Map();
-    let nextCursor = null;
-
-    for (const resPage of results) {
-      if (!nextCursor && resPage?.nextCursor) {
-        nextCursor = resPage.nextCursor;
-      }
-      for (const rawClip of resPage?.clips || []) {
-        if (rawClip?.id && !clipMap.has(rawClip.id)) {
-          const normalized = normalizeKickClip(rawClip, channelInfo);
-          clipMap.set(rawClip.id, normalized);
-          if (normalized.video_url) {
-            this.cache.set(`norm-clip:${normalized.id}`, normalized, 15 * 60 * 1000);
-          }
-        }
-      }
+    const freshCached = this.cache.get(resultCacheKey);
+    if (freshCached !== undefined) {
+      return freshCached;
     }
 
-    const cutoffMs = Date.now() - days * 24 * 60 * 60 * 1000;
-    const filtered = Array.from(clipMap.values()).filter((clip) => {
-      if (!clip.created_at || days >= 30) return true;
-      const ts = new Date(clip.created_at).getTime();
-      return Number.isNaN(ts) || ts >= cutoffMs;
-    });
+    let channelInfo = null;
+    try {
+      return await this.cache.getOrCompute(resultCacheKey, this.clipsCacheTtlMs, async () => {
+        channelInfo = await this.getPublicChannel(slug);
+        if (!channelInfo) return null;
 
-    return {
-      streamer: {
-        display_name: channelInfo.name,
-        slug: channelInfo.slug,
-        profile_image_url: channelInfo.profile_picture
-      },
-      clips: sortClipsList(filtered, sortBy),
-      nextCursor
-    };
+        const fetchPage = async (sortMode) => {
+          if (channelInfo.id != null) {
+            const v1Params = new URLSearchParams({
+              sort: sortMode === 'date' ? 'date' : 'views',
+              time: kickTime
+            });
+            if (serializedCursor) v1Params.set('cursor', serializedCursor);
+            const v1Query = v1Params.toString();
+            try {
+              const v1Payload = await this.webV1Get(
+                `/channels/${encodeURIComponent(channelInfo.id)}/clips?${v1Query}`,
+                `v1:ch-clips:${channelInfo.id}:${v1Query}`,
+                this.clipsCacheTtlMs
+              );
+              const parsedV1 = extractClipsPayload(v1Payload);
+              if (parsedV1.authoritativeV1) {
+                return parsedV1;
+              }
+            } catch (v1Err) {
+              // Se a API v1 já retornou 429 após os retries com Retry-After/backoff, não martela o endpoint v2
+              if (v1Err instanceof HttpError && v1Err.status === 429) {
+                throw v1Err;
+              }
+              // demais erros (ex.: 404 em mocks legados) seguem para o fallback v2
+            }
+          }
+
+          const v2Params = new URLSearchParams({
+            sort: sortMode === 'date' ? 'date' : 'view',
+            time: kickTime
+          });
+          if (serializedCursor) v2Params.set('cursor', serializedCursor);
+          const v2Query = v2Params.toString();
+          const v2Payload = await this.v2Get(
+            `/channels/${encodeURIComponent(channelInfo.slug)}/clips?${v2Query}`,
+            `v2:ch-clips:${channelInfo.slug}:${v2Query}`,
+            this.clipsCacheTtlMs
+          );
+          return extractClipsPayload(v2Payload);
+        };
+
+        // 1 única chamada por página/canal (a ordenação por velocity/views_per_hour é calculada localmente)
+        const primarySort = sortBy === 'date' ? 'date' : 'views';
+        const resPage = await fetchPage(primarySort);
+        const clipMap = new Map();
+        const nextCursor = resPage?.nextCursor || null;
+
+        for (const rawClip of resPage?.clips || []) {
+          if (rawClip?.id && !clipMap.has(rawClip.id)) {
+            const normalized = normalizeKickClip(rawClip, channelInfo);
+            clipMap.set(rawClip.id, normalized);
+            if (normalized.video_url) {
+              this.cache.set(`norm-clip:${normalized.id}`, normalized, 15 * 60 * 1000);
+            }
+          }
+        }
+
+        const cutoffMs = Date.now() - days * 24 * 60 * 60 * 1000;
+        const filtered = Array.from(clipMap.values()).filter((clip) => {
+          if (!clip.created_at || days >= 30) return true;
+          const ts = new Date(clip.created_at).getTime();
+          return Number.isNaN(ts) || ts >= cutoffMs;
+        });
+
+        return {
+          streamer: {
+            display_name: channelInfo.name,
+            slug: channelInfo.slug,
+            profile_image_url: channelInfo.profile_picture
+          },
+          clips: sortClipsList(filtered, sortBy),
+          nextCursor
+        };
+      });
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 429 || err.status >= 500)) {
+        const staleResult = this.cache.getStale(resultCacheKey);
+        if (staleResult !== undefined) {
+          return staleResult;
+        }
+        if (isolateRateLimit || err.status === 429) {
+          const fallbackInfo = channelInfo || this.cache.getStale(`norm-channel:${slug}`);
+          return {
+            streamer: {
+              display_name: fallbackInfo?.name || slug,
+              slug: fallbackInfo?.slug || slug,
+              profile_image_url: fallbackInfo?.profile_picture || ''
+            },
+            clips: [],
+            nextCursor: null,
+            rateLimited: true
+          };
+        }
+      }
+      throw err;
+    }
   }
 
   /**
@@ -326,53 +483,80 @@ class KickUnofficialApi {
   async getGeneralClips({ days = 7, sortBy = 'velocity', cursor = null } = {}) {
     const kickTime = mapDaysToKickTime(days);
     const serializedCursor = serializeCursor(cursor);
+    const resultCacheKey = `general-clips-norm:${kickTime}:${sortBy}:${serializedCursor || 'first'}`;
 
-    let parsed = null;
-    const v1Params = new URLSearchParams({
-      sort: sortBy === 'date' ? 'date' : 'views',
-      time: kickTime
-    });
-    if (serializedCursor) v1Params.set('cursor', serializedCursor);
-    const v1Query = v1Params.toString();
+    const fresh = this.cache.get(resultCacheKey);
+    if (fresh !== undefined) return fresh;
 
     try {
-      const v1Payload = await this.webV1Get(`/clips?${v1Query}`, `v1:clips:${v1Query}`, 25000);
-      const candidate = extractClipsPayload(v1Payload);
-      if (candidate.authoritativeV1) {
-        parsed = candidate;
-      }
-    } catch {
-      // fallback para endpoint legado v2
-    }
+      return await this.cache.getOrCompute(resultCacheKey, KICK_GENERAL_CLIPS_TTL_MS, async () => {
+        let parsed = null;
+        const v1Params = new URLSearchParams({
+          sort: sortBy === 'date' ? 'date' : 'views',
+          time: kickTime
+        });
+        if (serializedCursor) v1Params.set('cursor', serializedCursor);
+        const v1Query = v1Params.toString();
 
-    if (!parsed) {
-      const v2Params = new URLSearchParams({
-        sort: sortBy === 'date' ? 'date' : 'view',
-        time: kickTime
+        try {
+          const v1Payload = await this.webV1Get(
+            `/clips?${v1Query}`,
+            `v1:clips:${v1Query}`,
+            KICK_GENERAL_CLIPS_TTL_MS
+          );
+          const candidate = extractClipsPayload(v1Payload);
+          if (candidate.authoritativeV1) {
+            parsed = candidate;
+          }
+        } catch (v1Err) {
+          if (v1Err instanceof HttpError && v1Err.status === 429) {
+            throw v1Err;
+          }
+        }
+
+        if (!parsed) {
+          const v2Params = new URLSearchParams({
+            sort: sortBy === 'date' ? 'date' : 'view',
+            time: kickTime
+          });
+          if (serializedCursor) v2Params.set('cursor', serializedCursor);
+          const v2Query = v2Params.toString();
+          const v2Payload = await this.v2Get(
+            `/clips?${v2Query}`,
+            `v2:clips:${v2Query}`,
+            KICK_GENERAL_CLIPS_TTL_MS
+          );
+          parsed = extractClipsPayload(v2Payload);
+        }
+
+        const seen = new Set();
+        const clips = [];
+        for (const rawClip of parsed.clips || []) {
+          if (rawClip?.id && !seen.has(rawClip.id)) {
+            seen.add(rawClip.id);
+            const normalized = normalizeKickClip(rawClip);
+            clips.push(normalized);
+            if (normalized.video_url) {
+              this.cache.set(`norm-clip:${normalized.id}`, normalized, 15 * 60 * 1000);
+            }
+          }
+        }
+
+        return {
+          clips: sortClipsList(clips, sortBy),
+          nextCursor: parsed.nextCursor || ''
+        };
       });
-      if (serializedCursor) v2Params.set('cursor', serializedCursor);
-      const v2Query = v2Params.toString();
-      const v2Payload = await this.v2Get(`/clips?${v2Query}`, `v2:clips:${v2Query}`, 25000);
-      parsed = extractClipsPayload(v2Payload);
-    }
-
-    const seen = new Set();
-    const clips = [];
-    for (const rawClip of parsed.clips || []) {
-      if (rawClip?.id && !seen.has(rawClip.id)) {
-        seen.add(rawClip.id);
-        const normalized = normalizeKickClip(rawClip);
-        clips.push(normalized);
-        if (normalized.video_url) {
-          this.cache.set(`norm-clip:${normalized.id}`, normalized, 15 * 60 * 1000);
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 429 || err.status >= 500)) {
+        const stale = this.cache.getStale(resultCacheKey);
+        if (stale !== undefined) return stale;
+        if (err.status === 429) {
+          return { clips: [], nextCursor: '', rateLimited: true };
         }
       }
+      throw err;
     }
-
-    return {
-      clips: sortClipsList(clips, sortBy),
-      nextCursor: parsed.nextCursor || ''
-    };
   }
 
   /**
@@ -567,17 +751,19 @@ class KickUnofficialApi {
 
       for (let page = 0; page < 10; page += 1) {
         const qs = cursor ? `?cursor=${encodeURIComponent(String(cursor))}` : '';
-        const payload = await fetchJsonWithRetry(
-          `${KICK_V2_BASE}/channels/followed${qs}`,
-          {
-            method: 'GET',
-            headers: {
-              Accept: 'application/json',
-              Authorization: `Bearer ${token}`,
-              Cookie: `session_token=${encodeURIComponent(token)}`
-            }
-          },
-          { fetchImpl: this.fetchImpl, maxRetries: 1 }
+        const payload = await this._scheduleRequest(() =>
+          fetchJsonWithRetry(
+            `${KICK_V2_BASE}/channels/followed${qs}`,
+            {
+              method: 'GET',
+              headers: {
+                ...KICK_BROWSER_HEADERS,
+                Authorization: `Bearer ${token}`,
+                Cookie: `session_token=${encodeURIComponent(token)}`
+              }
+            },
+            { fetchImpl: this.fetchImpl, maxRetries: 1, baseDelayMs: this.retryBaseDelayMs }
+          )
         );
 
         const parsed = this.parseFollowedChannelsPayload(payload);
