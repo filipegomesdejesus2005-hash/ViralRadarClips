@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { ChevronDown, Download, Play, Smartphone } from 'lucide-react';
+import { ChevronDown, Clock, Download, Play, Smartphone } from 'lucide-react';
 import { SiInstagram, SiTiktok, SiYoutube } from 'react-icons/si';
 import { cn } from '@/lib/utils';
 import { formatCompactNumber } from '@/lib/format';
@@ -18,9 +18,9 @@ interface ClipsGridProps {
   sortBy: SortMode;
   isChannelSearch: boolean;
   downloadingIds: Record<string, boolean>;
-  onWatch: (clipId: string, platform: Platform) => void;
+  onWatch: (clipId: string, platform: Platform, videoUrl?: string) => void;
   onDownload: (clip: ClipItem) => void;
-  onOpenEditor: (clipId: string, platform: Platform) => void;
+  onOpenEditor: (clipId: string, platform: Platform, videoUrl?: string) => void;
   onSendToTikTok?: (clip: ClipItem) => void;
   onSendToInstagram?: (clip: ClipItem) => void;
   onSendToYouTube?: (clip: ClipItem) => void;
@@ -34,6 +34,23 @@ function formatClipDuration(seconds: number): string {
   const mins = Math.floor(total / 60);
   const secs = total % 60;
   return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+function formatClipCreatedAt(iso?: string | null): { shortBadge: string; fullLabel: string } {
+  if (!iso) return { shortBadge: '', fullLabel: '' };
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return { shortBadge: '', fullLabel: '' };
+  const dayMonth = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  const fullDate = d.toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  });
+  const hhmm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return {
+    shortBadge: `${dayMonth} · ${hhmm}`,
+    fullLabel: `${fullDate} às ${hhmm}`
+  };
 }
 
 const SECONDARY_BTN =
@@ -89,19 +106,14 @@ export function ClipsGrid({
           {clips.map((clip) => {
             const accent = PLATFORM_ACCENT[clip.platform];
             const isDownloading = Boolean(downloadingIds[clip.id]);
-            const dateLabel = clip.created_at
-              ? new Date(clip.created_at).toLocaleDateString('pt-BR', {
-                  day: '2-digit',
-                  month: '2-digit'
-                })
-              : '';
+            const createdInfo = formatClipCreatedAt(clip.created_at);
 
             return (
               <article key={`${clip.platform}:${clip.id}`} className="group flex min-w-0 flex-col">
                 <PlatformHoverFrame platform={clip.platform}>
                   <button
                     type="button"
-                    onClick={() => onWatch(clip.id, clip.platform)}
+                    onClick={() => onWatch(clip.id, clip.platform, clip.video_url)}
                     aria-label={`Assistir clipe: ${clip.title}`}
                     className="relative block aspect-video w-full overflow-hidden rounded-md bg-black text-left cursor-pointer"
                   >
@@ -123,13 +135,16 @@ export function ClipsGrid({
                       ⚡ {formatCompactNumber(clip.views_per_hour)}/h
                     </span>
 
-                    {/* Visualizações e data (base) */}
-                    <span className="absolute bottom-2 left-2 rounded-[4px] bg-black/70 px-1.5 py-[1px] text-[12px] font-semibold tabular-nums text-white">
+                    {/* Visualizações e data + hora (base) */}
+                    <span className="absolute bottom-2 left-2 rounded-[4px] bg-black/75 px-1.5 py-[1px] text-[12px] font-semibold tabular-nums text-white">
                       {formatCompactNumber(clip.view_count)} visualizações
                     </span>
-                    {dateLabel && (
-                      <span className="absolute right-2 bottom-2 rounded-[4px] bg-black/70 px-1.5 py-[1px] text-[12px] font-semibold tabular-nums text-white">
-                        {dateLabel}
+                    {createdInfo.shortBadge && (
+                      <span
+                        title={`Criado em ${createdInfo.fullLabel}`}
+                        className="absolute right-2 bottom-2 rounded-[4px] bg-black/75 px-1.5 py-[1px] font-mono text-[11px] font-semibold tabular-nums text-white"
+                      >
+                        {createdInfo.shortBadge}
                       </span>
                     )}
 
@@ -180,6 +195,12 @@ export function ClipsGrid({
                       Clipado por <span className="text-[#adadb8]">{clip.creator_name}</span>
                       {clip.category?.name ? ` · ${clip.category.name}` : ''}
                     </p>
+                    {createdInfo.fullLabel && (
+                      <p className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-[#adadb8]">
+                        <Clock className="h-3 w-3 shrink-0 text-[#bf94ff]" />
+                        <span>{createdInfo.fullLabel}</span>
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -187,7 +208,7 @@ export function ClipsGrid({
                 <div className="mt-3 grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
-                    onClick={() => onWatch(clip.id, clip.platform)}
+                    onClick={() => onWatch(clip.id, clip.platform, clip.video_url)}
                     className={SECONDARY_BTN}
                   >
                     <Play className="h-3 w-3 fill-current" />
@@ -204,7 +225,7 @@ export function ClipsGrid({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onOpenEditor(clip.id, clip.platform)}
+                    onClick={() => onOpenEditor(clip.id, clip.platform, clip.video_url)}
                     title="Abrir no Editor Vertical 9:16"
                     className="inline-flex h-[30px] items-center justify-center gap-1.5 rounded-md bg-[#9146ff] text-[12px] font-bold text-white transition hover:bg-[#772ce8] cursor-pointer"
                   >

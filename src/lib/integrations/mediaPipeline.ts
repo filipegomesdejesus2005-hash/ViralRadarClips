@@ -250,7 +250,28 @@ export async function applyCustomVerticalCropToFile(
     : 1;
   const hasCustomVolume = Math.abs(clampedVol - 1) > 0.005;
 
-  const inputArgs = overlayPath ? ['-i', filePath, '-i', overlayPath] : ['-i', filePath];
+  const rawTrimStart =
+    cropConfig.trimStartSec !== undefined ? Number(cropConfig.trimStartSec) : 0;
+  const trimStart =
+    Number.isFinite(rawTrimStart) && rawTrimStart > 0.05
+      ? Math.round(rawTrimStart * 1000) / 1000
+      : 0;
+
+  const rawTrimEnd =
+    cropConfig.trimEndSec !== undefined ? Number(cropConfig.trimEndSec) : Number.NaN;
+  const trimDuration =
+    Number.isFinite(rawTrimEnd) && rawTrimEnd > trimStart + 0.5
+      ? Math.round((rawTrimEnd - trimStart) * 1000) / 1000
+      : null;
+
+  const videoInputArgs = [
+    ...(trimStart > 0 ? ['-ss', String(trimStart)] : []),
+    ...(trimDuration !== null ? ['-t', String(trimDuration)] : []),
+    '-i',
+    filePath
+  ];
+  const inputArgs = overlayPath ? [...videoInputArgs, '-i', overlayPath] : videoInputArgs;
+  const outputTrimArgs = trimDuration !== null ? ['-t', String(trimDuration)] : [];
   const audioFilterArgs = hasCustomVolume ? ['-af', `volume=${clampedVol}`] : [];
 
   try {
@@ -264,6 +285,7 @@ export async function applyCustomVerticalCropToFile(
       '-map',
       '0:a?',
       ...audioFilterArgs,
+      ...outputTrimArgs,
       '-r',
       '30',
       '-g',

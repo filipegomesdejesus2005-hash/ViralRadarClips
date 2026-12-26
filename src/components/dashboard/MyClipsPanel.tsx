@@ -52,7 +52,7 @@ interface MyClipsApiResponse {
 
 interface MyClipsPanelProps {
   downloadingIds: Record<string, boolean>;
-  onWatch: (clipId: string, platform: Platform) => void;
+  onWatch: (clipId: string, platform: Platform, videoUrl?: string) => void;
   onDownload: (clip: ClipItem) => void;
   onOpenEditor: (clip: ClipItem) => void;
   onSendToTikTok?: (clip: ClipItem) => void;
@@ -537,7 +537,7 @@ export function MyClipsPanel({
                 <PlatformHoverFrame platform={clip.platform}>
                   <button
                     type="button"
-                    onClick={() => onWatch(clip.id, clip.platform)}
+                    onClick={() => onWatch(clip.id, clip.platform, clip.video_url)}
                     aria-label={`Assistir seu clipe: ${clip.title}`}
                     className="relative block aspect-video w-full overflow-hidden rounded-md bg-black text-left cursor-pointer"
                   >
@@ -662,7 +662,7 @@ export function MyClipsPanel({
                 <div className="mt-2.5 grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
-                    onClick={() => onWatch(clip.id, clip.platform)}
+                    onClick={() => onWatch(clip.id, clip.platform, clip.video_url)}
                     className={SECONDARY_BTN}
                   >
                     <Play className="h-3 w-3 fill-current" />

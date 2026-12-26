@@ -64,6 +64,11 @@ function normalizeKickClip(clip, fallbackChannel = {}) {
   const channelSlug = clip?.channel?.slug || fallbackChannel.slug || '';
   const channelName = clip?.channel?.username || fallbackChannel.name || channelSlug;
   const channelAvatar = clip?.channel?.profile_picture || fallbackChannel.profile_picture || '';
+  const thumbUrl = clip?.thumbnail_url || '';
+  let resolvedVideoUrl = clip?.playback_url || clip?.clip_url || clip?.video_url || '';
+  if (!resolvedVideoUrl && thumbUrl.includes('clips.kick.com/clips/') && thumbUrl.includes('/thumbnail.')) {
+    resolvedVideoUrl = thumbUrl.replace(/\/thumbnail\.[a-z0-9]+(\?.*)?$/i, '/master.m3u8');
+  }
 
   return {
     id: clip.id,
@@ -73,7 +78,7 @@ function normalizeKickClip(clip, fallbackChannel = {}) {
       ? `https://kick.com/${channelSlug}/clips/${clip.id}`
       : `https://kick.com/clips/${clip.id}`,
     channel_url: channelSlug ? `https://kick.com/${channelSlug}` : 'https://kick.com',
-    video_url: clip.playback_url || clip.clip_url || clip.video_url || '',
+    video_url: resolvedVideoUrl,
     broadcaster_name: channelName,
     broadcaster_slug: channelSlug,
     broadcaster_avatar: channelAvatar,
@@ -288,7 +293,11 @@ class KickUnofficialApi {
       }
       for (const rawClip of resPage?.clips || []) {
         if (rawClip?.id && !clipMap.has(rawClip.id)) {
-          clipMap.set(rawClip.id, normalizeKickClip(rawClip, channelInfo));
+          const normalized = normalizeKickClip(rawClip, channelInfo);
+          clipMap.set(rawClip.id, normalized);
+          if (normalized.video_url) {
+            this.cache.set(`norm-clip:${normalized.id}`, normalized, 15 * 60 * 1000);
+          }
         }
       }
     }
@@ -352,7 +361,11 @@ class KickUnofficialApi {
     for (const rawClip of parsed.clips || []) {
       if (rawClip?.id && !seen.has(rawClip.id)) {
         seen.add(rawClip.id);
-        clips.push(normalizeKickClip(rawClip));
+        const normalized = normalizeKickClip(rawClip);
+        clips.push(normalized);
+        if (normalized.video_url) {
+          this.cache.set(`norm-clip:${normalized.id}`, normalized, 15 * 60 * 1000);
+        }
       }
     }
 
@@ -363,10 +376,15 @@ class KickUnofficialApi {
   }
 
   /**
-   * Busca detalhes de um clipe via web.kick.com/api/v1/clips/{clip_id} (com fallback v2).
+   * Busca detalhes de um clipe via cache aquecido ou web.kick.com/api/v1/clips/{clip_id} (com fallback v2).
    */
   async getClipDetail(clipId) {
     if (!clipId) return null;
+
+    const warmCached = this.cache.get(`norm-clip:${clipId}`);
+    if (warmCached?.id && warmCached?.video_url) {
+      return warmCached;
+    }
 
     try {
       const v1Payload = await this.webV1Get(
@@ -379,11 +397,28 @@ class KickUnofficialApi {
         (!Array.isArray(v1Payload?.data) && v1Payload?.data?.id ? v1Payload.data : null) ||
         v1Payload?.clip;
       if (rawV1?.id) {
-        return normalizeKickClip(rawV1);
+        const normalized = normalizeKickClip(rawV1);
+        if (normalized.video_url) {
+          this.cache.set(`norm-clip:${normalized.id}`, normalized, 15 * 60 * 1000);
+        }
+        return normalized;
       }
     } catch (err) {
-      if (!(err instanceof HttpError && err.status === 404)) {
-        // continua para tentar o fallback legado v2
+      if (err instanceof HttpError && err.status === 429) {
+        // Em caso de rate-limit/WAF 429 na v1, aguarda brevemente e tenta v1 mais uma vez sem martelar o endpoint v2 legado
+        await new Promise((resolve) => setTimeout(resolve, 650));
+        const retryPayload = await this.webV1Get(`/clips/${encodeURIComponent(clipId)}`, null, 0);
+        const rawRetry =
+          retryPayload?.data?.clip ||
+          (!Array.isArray(retryPayload?.data) && retryPayload?.data?.id ? retryPayload.data : null) ||
+          retryPayload?.clip;
+        if (rawRetry?.id) {
+          const normalized = normalizeKickClip(rawRetry);
+          if (normalized.video_url) {
+            this.cache.set(`norm-clip:${normalized.id}`, normalized, 15 * 60 * 1000);
+          }
+          return normalized;
+        }
       }
     }
 

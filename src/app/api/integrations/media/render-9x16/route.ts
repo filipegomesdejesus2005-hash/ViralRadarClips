@@ -39,6 +39,7 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as {
       clipId?: string;
       platform?: string;
+      mediaUrl?: string;
       cropConfig?: VerticalCropConfig;
     };
 
@@ -51,7 +52,11 @@ export async function POST(req: NextRequest) {
     }
 
     const platform = body.platform === 'kick' ? 'kick' : 'twitch';
-    const sourceUrl = `${baseUrl}/api/download-mp4/${encodeURIComponent(clipId)}?platform=${platform}`;
+    const mediaParam =
+      platform === 'kick' && body.mediaUrl?.trim()
+        ? `&media_url=${encodeURIComponent(body.mediaUrl.trim())}`
+        : '';
+    const sourceUrl = `${baseUrl}/api/download-mp4/${encodeURIComponent(clipId)}?platform=${platform}${mediaParam}`;
 
     const staged = await stageVideoFromUrl({
       userId: user?.userId || 'render-download',

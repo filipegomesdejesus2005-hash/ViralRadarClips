@@ -12,6 +12,8 @@ import {
   Pause,
   Play,
   Plus,
+  RotateCcw,
+  Scissors,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -61,6 +63,7 @@ interface VerticalEditorModalProps {
   clipId: string | null;
   platform: Platform;
   clipTitle?: string;
+  clipVideoUrl?: string;
   socialProviders?: ProviderConfigStatus[];
   onOpenIntegrations?: () => void;
   onRefreshIntegrations?: () => void;
@@ -136,6 +139,14 @@ function formatClock(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function formatPreciseClock(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '00:00.0';
+  const mins = Math.floor(sec / 60);
+  const secs = Math.floor(sec % 60);
+  const tenths = Math.floor((sec - Math.floor(sec)) * 10);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
 function makeTextId(): string {
   return `txt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -144,6 +155,7 @@ export function VerticalEditorModal({
   clipId,
   platform,
   clipTitle = '',
+  clipVideoUrl,
   socialProviders = [],
   onOpenIntegrations,
   onRefreshIntegrations,
@@ -155,6 +167,7 @@ export function VerticalEditorModal({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const trimTrackRef = useRef<HTMLDivElement | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const faceDetectorRef = useRef<InstanceType<NonNullable<Window['FaceDetection']>> | null>(null);
   const isSeekingRef = useRef(false);
@@ -164,6 +177,10 @@ export function VerticalEditorModal({
   const [camRect, setCamRect] = useState<CropRect>({ x: 0.03, y: 0.05, w: 0.26, h: 0.3 });
   const [gameRect, setGameRect] = useState<CropRect>({ x: 0.26, y: 0.0, w: 0.48, h: 1.0 });
   const [layoutMode, setLayoutMode] = useState<'split' | 'full'>('split');
+
+  // Corte de duração do clipe (Início e Fim em segundos)
+  const [trimStart, setTrimStart] = useState<number>(0);
+  const [trimEnd, setTrimEnd] = useState<number>(0);
 
   // Controle de Áudio do Clipe (0.0 a 1.0)
   const [clipVolume, setClipVolume] = useState<number>(1);
@@ -213,6 +230,9 @@ export function VerticalEditorModal({
   const snapGuidesRef = useRef(snapGuides);
   const clipVolumeRef = useRef(clipVolume);
   const isMutedRef = useRef(isMuted);
+  const trimStartRef = useRef(trimStart);
+  const trimEndRef = useRef(trimEnd);
+  const durationRef = useRef(duration);
 
   useEffect(() => {
     camRectRef.current = camRect;
@@ -245,6 +265,15 @@ export function VerticalEditorModal({
     clipVolumeRef.current = clipVolume;
     isMutedRef.current = isMuted;
   }, [clipVolume, isMuted]);
+  useEffect(() => {
+    trimStartRef.current = trimStart;
+  }, [trimStart]);
+  useEffect(() => {
+    trimEndRef.current = trimEnd;
+  }, [trimEnd]);
+  useEffect(() => {
+    durationRef.current = duration;
+  }, [duration]);
 
   // Carrega volume preferido da sessão e logo padrão salva do canal
   useEffect(() => {
@@ -461,6 +490,11 @@ export function VerticalEditorModal({
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
+    durationRef.current = 0;
+    setTrimStart(0);
+    setTrimEnd(0);
+    trimStartRef.current = 0;
+    trimEndRef.current = 0;
     setBrowserAutoplayMuted(false);
     setLoadingMsg(
       platform === 'kick'
@@ -483,6 +517,16 @@ export function VerticalEditorModal({
 
     let autoDetected = false;
 
+    const syncInitialDuration = (rawDur: number) => {
+      if (!Number.isFinite(rawDur) || rawDur <= 0) return;
+      durationRef.current = rawDur;
+      setDuration(rawDur);
+      if (trimEndRef.current <= 0 || trimEndRef.current > rawDur) {
+        trimEndRef.current = rawDur;
+        setTrimEnd(rawDur);
+      }
+    };
+
     const loop = () => {
       if (video && !video.paused && !video.ended) {
         renderVerticalFrame();
@@ -491,18 +535,44 @@ export function VerticalEditorModal({
     };
 
     const onTimeUpdate = () => {
+      const cur = video.currentTime || 0;
+      const tStart = trimStartRef.current;
+      const tEnd = trimEndRef.current;
+
+      if (!isSeekingRef.current && tEnd > tStart + 0.2) {
+        if (cur >= tEnd - 0.04) {
+          video.currentTime = tStart;
+          setCurrentTime(tStart);
+          renderVerticalFrame();
+          return;
+        }
+        if (cur < tStart - 0.25) {
+          video.currentTime = tStart;
+          setCurrentTime(tStart);
+          renderVerticalFrame();
+          return;
+        }
+      }
+
       if (!isSeekingRef.current) {
-        setCurrentTime(video.currentTime || 0);
+        setCurrentTime(cur);
       }
     };
     const onLoadedMetadata = () => {
-      setDuration(video.duration || 0);
+      syncInitialDuration(video.duration || 0);
+    };
+    const onEnded = () => {
+      const restartAt = trimStartRef.current || 0;
+      video.currentTime = restartAt;
+      setCurrentTime(restartAt);
+      video.play().catch(() => {});
     };
     const onPlay = () => setIsPlaying(true);
     const onPause = () => setIsPlaying(false);
 
     video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('loadedmetadata', onLoadedMetadata);
+    video.addEventListener('ended', onEnded);
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
 
@@ -512,7 +582,7 @@ export function VerticalEditorModal({
 
     video.oncanplay = () => {
       setIsVideoReady(true);
-      setDuration(video.duration || 0);
+      syncInitialDuration(video.duration || 0);
       const targetVol = Math.max(0, Math.min(1, clipVolumeRef.current));
       const wantMuted = isMutedRef.current || targetVol <= 0;
       video.volume = targetVol;
@@ -536,20 +606,25 @@ export function VerticalEditorModal({
       }
     };
 
-    video.src = `/api/stream-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}`;
+    const mediaQuery =
+      platform === 'kick' && clipVideoUrl
+        ? `&media_url=${encodeURIComponent(clipVideoUrl)}`
+        : '';
+    video.src = `/api/stream-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}${mediaQuery}`;
     video.load();
 
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('loadedmetadata', onLoadedMetadata);
+      video.removeEventListener('ended', onEnded);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
       video.pause();
       video.removeAttribute('src');
       video.load();
     };
-  }, [clipId, platform, renderVerticalFrame, detectWebcamAutomatically]);
+  }, [clipId, platform, clipVideoUrl, renderVerticalFrame, detectWebcamAutomatically]);
 
   useEffect(() => {
     if (!clipId) return;
@@ -577,6 +652,118 @@ export function VerticalEditorModal({
     renderVerticalFrame
   ]);
 
+  function getMinTrimSpan(totalDur: number): number {
+    if (!Number.isFinite(totalDur) || totalDur <= 0) return 1;
+    return Math.min(3, Math.max(0.5, totalDur));
+  }
+
+  function applyTrimStart(nextRaw: number, seekVideo = true) {
+    const totalDur = durationRef.current;
+    if (totalDur <= 0) return;
+    const minSpan = getMinTrimSpan(totalDur);
+    const curEnd = trimEndRef.current > 0 ? trimEndRef.current : totalDur;
+    const clamped = Math.max(
+      0,
+      Math.min(Math.max(0, curEnd - minSpan), Math.round(nextRaw * 10) / 10)
+    );
+    trimStartRef.current = clamped;
+    setTrimStart(clamped);
+
+    const video = videoRef.current;
+    if (video && (seekVideo || video.currentTime < clamped)) {
+      video.currentTime = clamped;
+      setCurrentTime(clamped);
+      renderVerticalFrame();
+    }
+  }
+
+  function applyTrimEnd(nextRaw: number, seekVideo = true) {
+    const totalDur = durationRef.current;
+    if (totalDur <= 0) return;
+    const minSpan = getMinTrimSpan(totalDur);
+    const curStart = trimStartRef.current;
+    const clamped = Math.min(
+      totalDur,
+      Math.max(Math.min(totalDur, curStart + minSpan), Math.round(nextRaw * 10) / 10)
+    );
+    trimEndRef.current = clamped;
+    setTrimEnd(clamped);
+
+    const video = videoRef.current;
+    if (video && (seekVideo || video.currentTime > clamped)) {
+      const previewPos = seekVideo ? Math.max(curStart, clamped - 0.08) : clamped;
+      video.currentTime = previewPos;
+      setCurrentTime(previewPos);
+      renderVerticalFrame();
+    }
+  }
+
+  function resetTrimRange() {
+    const totalDur = durationRef.current;
+    trimStartRef.current = 0;
+    trimEndRef.current = totalDur;
+    setTrimStart(0);
+    setTrimEnd(totalDur);
+  }
+
+  function startTrimHandleDrag(
+    e: React.PointerEvent<HTMLButtonElement>,
+    which: 'start' | 'end'
+  ) {
+    e.stopPropagation();
+    e.preventDefault();
+    const track = trimTrackRef.current;
+    if (!track || durationRef.current <= 0) return;
+
+    isSeekingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    const updateFromClientX = (clientX: number) => {
+      const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const targetSec = ratio * durationRef.current;
+      if (which === 'start') {
+        applyTrimStart(targetSec, true);
+      } else {
+        applyTrimEnd(targetSec, true);
+      }
+    };
+
+    const onPointerMove = (moveEvt: PointerEvent) => {
+      updateFromClientX(moveEvt.clientX);
+    };
+
+    const onPointerUp = () => {
+      isSeekingRef.current = false;
+      if (which === 'end' && videoRef.current && !videoRef.current.paused) {
+        videoRef.current.currentTime = trimStartRef.current;
+      }
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+  }
+
+  function handleTrimTrackClick(e: React.MouseEvent<HTMLDivElement>) {
+    const track = trimTrackRef.current;
+    const video = videoRef.current;
+    if (!track || !video || duration <= 0) return;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const rawTarget = ratio * duration;
+    const activeEnd = trimEnd > 0 ? trimEnd : duration;
+    const clampedTarget = Math.max(trimStart, Math.min(activeEnd, rawTarget));
+    video.currentTime = clampedTarget;
+    setCurrentTime(clampedTarget);
+    renderVerticalFrame();
+  }
+
   function togglePlayPause() {
     const video = videoRef.current;
     if (!video) return;
@@ -585,6 +772,12 @@ export function VerticalEditorModal({
       video.muted = false;
     }
     if (video.paused) {
+      const tStart = trimStartRef.current;
+      const tEnd = trimEndRef.current;
+      if (video.currentTime < tStart || (tEnd > tStart && video.currentTime >= tEnd - 0.06)) {
+        video.currentTime = tStart;
+        setCurrentTime(tStart);
+      }
       video.play().catch(() => {});
     } else {
       video.pause();
@@ -897,11 +1090,24 @@ export function VerticalEditorModal({
       logoImageElRef.current
     );
     const effectiveVolume = isMutedRef.current ? 0 : clipVolumeRef.current;
+    const totalDur = durationRef.current;
+    const tStart = trimStartRef.current;
+    const tEnd = trimEndRef.current;
+
+    const hasCustomStart = Number.isFinite(tStart) && tStart > 0.05;
+    const hasCustomEnd =
+      totalDur > 0 && Number.isFinite(tEnd) && tEnd > 0 && tEnd < totalDur - 0.05;
 
     return {
       layoutMode: layoutModeRef.current,
       camRect: camRectRef.current,
       gameRect: gameRectRef.current,
+      ...(hasCustomStart ? { trimStartSec: Math.round(tStart * 100) / 100 } : {}),
+      ...(hasCustomEnd
+        ? { trimEndSec: Math.round((hasCustomEnd ? tEnd : totalDur) * 100) / 100 }
+        : hasCustomStart && totalDur > 0
+          ? { trimEndSec: Math.round(totalDur * 100) / 100 }
+          : {}),
       clipVolume: Math.round(effectiveVolume * 100) / 100,
       overlayPngDataUrl
     };
@@ -930,7 +1136,7 @@ export function VerticalEditorModal({
   async function handleExport() {
     if (!clipId || isExporting) return;
     setIsExporting(true);
-    setExportStatus('⚡ Renderizando MP4 9:16 com seus textos, logo e áudio no servidor...');
+    setExportStatus('⚡ Renderizando MP4 9:16 com o trecho selecionado, textos, logo e áudio...');
 
     try {
       const finalCropConfig = buildFinalCropConfig();
@@ -940,6 +1146,7 @@ export function VerticalEditorModal({
         body: JSON.stringify({
           clipId,
           platform,
+          mediaUrl: clipVideoUrl,
           cropConfig: finalCropConfig
         })
       });
@@ -982,6 +1189,20 @@ export function VerticalEditorModal({
 
   if (!clipId) return null;
 
+  const mediaQueryParam =
+    platform === 'kick' && clipVideoUrl ? `&media_url=${encodeURIComponent(clipVideoUrl)}` : '';
+  const effectiveTrimEnd = trimEnd > 0 ? Math.min(duration || trimEnd, trimEnd) : duration;
+  const selectedDuration =
+    duration > 0 && effectiveTrimEnd > trimStart
+      ? Math.round((effectiveTrimEnd - trimStart) * 10) / 10
+      : duration || 0;
+  const isTrimmed =
+    duration > 0 &&
+    (trimStart > 0.08 || (effectiveTrimEnd > 0 && effectiveTrimEnd < duration - 0.08));
+  const trimStartPct = duration > 0 ? Math.min(100, Math.max(0, (trimStart / duration) * 100)) : 0;
+  const trimEndPct =
+    duration > 0 ? Math.min(100, Math.max(trimStartPct, (effectiveTrimEnd / duration) * 100)) : 100;
+
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const activeText =
     selectedTarget?.kind === 'text'
@@ -1006,7 +1227,7 @@ export function VerticalEditorModal({
               📱 Estúdio Vertical 9:16 Pro
             </h3>
             <p className="text-xs text-zinc-400">
-              Enquadramento IA · Textos Virais · Marca d&apos;Água do Canal · Controle de Áudio
+              Corte de Trecho · Enquadramento IA · Textos Virais · Marca d&apos;Água · Controle de Áudio
             </p>
           </div>
           <button
@@ -1039,7 +1260,6 @@ export function VerticalEditorModal({
                 ref={videoRef}
                 crossOrigin="anonymous"
                 playsInline
-                loop
                 className="h-full w-full object-fill"
               />
 
@@ -1090,7 +1310,7 @@ export function VerticalEditorModal({
               </div>
             </div>
 
-            {/* Barra de Timeline + Controle de Volume do Clipe */}
+            {/* Barra de Timeline + Corte de Trecho (Início/Fim) + Controle de Volume */}
             <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#09090b] p-3">
               {/* Linha 1: Play/Pause + Scrubber + Relógio */}
               <div className="flex items-center gap-3">
@@ -1125,6 +1345,120 @@ export function VerticalEditorModal({
                 <span className="min-w-[92px] text-right font-mono text-xs tabular-nums text-zinc-400">
                   {formatClock(currentTime)} / {formatClock(duration)}
                 </span>
+              </div>
+
+              {/* Linha 2: Cortar Duração do Clipe (Selecionar Início e Fim para Baixar / Postar) */}
+              <div className="space-y-2 border-t border-white/[0.06] pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <Scissors className="h-3.5 w-3.5 text-[#53fc18]" />
+                    <span className="font-bold text-zinc-200">Cortar Trecho:</span>
+                    <span
+                      className={cn(
+                        'rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums',
+                        isTrimmed
+                          ? 'border border-[#53fc18]/40 bg-[#53fc18]/12 text-[#53fc18]'
+                          : 'bg-zinc-900 text-zinc-400'
+                      )}
+                    >
+                      {formatPreciseClock(trimStart)} → {formatPreciseClock(effectiveTrimEnd)} (
+                      {selectedDuration.toFixed(1)}s)
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={!isVideoReady}
+                      onClick={() => applyTrimStart(currentTime, false)}
+                      title="Define o início do corte exatamente no ponto atual do vídeo"
+                      className="rounded-md border border-white/10 bg-zinc-900 px-2 py-1 font-mono text-[10px] font-bold text-zinc-200 hover:border-[#53fc18]/60 hover:text-[#53fc18] disabled:opacity-45 transition cursor-pointer"
+                    >
+                      [ Início aqui
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!isVideoReady}
+                      onClick={() => applyTrimEnd(currentTime, false)}
+                      title="Define o fim do corte exatamente no ponto atual do vídeo"
+                      className="rounded-md border border-white/10 bg-zinc-900 px-2 py-1 font-mono text-[10px] font-bold text-zinc-200 hover:border-[#53fc18]/60 hover:text-[#53fc18] disabled:opacity-45 transition cursor-pointer"
+                    >
+                      Fim aqui ]
+                    </button>
+                    {isTrimmed && (
+                      <button
+                        type="button"
+                        onClick={resetTrimRange}
+                        title="Restaurar duração completa do clipe"
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/12 px-2 py-1 text-[10px] font-bold text-amber-300 hover:bg-amber-500/20 transition cursor-pointer"
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" />
+                        Clipe Inteiro
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Trilha Visual Interativa com Alças de Início e Fim */}
+                <div
+                  ref={trimTrackRef}
+                  onClick={handleTrimTrackClick}
+                  className={cn(
+                    'relative h-8 w-full select-none rounded-lg border border-white/10 bg-[#141419] px-0 overflow-visible',
+                    isVideoReady ? 'cursor-pointer' : 'opacity-50 pointer-events-none'
+                  )}
+                >
+                  {/* Áreas descartadas (esquerda e direita) */}
+                  <div
+                    style={{ width: `${trimStartPct}%` }}
+                    className="pointer-events-none absolute inset-y-0 left-0 rounded-l-lg bg-black/75"
+                  />
+                  <div
+                    style={{ left: `${trimEndPct}%`, width: `${Math.max(0, 100 - trimEndPct)}%` }}
+                    className="pointer-events-none absolute inset-y-0 rounded-r-lg bg-black/75"
+                  />
+
+                  {/* Faixa selecionada ativa */}
+                  <div
+                    style={{
+                      left: `${trimStartPct}%`,
+                      width: `${Math.max(1, trimEndPct - trimStartPct)}%`
+                    }}
+                    className="pointer-events-none absolute inset-y-0 border-y-2 border-[#53fc18] bg-gradient-to-r from-[#9146ff]/30 via-[#9146ff]/20 to-[#53fc18]/25"
+                  />
+
+                  {/* Agulha de reprodução atual */}
+                  <div
+                    style={{ left: `${progressPct}%` }}
+                    className="pointer-events-none absolute -top-0.5 -bottom-0.5 z-10 w-0.5 -translate-x-1/2 bg-white shadow-[0_0_6px_#fff]"
+                  />
+
+                  {/* Alça Esquerda (INÍCIO) */}
+                  <button
+                    type="button"
+                    aria-label="Arrastar início do corte"
+                    title={`Início: ${formatPreciseClock(trimStart)}`}
+                    onPointerDown={(e) => startTrimHandleDrag(e, 'start')}
+                    onClick={(e) => e.stopPropagation()}
+                    style={{ left: `${trimStartPct}%` }}
+                    className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 items-center justify-center rounded-md bg-[#53fc18] text-black shadow-[0_0_10px_rgba(83,252,24,0.45)] cursor-ew-resize touch-none"
+                  >
+                    <span className="h-3.5 w-0.5 rounded-full bg-black/80" />
+                  </button>
+
+                  {/* Alça Direita (FIM) */}
+                  <button
+                    type="button"
+                    aria-label="Arrastar fim do corte"
+                    title={`Fim: ${formatPreciseClock(effectiveTrimEnd)}`}
+                    onPointerDown={(e) => startTrimHandleDrag(e, 'end')}
+                    onClick={(e) => e.stopPropagation()}
+                    style={{ left: `${trimEndPct}%` }}
+                    className="absolute inset-y-0 z-20 flex w-3.5 -translate-x-1/2 items-center justify-center rounded-md bg-[#53fc18] text-black shadow-[0_0_10px_rgba(83,252,24,0.45)] cursor-ew-resize touch-none"
+                  >
+                    <span className="h-3.5 w-0.5 rounded-full bg-black/80" />
+                  </button>
+                </div>
               </div>
 
               {/* Linha 2: Controle de Volume do Áudio do Clipe (Tempo Real + Exportação MP4) */}
@@ -1917,6 +2251,16 @@ export function VerticalEditorModal({
             </div>
 
             <div className="mt-4 flex w-full max-w-[278px] flex-col gap-2">
+              {isTrimmed && (
+                <div className="flex items-center justify-center gap-1.5 rounded-lg border border-[#53fc18]/35 bg-[#53fc18]/10 px-2.5 py-1.5 text-center font-mono text-[11px] font-semibold text-[#53fc18]">
+                  <Scissors className="h-3 w-3 shrink-0" />
+                  <span>
+                    Trecho selecionado: {formatPreciseClock(trimStart)} até{' '}
+                    {formatPreciseClock(effectiveTrimEnd)} ({selectedDuration.toFixed(1)}s)
+                  </span>
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={isExporting || !isVideoReady}
@@ -1924,40 +2268,50 @@ export function VerticalEditorModal({
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#00e676] to-[#00b248] py-3 text-sm font-extrabold text-[#031a0b] shadow-[0_8px_25px_rgba(0,230,118,0.3)] hover:brightness-105 transition disabled:opacity-50 cursor-pointer"
               >
                 <Download className="h-4 w-4" />
-                {isExporting ? 'Renderizando MP4 9:16...' : 'Renderizar e Baixar 9:16'}
+                {isExporting
+                  ? 'Renderizando MP4 9:16...'
+                  : isTrimmed
+                    ? `Baixar Trecho 9:16 (${selectedDuration.toFixed(1)}s)`
+                    : 'Renderizar e Baixar 9:16'}
               </button>
 
               <button
                 type="button"
                 disabled={isExporting || !isVideoReady}
                 onClick={() => prepareAndOpenPublish('tiktok')}
-                title="Renderiza o 9:16 com textos, logo e áudio ajustado e abre publicação no TikTok"
+                title="Renderiza o 9:16 com o trecho selecionado, textos, logo e áudio ajustado e abre publicação no TikTok"
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#ff0050] to-[#00f2ea] py-2.5 text-xs font-bold text-zinc-950 shadow-[0_6px_20px_rgba(0,242,234,0.22)] hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
               >
                 <SiTiktok className="h-3.5 w-3.5" />
-                Publicar no TikTok
+                {isTrimmed
+                  ? `Publicar Trecho (${selectedDuration.toFixed(1)}s) no TikTok`
+                  : 'Publicar no TikTok'}
               </button>
 
               <button
                 type="button"
                 disabled={isExporting || !isVideoReady}
                 onClick={() => prepareAndOpenPublish('instagram')}
-                title="Renderiza o 9:16 com textos, logo e áudio ajustado e abre publicação no Instagram Reels"
+                title="Renderiza o 9:16 com o trecho selecionado, textos, logo e áudio ajustado e abre publicação no Instagram Reels"
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] py-2.5 text-xs font-bold text-white shadow-[0_6px_20px_rgba(221,42,123,0.3)] hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
               >
                 <SiInstagram className="h-3.5 w-3.5" />
-                Publicar no Instagram Reels
+                {isTrimmed
+                  ? `Publicar Trecho (${selectedDuration.toFixed(1)}s) no Reels`
+                  : 'Publicar no Instagram Reels'}
               </button>
 
               <button
                 type="button"
                 disabled={isExporting || !isVideoReady}
                 onClick={() => prepareAndOpenPublish('youtube')}
-                title="Renderiza o 9:16 com textos, logo e áudio ajustado e abre publicação no YouTube Shorts"
+                title="Renderiza o 9:16 com o trecho selecionado, textos, logo e áudio ajustado e abre publicação no YouTube Shorts"
                 className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 py-2.5 text-xs font-bold text-white shadow-[0_6px_20px_rgba(220,38,38,0.3)] hover:bg-red-500 transition disabled:opacity-50 cursor-pointer"
               >
                 <SiYoutube className="h-3.5 w-3.5" />
-                Publicar no YouTube Shorts
+                {isTrimmed
+                  ? `Publicar Trecho (${selectedDuration.toFixed(1)}s) no Shorts`
+                  : 'Publicar no YouTube Shorts'}
               </button>
             </div>
 
@@ -1974,8 +2328,8 @@ export function VerticalEditorModal({
         isOpen={instagramModalOpen}
         onClose={() => setInstagramModalOpen(false)}
         videoBlob={null}
-        videoUrl={`/api/download-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}`}
-        previewUrl={`/api/stream-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}`}
+        videoUrl={`/api/download-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}${mediaQueryParam}`}
+        previewUrl={`/api/stream-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}${mediaQueryParam}`}
         posterUrl={posterSnapshot}
         cropConfig={
           preparedCropConfig || {
@@ -1985,7 +2339,7 @@ export function VerticalEditorModal({
           }
         }
         defaultTitle={clipTitle}
-        durationSeconds={duration || null}
+        durationSeconds={selectedDuration || duration || null}
         onConnectionChanged={onRefreshIntegrations}
         onEnqueueUpload={onEnqueueUpload}
         onUpdateUpload={onUpdateUpload}
@@ -2005,8 +2359,8 @@ export function VerticalEditorModal({
           onOpenIntegrations?.();
         }}
         videoBlob={null}
-        videoUrl={`/api/download-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}`}
-        previewUrl={`/api/stream-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}`}
+        videoUrl={`/api/download-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}${mediaQueryParam}`}
+        previewUrl={`/api/stream-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}${mediaQueryParam}`}
         posterUrl={posterSnapshot}
         cropConfig={
           preparedCropConfig || {
@@ -2016,7 +2370,7 @@ export function VerticalEditorModal({
           }
         }
         defaultTitle={clipTitle}
-        durationSeconds={duration || null}
+        durationSeconds={selectedDuration || duration || null}
       />
     </div>
   );

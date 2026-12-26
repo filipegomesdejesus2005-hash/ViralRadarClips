@@ -243,7 +243,7 @@ function Wordmark() {
   );
 }
 
-function NavBar({ onQuickEnter }: { onQuickEnter: () => void }) {
+function NavBar() {
   const [open, setOpen] = useState(false);
   const shouldReduceMotion = useReducedMotion();
 
@@ -267,15 +267,12 @@ function NavBar({ onQuickEnter }: { onQuickEnter: () => void }) {
           ))}
         </ul>
         <div className="hidden items-center gap-2 justify-self-end lg:flex">
-          <button
-            type="button"
-            onClick={onQuickEnter}
-            className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-xl px-4 text-sm font-medium text-(--folio-muted) transition hover:text-(--folio-ink)"
-          >
-            Testar painel
-          </button>
-          <Button href="/auth/twitch" variant="outline">
-            <SiTwitch className="mr-1.5 size-4 text-[#9146FF]" />
+          <Button href="/auth/kick" variant="outline">
+            <SiKick className="mr-1.5 size-4 text-[#22c55e] dark:text-[#53FC18]" />
+            Kick
+          </Button>
+          <Button href="/auth/twitch" variant="solid">
+            <SiTwitch className="mr-1.5 size-4 text-[#c4b5fd]" />
             Entrar
           </Button>
         </div>
@@ -558,30 +555,12 @@ function Diagram() {
 }
 
 export function Hero() {
-  const [entering, setEntering] = useState(false);
-
-  async function handleQuickEnter() {
-    if (entering) return;
-    setEntering(true);
-    try {
-      const res = await fetch("/api/auth/quick-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: "", platform: "all" }),
-      });
-      const data = await res.json();
-      window.location.href = data.redirectTo || "/dashboard";
-    } catch {
-      setEntering(false);
-    }
-  }
-
   return (
     <div
       id="top"
       className="relative isolate w-full overflow-x-clip bg-(--folio-paper) text-(--folio-ink) antialiased scheme-light [--folio-blue:#6d28d9] [--folio-card:#ffffff] [--folio-ink:#1a1a1a] [--folio-line:#cfcfc8] [--folio-muted:#5f5f5b] [--folio-paper:#fafaf7] selection:bg-(--folio-blue)/15 selection:text-(--folio-ink) dark:scheme-dark dark:[--folio-card:#1c1c1a] dark:[--folio-ink:#f4f4f0] dark:[--folio-line:#3f3f3a] dark:[--folio-muted:#a8a89f] dark:[--folio-paper:#0e0e0c]"
     >
-      <NavBar onQuickEnter={handleQuickEnter} />
+      <NavBar />
 
       <section
         aria-labelledby="folio-hero-heading"
@@ -615,14 +594,6 @@ export function Hero() {
               <SiKick className="mr-2 size-4 text-[#22c55e] dark:text-[#53FC18]" />
               Entrar com Kick
             </Button>
-            <button
-              type="button"
-              onClick={handleQuickEnter}
-              disabled={entering}
-              className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-xl px-4 text-sm font-medium text-(--folio-muted) underline-offset-4 hover:text-(--folio-ink) hover:underline disabled:opacity-60"
-            >
-              {entering ? "Abrindo painel..." : "Acessar painel sem login →"}
-            </button>
           </div>
         </div>
       </section>

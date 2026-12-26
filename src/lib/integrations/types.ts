@@ -83,6 +83,10 @@ export interface VerticalCropConfig {
   layoutMode: 'split' | 'full';
   camRect: VerticalCropRect;
   gameRect: VerticalCropRect;
+  /** Tempo inicial do corte em segundos (opcional, padrão 0) */
+  trimStartSec?: number;
+  /** Tempo final do corte em segundos (opcional, padrão duração total do clipe) */
+  trimEndSec?: number;
   /** Volume do áudio original do clipe (0 a 1.0, padrão 1.0) */
   clipVolume?: number;
   /** Camada PNG 720x1280 transparente (data:image/png;base64,...) com textos livres e logo/marca d'água */

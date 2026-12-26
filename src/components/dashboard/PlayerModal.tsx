@@ -6,10 +6,11 @@ import type { Platform } from '@/types/radar';
 interface PlayerModalProps {
   clipId: string | null;
   platform: Platform;
+  videoUrl?: string;
   onClose: () => void;
 }
 
-export function PlayerModal({ clipId, platform, onClose }: PlayerModalProps) {
+export function PlayerModal({ clipId, platform, videoUrl, onClose }: PlayerModalProps) {
   useEffect(() => {
     if (!clipId) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -23,6 +24,10 @@ export function PlayerModal({ clipId, platform, onClose }: PlayerModalProps) {
 
   const parentDomain =
     typeof window !== 'undefined' ? window.location.hostname || 'localhost' : 'localhost';
+
+  const kickStreamSrc = `/api/stream-mp4/${encodeURIComponent(clipId)}?platform=kick${
+    videoUrl ? `&media_url=${encodeURIComponent(videoUrl)}` : ''
+  }`;
 
   return (
     <div
@@ -45,10 +50,11 @@ export function PlayerModal({ clipId, platform, onClose }: PlayerModalProps) {
         <div className="mt-3 aspect-video w-full overflow-hidden rounded-xl bg-black">
           {platform === 'kick' ? (
             <video
+              key={kickStreamSrc}
               controls
               autoPlay
               playsInline
-              src={`/api/stream-mp4/${encodeURIComponent(clipId)}?platform=kick`}
+              src={kickStreamSrc}
               className="h-full w-full"
             />
           ) : (

@@ -24,6 +24,20 @@ let lastPruneCheckAt = 0;
 let writesSinceLastPrune = 0;
 let activePrunePromise = null;
 let periodicTimerStarted = false;
+let blobStoreSuspendedUntil = 0;
+
+function isBlobStorageAvailable() {
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN) && Date.now() >= blobStoreSuspendedUntil;
+}
+
+function markBlobSuspendedIfNeeded(msg) {
+  const lower = String(msg || '').toLowerCase();
+  if (lower.includes('store has been suspended') || lower.includes('store is suspended')) {
+    blobStoreSuspendedUntil = Date.now() + 15 * 60 * 1000; // pausa chamadas ao Blob por 15 min
+    return true;
+  }
+  return false;
+}
 
 function isTemporaryCachePathname(pathname) {
   return (
@@ -119,7 +133,7 @@ async function listAllBlobs() {
 async function pruneVercelBlobStorage(options = {}) {
   pruneLocalTmpCache({ forceAll: Boolean(options.forceAllCache) });
 
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  if (!isBlobStorageAvailable()) {
     return { deletedCount: 0, remainingCount: 0, remainingBytes: 0 };
   }
 
@@ -203,7 +217,10 @@ async function pruneVercelBlobStorage(options = {}) {
         remainingBytes: Math.max(0, remainingBytes)
       };
     } catch (err) {
-      console.warn('Aviso ao limpar cache do Vercel Blob:', err?.message || err);
+      const msg = err?.message || err;
+      if (!markBlobSuspendedIfNeeded(msg)) {
+        console.warn('Aviso ao limpar cache do Vercel Blob:', msg);
+      }
       return { deletedCount: 0, remainingCount: 0, remainingBytes: 0 };
     } finally {
       activePrunePromise = null;
@@ -244,7 +261,7 @@ function ensurePeriodicFiveMinuteCleanup() {
 
 async function safePutBlob(pathname, bodyOrFactory, putOptions = {}) {
   pruneLocalTmpCache();
-  if (!process.env.BLOB_READ_WRITE_TOKEN) return null;
+  if (!isBlobStorageAvailable()) return null;
 
   const isVideoBlob = pathname.endsWith('.mp4') || pathname.endsWith('.webm');
   if (isVideoBlob) {
@@ -272,6 +289,9 @@ async function safePutBlob(pathname, bodyOrFactory, putOptions = {}) {
     });
   } catch (err) {
     const msg = String(err?.message || '');
+    if (markBlobSuspendedIfNeeded(msg)) {
+      return null;
+    }
     const isQuota =
       msg.toLowerCase().includes('quota') ||
       msg.toLowerCase().includes('maximum') ||
@@ -312,6 +332,7 @@ ensurePeriodicFiveMinuteCleanup();
 module.exports = {
   PERIODIC_SWEEP_INTERVAL_MS,
   ensurePeriodicFiveMinuteCleanup,
+  isBlobStorageAvailable,
   pruneLocalTmpCache,
   pruneVercelBlobStorage,
   safePutBlob

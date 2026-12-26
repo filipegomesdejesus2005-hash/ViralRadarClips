@@ -1340,3 +1340,93 @@ test('Kick web.kick.com/api/v1 clips migration + >80 followed channels prioritiz
   const detailBody = await detailRes.json();
   assert.equal(detailBody.clip.video_url, 'https://clips.kick.com/clips/mine/master.m3u8');
 });
+
+test('Kick media_url CDN hint bypasses HTTP 429 Kick API blocks safely + Landing Page removes quick-login buttons', async (t) => {
+  const { sanitizeKickCdnMediaUrl } = require('../services/kickMediaService');
+
+  // 1) Strict SSRF validation for media_url
+  assert.equal(
+    sanitizeKickCdnMediaUrl('https://clips.kick.com/clips/c4/clip_TEST/master.m3u8'),
+    'https://clips.kick.com/clips/c4/clip_TEST/master.m3u8'
+  );
+  assert.equal(sanitizeKickCdnMediaUrl('http://clips.kick.com/clips/c4/clip_TEST/master.m3u8'), '');
+  assert.equal(sanitizeKickCdnMediaUrl('https://evil.example.com/clips.kick.com/master.m3u8'), '');
+
+  // 2) Landing page Hero must not display "Testar painel" or "Acessar painel sem login"
+  const heroSource = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'components', 'saas-landing-page', 'hero.tsx'),
+    'utf8'
+  );
+  assert.ok(!heroSource.includes('Testar painel'), 'Landing page must not show "Testar painel"');
+  assert.ok(
+    !heroSource.toLowerCase().includes('acessar painel sem login'),
+    'Landing page must not show "Acessar painel sem login"'
+  );
+
+  // 3) Even when Kick API returns HTTP 429 security block, /api/clip-mp4 & /api/stream-mp4 resolve using validated media_url
+  const { dir, file } = makeTempStorePath();
+  const mediaCacheDir = path.join(dir, 'kick-media-cache');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const { KickMediaService } = require('../services/kickMediaService');
+  let kickJsonApiCalled = 0;
+  let cdnFetchedUrl = '';
+  const fakeMp4Bytes = Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex');
+
+  const blockedApiButLiveCdnFetch = async (url) => {
+    const u = String(url);
+    if (u.startsWith('https://clips.kick.com/')) {
+      cdnFetchedUrl = u;
+      return new Response(fakeMp4Bytes, {
+        status: 200,
+        headers: { 'Content-Type': 'video/mp4' }
+      });
+    }
+    kickJsonApiCalled += 1;
+    return new Response(JSON.stringify({ error: 'Request blocked by security policy.' }), {
+      status: 429
+    });
+  };
+
+  const sessionStore = new KickSessionStore({ storePath: file, secret: 'media-url-secret' });
+  const kickUnofficialApi = new KickUnofficialApi({ fetchImpl: blockedApiButLiveCdnFetch });
+  const kickMediaService = new KickMediaService({
+    kickUnofficialApi,
+    cacheDir: mediaCacheDir,
+    fetchImpl: blockedApiButLiveCdnFetch
+  });
+  const app = createApp({
+    kickSessionStore: sessionStore,
+    kickUnofficialApi,
+    kickMediaService,
+    fetchImpl: blockedApiButLiveCdnFetch
+  });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  // Direct media_url on clips.kick.com resolves and caches MP4 without touching Kick JSON API
+  const mp4Hint = encodeURIComponent('https://clips.kick.com/clips/c4/clip_01MAR/direct.mp4');
+  const mp4Res = await fetch(
+    `${baseUrl}/api/clip-mp4/clip_01MAR?platform=kick&media_url=${mp4Hint}`
+  );
+  assert.equal(mp4Res.status, 200);
+  const mp4Body = await mp4Res.json();
+  assert.equal(kickJsonApiCalled, 0, 'Must skip Kick JSON API completely when valid media_url is provided');
+  assert.equal(cdnFetchedUrl, 'https://clips.kick.com/clips/c4/clip_01MAR/direct.mp4');
+  assert.ok(
+    mp4Body.mp4_url.includes('/api/download-mp4/clip_01MAR?platform=kick&media_url='),
+    'Download URL must preserve media_url for stateless serverless instances'
+  );
+
+  // Stream endpoint serves the cached MP4 bytes cleanly with 200/206 support
+  const streamRes = await fetch(
+    `${baseUrl}/api/stream-mp4/clip_01MAR?platform=kick&media_url=${mp4Hint}`
+  );
+  assert.equal(streamRes.status, 200);
+  const streamedBuf = Buffer.from(await streamRes.arrayBuffer());
+  assert.deepEqual(streamedBuf, fakeMp4Bytes);
+});

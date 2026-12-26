@@ -115,11 +115,16 @@ export function DashboardClient() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [downloadingIds, setDownloadingIds] = useState<Record<string, boolean>>({});
 
-  const [playerClip, setPlayerClip] = useState<{ id: string; platform: Platform } | null>(null);
+  const [playerClip, setPlayerClip] = useState<{
+    id: string;
+    platform: Platform;
+    videoUrl?: string;
+  } | null>(null);
   const [editorClip, setEditorClip] = useState<{
     id: string;
     platform: Platform;
     title?: string;
+    videoUrl?: string;
   } | null>(null);
   const [instagramClip, setInstagramClip] = useState<{
     title: string;
@@ -684,8 +689,12 @@ export function DashboardClient() {
   async function handleDownloadMp4(clip: ClipItem) {
     setDownloadingIds((prev) => ({ ...prev, [clip.id]: true }));
     try {
+      const mediaParam =
+        clip.platform === 'kick' && clip.video_url
+          ? `&media_url=${encodeURIComponent(clip.video_url)}`
+          : '';
       const res = await fetch(
-        `/api/clip-mp4/${encodeURIComponent(clip.id)}?platform=${encodeURIComponent(clip.platform)}`
+        `/api/clip-mp4/${encodeURIComponent(clip.id)}?platform=${encodeURIComponent(clip.platform)}${mediaParam}`
       );
       const data = await res.json();
       if (!res.ok) {
@@ -912,7 +921,7 @@ export function DashboardClient() {
               livestreams={visibleLivestreams}
               clips={displayedClips}
               onSelectTopClip={(clip) =>
-                setPlayerClip({ id: clip.id, platform: clip.platform })
+                setPlayerClip({ id: clip.id, platform: clip.platform, videoUrl: clip.video_url })
               }
             />
           )}
@@ -974,14 +983,23 @@ export function DashboardClient() {
               sortBy={sortBy}
               isChannelSearch={Boolean(activeSearch)}
               downloadingIds={downloadingIds}
-              onWatch={(id, platform) => setPlayerClip({ id, platform })}
+              onWatch={(id, platform, videoUrl) => setPlayerClip({ id, platform, videoUrl })}
               onDownload={handleDownloadMp4}
-              onOpenEditor={(id, platform) => {
+              onOpenEditor={(id, platform, videoUrl) => {
                 const found = displayedClips.find((c) => c.id === id);
-                setEditorClip({ id, platform, title: found?.title });
+                setEditorClip({
+                  id,
+                  platform,
+                  title: found?.title,
+                  videoUrl: videoUrl || found?.video_url
+                });
               }}
               onSendToTikTok={(clip) => {
-                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const mediaParam =
+                  clip.platform === 'kick' && clip.video_url
+                    ? `&media_url=${encodeURIComponent(clip.video_url)}`
+                    : '';
+                const qs = `platform=${encodeURIComponent(clip.platform)}${mediaParam}`;
                 const encodedId = encodeURIComponent(clip.id);
                 setSocialPublishClip({
                   provider: 'tiktok',
@@ -992,7 +1010,11 @@ export function DashboardClient() {
                 });
               }}
               onSendToInstagram={(clip) => {
-                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const mediaParam =
+                  clip.platform === 'kick' && clip.video_url
+                    ? `&media_url=${encodeURIComponent(clip.video_url)}`
+                    : '';
+                const qs = `platform=${encodeURIComponent(clip.platform)}${mediaParam}`;
                 const encodedId = encodeURIComponent(clip.id);
                 setInstagramClip({
                   title: clip.title,
@@ -1002,7 +1024,11 @@ export function DashboardClient() {
                 });
               }}
               onSendToYouTube={(clip) => {
-                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const mediaParam =
+                  clip.platform === 'kick' && clip.video_url
+                    ? `&media_url=${encodeURIComponent(clip.video_url)}`
+                    : '';
+                const qs = `platform=${encodeURIComponent(clip.platform)}${mediaParam}`;
                 const encodedId = encodeURIComponent(clip.id);
                 setSocialPublishClip({
                   provider: 'youtube',
@@ -1022,13 +1048,22 @@ export function DashboardClient() {
           {showMyClipsSection && (
             <MyClipsPanel
               downloadingIds={downloadingIds}
-              onWatch={(id, platform) => setPlayerClip({ id, platform })}
+              onWatch={(id, platform, videoUrl) => setPlayerClip({ id, platform, videoUrl })}
               onDownload={handleDownloadMp4}
               onOpenEditor={(clip) =>
-                setEditorClip({ id: clip.id, platform: clip.platform, title: clip.title })
+                setEditorClip({
+                  id: clip.id,
+                  platform: clip.platform,
+                  title: clip.title,
+                  videoUrl: clip.video_url
+                })
               }
               onSendToTikTok={(clip) => {
-                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const mediaParam =
+                  clip.platform === 'kick' && clip.video_url
+                    ? `&media_url=${encodeURIComponent(clip.video_url)}`
+                    : '';
+                const qs = `platform=${encodeURIComponent(clip.platform)}${mediaParam}`;
                 const encodedId = encodeURIComponent(clip.id);
                 setSocialPublishClip({
                   provider: 'tiktok',
@@ -1039,7 +1074,11 @@ export function DashboardClient() {
                 });
               }}
               onSendToInstagram={(clip) => {
-                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const mediaParam =
+                  clip.platform === 'kick' && clip.video_url
+                    ? `&media_url=${encodeURIComponent(clip.video_url)}`
+                    : '';
+                const qs = `platform=${encodeURIComponent(clip.platform)}${mediaParam}`;
                 const encodedId = encodeURIComponent(clip.id);
                 setInstagramClip({
                   title: clip.title,
@@ -1049,7 +1088,11 @@ export function DashboardClient() {
                 });
               }}
               onSendToYouTube={(clip) => {
-                const qs = `platform=${encodeURIComponent(clip.platform)}`;
+                const mediaParam =
+                  clip.platform === 'kick' && clip.video_url
+                    ? `&media_url=${encodeURIComponent(clip.video_url)}`
+                    : '';
+                const qs = `platform=${encodeURIComponent(clip.platform)}${mediaParam}`;
                 const encodedId = encodeURIComponent(clip.id);
                 setSocialPublishClip({
                   provider: 'youtube',
@@ -1092,6 +1135,7 @@ export function DashboardClient() {
       <PlayerModal
         clipId={playerClip?.id || null}
         platform={playerClip?.platform || 'twitch'}
+        videoUrl={playerClip?.videoUrl}
         onClose={() => setPlayerClip(null)}
       />
 
@@ -1100,6 +1144,7 @@ export function DashboardClient() {
         clipId={editorClip?.id || null}
         platform={editorClip?.platform || 'twitch'}
         clipTitle={editorClip?.title || ''}
+        clipVideoUrl={editorClip?.videoUrl}
         socialProviders={socialProviders}
         onRefreshIntegrations={() => void fetchSocialProviders()}
         onEnqueueUpload={enqueueUpload}
