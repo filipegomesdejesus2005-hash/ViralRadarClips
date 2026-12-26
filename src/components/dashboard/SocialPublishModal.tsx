@@ -931,12 +931,6 @@ export function SocialPublishModal({
                 {/* Platform Specific Options */}
                 {activeProviders.includes('tiktok') && singleAccount && (
                   <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#0b0b0f]/80 p-3.5">
-                    {tiktokCreatorInfo?.isSandboxApp && (
-                      <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-                        <strong>Modo Sandbox ativo (sbaw...):</strong> chaves de Sandbox do TikTok só permitem postar como <em>Privado</em> para <em>Target Users</em>. Para qualquer pessoa postar como <strong>Público</strong>, troque pelas chaves da aba <strong>Production</strong> e envie o App Review.
-                      </div>
-                    )}
-
                     {/* 1. Privacy Level (sem pré-seleção automática - exigência de auditoria TikTok) */}
                     <div>
                       <label className="mb-1 block text-[11px] font-medium text-zinc-300">

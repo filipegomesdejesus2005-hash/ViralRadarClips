@@ -233,14 +233,6 @@ export function IntegrationsPanel({
                 <p className="mt-3 text-xs leading-relaxed text-zinc-400">{meta.description}</p>
                 <p className="mt-2 text-[11px] text-zinc-500">{meta.requirements}</p>
 
-                {item.sandboxMode && (
-                  <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] p-2.5 text-[11px] leading-relaxed text-amber-200/90">
-                    <strong className="font-semibold text-amber-300">Modo Sandbox ativo (sbaw...):</strong>{' '}
-                    enquanto usar a chave Sandbox do TikTok, a conta precisa estar listada em{' '}
-                    <span className="font-mono text-amber-200">Target Users</span> no painel TikTok for Developers (ou substitua pela Client Key de Produção).
-                  </div>
-                )}
-
                 {/* Connected Account Box */}
                 {account && (
                   <div className="mt-4 flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.03] p-3">

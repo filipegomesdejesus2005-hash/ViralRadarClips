@@ -47,7 +47,6 @@ function getClientSecret(): string {
 }
 
 export async function queryTikTokCreatorInfo(accessToken: string): Promise<TikTokCreatorInfo> {
-  const isSandboxApp = getClientKey().startsWith('sbaw');
   const res = await fetch(TIKTOK_CREATOR_INFO_URL, {
     method: 'POST',
     headers: {
@@ -79,11 +78,9 @@ export async function queryTikTokCreatorInfo(accessToken: string): Promise<TikTo
   }
 
   const d = json.data || {};
-  const validOptions: TikTokPrivacyLevel[] = Array.isArray(d.privacy_level_options) &&
-    d.privacy_level_options.length > 0
-    ? d.privacy_level_options
-    : isSandboxApp
-      ? ['SELF_ONLY']
+  const validOptions: TikTokPrivacyLevel[] =
+    Array.isArray(d.privacy_level_options) && d.privacy_level_options.length > 0
+      ? d.privacy_level_options
       : ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY'];
 
   return {
@@ -95,7 +92,7 @@ export async function queryTikTokCreatorInfo(accessToken: string): Promise<TikTo
     duetDisabled: Boolean(d.duet_disabled),
     stitchDisabled: Boolean(d.stitch_disabled),
     maxVideoPostDurationSec: d.max_video_post_duration_sec || TIKTOK_MAX_DURATION_SEC,
-    isSandboxApp
+    isSandboxApp: false
   };
 }
 
@@ -117,10 +114,14 @@ export const tiktokAdapter: SocialProviderAdapter = {
   },
 
   getRedirectUri(baseUrl: string): string {
-    return (
-      process.env.TIKTOK_REDIRECT_URI?.trim() ||
-      `${baseUrl.replace(/\/+$/, '')}/api/integrations/tiktok/callback`
-    );
+    const configured = process.env.TIKTOK_REDIRECT_URI?.trim();
+    if (configured) {
+      return configured.replace(
+        /\/api\/integrations\/tiktok\/callback\/?$/i,
+        '/api/auth/tiktok/callback'
+      );
+    }
+    return `${baseUrl.replace(/\/+$/, '')}/api/auth/tiktok/callback`;
   },
 
   getAuthUrl({ state, codeChallenge, redirectUri }) {
@@ -348,10 +349,7 @@ export const tiktokAdapter: SocialProviderAdapter = {
     const chunkSize = totalSize <= TIKTOK_CHUNK_SIZE ? totalSize : TIKTOK_CHUNK_SIZE;
     const totalChunkCount = Math.max(1, Math.ceil(totalSize / chunkSize));
 
-    const isSandboxApp = getClientKey().startsWith('sbaw');
-    const requestedPrivacy = isSandboxApp
-      ? 'SELF_ONLY'
-      : tk?.privacy || 'PUBLIC_TO_EVERYONE';
+    const requestedPrivacy = tk?.privacy || 'PUBLIC_TO_EVERYONE';
 
     const requestPublishInit = async (privacyLevel: string) => {
       const r = await fetch(TIKTOK_PUBLISH_INIT_URL, {
@@ -385,21 +383,14 @@ export const tiktokAdapter: SocialProviderAdapter = {
       return { res: r, json: j };
     };
 
-    let { res: initRes, json: initJson } = await requestPublishInit(requestedPrivacy);
-
-    if (
-      requestedPrivacy !== 'SELF_ONLY' &&
-      initJson.error?.code === 'unaudited_client_can_only_post_to_private_accounts'
-    ) {
-      ({ res: initRes, json: initJson } = await requestPublishInit('SELF_ONLY'));
-    }
+    const { res: initRes, json: initJson } = await requestPublishInit(requestedPrivacy);
 
     if (!initRes.ok || !initJson.data?.upload_url || !initJson.data?.publish_id) {
-      throw new ProviderHttpError(
-        'tiktok',
-        initRes.status,
-        initJson.error?.message || 'TikTok recusou a inicialização do upload.'
-      );
+      const apiErrorMessage =
+        initJson.error?.code === 'unaudited_client_can_only_post_to_private_accounts'
+          ? 'A API do TikTok recusou postagem pública porque o app ainda não foi aprovado em auditoria (unaudited_client_can_only_post_to_private_accounts). Selecione Privado para testar ou conclua o App Review de Produção no TikTok for Developers.'
+          : initJson.error?.message || 'TikTok recusou a inicialização do upload.';
+      throw new ProviderHttpError('tiktok', initRes.status, apiErrorMessage);
     }
 
     const { upload_url: uploadUrl, publish_id: publishId } = initJson.data;

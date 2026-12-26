@@ -22,7 +22,7 @@ function formatFriendlyOAuthError(provider: SocialProvider, rawError: string, ra
       return 'O app do TikTok está em modo Sandbox (chave sbaw...) e esta conta ainda não foi adicionada em "Target Users" no painel TikTok for Developers — adicione sua conta lá ou troque para a Client Key de Produção (aw...).';
     }
     if (lower.includes('redirect_uri')) {
-      return 'A Redirect URI não coincide com o painel TikTok for Developers. Verifique se https://viralradarclips.vercel.app/api/integrations/tiktok/callback está cadastrada em Login Kit.';
+      return 'A Redirect URI não coincide com o painel TikTok for Developers. Verifique se https://viralradarclips.vercel.app/api/auth/tiktok/callback está cadastrada em Login Kit.';
     }
     if (lower.includes('client_key') || lower.includes('invalid_client')) {
       return 'TIKTOK_CLIENT_KEY ou TIKTOK_CLIENT_SECRET inválidos. Confira se as chaves na Vercel pertencem ao mesmo ambiente (Sandbox ou Produção) no TikTok for Developers.';
@@ -35,11 +35,10 @@ function formatFriendlyOAuthError(provider: SocialProvider, rawError: string, ra
   return rawDesc || rawError;
 }
 
-export async function GET(
+export async function handleSocialOAuthCallback(
   req: NextRequest,
-  context: { params: Promise<{ provider: string }> }
-) {
-  const { provider } = await context.params;
+  provider: string
+): Promise<NextResponse> {
   const baseUrl = getAppBaseUrl(req);
 
   const redirectWithError = (message: string) => {
@@ -125,4 +124,12 @@ export async function GET(
         : `Erro inesperado ao finalizar conexão com ${adapter.label}.`;
     return redirectWithError(formatFriendlyOAuthError(provider, rawMsg));
   }
+}
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ provider: string }> }
+) {
+  const { provider } = await context.params;
+  return handleSocialOAuthCallback(req, provider);
 }
