@@ -1687,3 +1687,123 @@ test('Kick fetcher enforces browser headers, 7-min channel cache, bounded concur
     `Requests must be spaced by ~500ms delay (got ${requestTimestamps[1].ts - requestTimestamps[0].ts}ms)`
   );
 });
+
+test('Subtle written "Viral Radar" watermark is semi-transparent RGBA PNG and composites cleanly via ffmpeg-static on all publish paths', async (t) => {
+  const { execFile } = require('child_process');
+  const { promisify } = require('util');
+  const zlib = require('zlib');
+  const execFileAsync = promisify(execFile);
+  const ffmpegBin = require('ffmpeg-static');
+
+  const wmSource = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'lib', 'integrations', 'viralRadarWatermark.ts'),
+    'utf8'
+  );
+  const b64Match = /VIRAL_RADAR_WATERMARK_PNG_BASE64\s*=\s*'([A-Za-z0-9+/=]+)'/.exec(wmSource);
+  assert.ok(b64Match, 'Watermark PNG base64 must be embedded in viralRadarWatermark.ts');
+
+  const pngBuf = Buffer.from(b64Match[1], 'base64');
+  // Validate PNG signature + IHDR (144x32, 8-bit RGBA colorType = 6)
+  assert.equal(pngBuf[0], 0x89);
+  assert.equal(pngBuf[1], 0x50);
+  assert.equal(pngBuf[2], 0x4e);
+  assert.equal(pngBuf[3], 0x47);
+  const width = pngBuf.readUInt32BE(16);
+  const height = pngBuf.readUInt32BE(20);
+  const bitDepth = pngBuf[24];
+  const colorType = pngBuf[25];
+  assert.equal(width, 144);
+  assert.equal(height, 32);
+  assert.equal(bitDepth, 8);
+  assert.equal(colorType, 6, 'Watermark PNG must have RGBA alpha channel (colorType 6)');
+
+  // Decompress IDAT chunks to verify alpha is semi-transparent (subtle, never 100% opaque 255)
+  const idatParts = [];
+  let offset = 8;
+  while (offset + 8 <= pngBuf.length) {
+    const len = pngBuf.readUInt32BE(offset);
+    const type = pngBuf.toString('ascii', offset + 4, offset + 8);
+    if (type === 'IDAT') {
+      idatParts.push(pngBuf.subarray(offset + 8, offset + 8 + len));
+    }
+    offset += 12 + len;
+  }
+  const rawScanlines = zlib.inflateSync(Buffer.concat(idatParts));
+  const stride = 1 + width * 4;
+  // Unfilter PNG scanlines to inspect true pixel alpha values
+  const recon = Buffer.alloc(height * width * 4);
+  const paeth = (a, b, c) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a);
+    const pb = Math.abs(p - b);
+    const pc = Math.abs(p - c);
+    if (pa <= pb && pa <= pc) return a;
+    return pb <= pc ? b : c;
+  };
+  let maxAlpha = 0;
+  let nonZeroAlphaPixels = 0;
+  for (let y = 0; y < height; y++) {
+    const filterType = rawScanlines[y * stride];
+    for (let i = 0; i < width * 4; i++) {
+      const rawByte = rawScanlines[y * stride + 1 + i];
+      const left = i >= 4 ? recon[y * width * 4 + i - 4] : 0;
+      const up = y > 0 ? recon[(y - 1) * width * 4 + i] : 0;
+      const upLeft = y > 0 && i >= 4 ? recon[(y - 1) * width * 4 + i - 4] : 0;
+      let val = rawByte;
+      if (filterType === 1) val = (rawByte + left) & 0xff;
+      else if (filterType === 2) val = (rawByte + up) & 0xff;
+      else if (filterType === 3) val = (rawByte + ((left + up) >> 1)) & 0xff;
+      else if (filterType === 4) val = (rawByte + paeth(left, up, upLeft)) & 0xff;
+      recon[y * width * 4 + i] = val;
+      if (i % 4 === 3) {
+        if (val > 0) nonZeroAlphaPixels += 1;
+        if (val > maxAlpha) maxAlpha = val;
+      }
+    }
+  }
+  assert.ok(nonZeroAlphaPixels > 200, 'Written watermark must contain visible glyph pixels');
+  assert.ok(
+    maxAlpha >= 50 && maxAlpha <= 135,
+    `Watermark must be subtle/semi-transparent and NOT 100% opaque (got maxAlpha=${maxAlpha}/255)`
+  );
+
+  // Verify Instagram route no longer bypasses watermark pipeline via isDirectPublicMp4
+  const igRouteSource = fs.readFileSync(
+    path.join(__dirname, '..', 'src', 'app', 'api', 'instagram', 'publish', 'route.ts'),
+    'utf8'
+  );
+  assert.ok(
+    !igRouteSource.includes('isDirectPublicMp4'),
+    'Instagram publish route must always run through watermark pipeline'
+  );
+
+  // End-to-end FFmpeg composite verification with ffmpeg-static
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-wm-test-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const wmPath = path.join(tmpDir, 'wm.png');
+  const outMp4 = path.join(tmpDir, 'out.mp4');
+  fs.writeFileSync(wmPath, pngBuf);
+
+  await execFileAsync(ffmpegBin, [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=c=0x181820:s=720x1280:d=0.5:r=30',
+    '-i',
+    wmPath,
+    '-filter_complex',
+    '[1:v]format=rgba[wm];[0:v][wm]overlay=22:458:format=auto,setsar=1[v]',
+    '-map',
+    '[v]',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-pix_fmt',
+    'yuv420p',
+    outMp4
+  ]);
+
+  assert.ok(fs.existsSync(outMp4) && fs.statSync(outMp4).size > 500);
+});

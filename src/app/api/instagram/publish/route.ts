@@ -132,18 +132,23 @@ export async function POST(req: NextRequest) {
 
     const finalCaption = composeCaption(caption, hashtags);
 
-    // Caminho 1: Arquivo/Blob enviado diretamente pelo cliente -> garante MP4 H.264/AAC e publica via Resumable Upload (`rupload.facebook.com`)
+    // Caminho 1: Arquivo/Blob enviado diretamente pelo cliente -> aplica 9:16 + marca d'água escrita translúcida do Viral Radar e publica
     if (uploadedFile) {
       const webStream = uploadedFile.stream();
       const nodeStream = Readable.fromWeb(
         webStream as unknown as import('stream/web').ReadableStream
       );
-      const staged = await stageVideoFromStream({
+      const stagedRaw = await stageVideoFromStream({
         userId: ownerId,
         stream: nodeStream,
         originalName: uploadedFile.name || 'reel.mp4',
         mimeType: uploadedFile.type || 'video/mp4',
-        publicBaseUrl
+        publicBaseUrl,
+        cropConfig
+      });
+      const staged = await ensureVerticalShortMedia(stagedRaw, {
+        maxDurationSeconds: 89.5,
+        syncPublicBlob: true
       });
 
       if (staged.durationSeconds != null) {
@@ -195,7 +200,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Caminho 2: URL de vídeo (URL pública do Vercel Blob ou rota interna /api/stream)
+    // Caminho 2: URL de vídeo -> sempre passa pelo pipeline 9:16 + marca d'água escrita translúcida do Viral Radar antes de publicar
     if (!videoUrl) {
       return NextResponse.json(
         { ok: false, error: 'Envie um arquivo de vídeo MP4 ou informe videoUrl.' },
@@ -204,52 +209,6 @@ export async function POST(req: NextRequest) {
     }
 
     const resolvedUrl = videoUrl.startsWith('/') ? `${publicBaseUrl}${videoUrl}` : videoUrl;
-    const lowerUrl = resolvedUrl.toLowerCase();
-    const isDirectPublicMp4 =
-      !cropConfig &&
-      resolvedUrl.startsWith('https://') &&
-      !resolvedUrl.includes('localhost') &&
-      !resolvedUrl.includes('127.0.0.1') &&
-      !lowerUrl.endsWith('.webm') &&
-      (resolvedUrl.includes('.blob.vercel-storage.com/') || lowerUrl.endsWith('.mp4'));
-
-    if (isDirectPublicMp4) {
-      try {
-        const result = await withInstagramRetry(() =>
-          publishInstagramReel({
-            accessToken: session.accessToken,
-            igUserId: session.igUserId,
-            caption: finalCaption,
-            shareToFeed,
-            publicVideoUrl: resolvedUrl
-          })
-        );
-
-        metric('instagram.reels_published', 1, {
-          outcome: 'success',
-          strategy: result.uploadStrategy
-        });
-        return NextResponse.json({
-          ok: true,
-          id: result.mediaId,
-          mediaId: result.mediaId,
-          creationId: result.creationId,
-          permalink: result.permalink,
-          uploadStrategy: result.uploadStrategy,
-          username: session.igUsername
-        });
-      } finally {
-        if (
-          process.env.BLOB_READ_WRITE_TOKEN &&
-          (resolvedUrl.includes('.blob.vercel-storage.com/instagram-uploads/') ||
-            resolvedUrl.includes('.blob.vercel-storage.com/social-staged/'))
-        ) {
-          await del(resolvedUrl).catch(() => {});
-        }
-      }
-    }
-
-    // Caso seja WebM, rota local /api/stream ou localhost, converte/baixa para MP4 H.264/AAC e publica
     const stagedRaw = await stageVideoFromUrl({
       userId: ownerId,
       videoUrl: resolvedUrl,

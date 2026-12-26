@@ -8,6 +8,12 @@ import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
 import { del } from '@vercel/blob';
 import type { StagedMediaRecord, VerticalCropConfig, VerticalCropRect } from './types';
+import {
+  ensureViralRadarWatermarkPngPath,
+  VIRAL_RADAR_WATERMARK_AUTO16X9_Y,
+  VIRAL_RADAR_WATERMARK_X,
+  VIRAL_RADAR_WATERMARK_Y
+} from './viralRadarWatermark';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { pruneLocalTmpCache, safePutBlob } = require('../../../services/blobStorageManager') as {
@@ -231,18 +237,18 @@ export async function applyCustomVerticalCropToFile(
     overlayPath = `${filePath}.${stamp}.overlay.png`;
     fs.writeFileSync(overlayPath, overlayBuf);
   }
+  const wmPath = ensureViralRadarWatermarkPngPath(STAGE_DIR);
 
-  const baseTargetLabel = overlayPath ? 'base' : 'v';
   const baseFilter =
     cropConfig.layoutMode === 'full'
-      ? `[0:v]crop=iw*${game.w}:ih*${game.h}:iw*${game.x}:ih*${game.y},scale=720:1280,setsar=1[${baseTargetLabel}]`
+      ? `[0:v]crop=iw*${game.w}:ih*${game.h}:iw*${game.x}:ih*${game.y},scale=720:1280,setsar=1[base]`
       : `[0:v]crop=iw*${cam.w}:ih*${cam.h}:iw*${cam.x}:ih*${cam.y},scale=720:448,drawbox=x=0:y=444:w=720:h=4:color=#9146ff:t=fill[cam];` +
         `[0:v]crop=iw*${game.w}:ih*${game.h}:iw*${game.x}:ih*${game.y},scale=720:832[game];` +
-        `[cam][game]vstack=inputs=2,setsar=1[${baseTargetLabel}]`;
+        `[cam][game]vstack=inputs=2,setsar=1[base]`;
 
   const filterComplex = overlayPath
-    ? `${baseFilter};[1:v]scale=720:1280,format=rgba[ov];[base][ov]overlay=0:0:format=auto,setsar=1[v]`
-    : baseFilter;
+    ? `${baseFilter};[1:v]scale=720:1280,format=rgba[ov];[base][ov]overlay=0:0:format=auto[uov];[2:v]format=rgba[wm];[uov][wm]overlay=${VIRAL_RADAR_WATERMARK_X}:${VIRAL_RADAR_WATERMARK_Y}:format=auto,setsar=1[v]`
+    : `${baseFilter};[1:v]format=rgba[wm];[base][wm]overlay=${VIRAL_RADAR_WATERMARK_X}:${VIRAL_RADAR_WATERMARK_Y}:format=auto,setsar=1[v]`;
 
   const rawVol = cropConfig.clipVolume !== undefined ? Number(cropConfig.clipVolume) : 1;
   const clampedVol = Number.isFinite(rawVol)
@@ -270,7 +276,9 @@ export async function applyCustomVerticalCropToFile(
     '-i',
     filePath
   ];
-  const inputArgs = overlayPath ? [...videoInputArgs, '-i', overlayPath] : videoInputArgs;
+  const inputArgs = overlayPath
+    ? [...videoInputArgs, '-i', overlayPath, '-i', wmPath]
+    : [...videoInputArgs, '-i', wmPath];
   const outputTrimArgs = trimDuration !== null ? ['-t', String(trimDuration)] : [];
   const audioFilterArgs = hasCustomVolume ? ['-af', `volume=${clampedVol}`] : [];
 
@@ -393,12 +401,14 @@ export async function stageVideoFromStream(params: {
 
   let publicUrl = `${params.publicBaseUrl.replace(/\/+$/, '')}/api/integrations/media/${id}`;
 
-  const wasTransformed = isWebm || Boolean(params.cropConfig);
+  const hasWatermark = Boolean(params.cropConfig);
+  const wasTransformed = isWebm || hasWatermark;
   if (!wasTransformed && params.existingPublicBlobUrl?.includes('.blob.vercel-storage.com')) {
     publicUrl = params.existingPublicBlobUrl;
   } else if (!params.skipBlobUpload && process.env.BLOB_READ_WRITE_TOKEN) {
+    const blobSuffix = hasWatermark ? '_vrwm.mp4' : '.mp4';
     const uploaded = await safePutBlob(
-      `social-staged/${id}.mp4`,
+      `social-staged/${id}${blobSuffix}`,
       () => fs.createReadStream(finalPath),
       { contentType: 'video/mp4' }
     );
@@ -422,6 +432,7 @@ export async function stageVideoFromStream(params: {
     width: probe.width,
     height: probe.height,
     publicUrl,
+    watermarked: hasWatermark,
     createdAt: now,
     expiresAt: now + TTL_MS
   };
@@ -529,6 +540,7 @@ export async function ensureStagedMediaAvailable(
     width: fallbackMedia?.width ?? null,
     height: fallbackMedia?.height ?? null,
     publicUrl: blobUrl,
+    watermarked: Boolean(fallbackMedia?.watermarked) || blobUrl.includes('_vrwm.mp4'),
     createdAt: now,
     expiresAt: now + TTL_MS
   };
@@ -575,19 +587,22 @@ export async function ensureVerticalShortMedia(
   const trimMax = Boolean(
     options?.maxDurationSeconds && duration != null && duration > options.maxDurationSeconds
   );
+  const needsWatermark = !media.watermarked;
 
-  if (!isNotVertical && !missingDuration && !trim60 && !trimMax) {
+  if (!isNotVertical && !missingDuration && !trim60 && !trimMax && !needsWatermark) {
     return {
       ...media,
       width,
       height,
-      durationSeconds: duration
+      durationSeconds: duration,
+      watermarked: true
     };
   }
 
   ensureStageDir();
   const outPath = path.join(STAGE_DIR, `${media.id}_vertical_${Date.now()}.mp4`);
   const ffmpegBin = resolveFfmpegBin();
+  const wmPath = needsWatermark ? ensureViralRadarWatermarkPngPath(STAGE_DIR) : null;
 
   const durationArgs: string[] = [];
   if (trim60) {
@@ -598,18 +613,67 @@ export async function ensureVerticalShortMedia(
 
   try {
     if (isNotVertical) {
+      const filterComplex = wmPath
+        ? '[0:v]scale=180:320:force_original_aspect_ratio=increase,crop=180:320,boxblur=8:2,eq=brightness=-0.16,scale=720:1280[bg];' +
+          '[0:v]scale=720:-2:force_original_aspect_ratio=decrease[fg];' +
+          '[bg][fg]overlay=(W-w)/2:(H-h)/2[composed];' +
+          `[1:v]format=rgba[wm];[composed][wm]overlay=${VIRAL_RADAR_WATERMARK_X}:${VIRAL_RADAR_WATERMARK_AUTO16X9_Y}:format=auto,setsar=1[v]`
+        : '[0:v]scale=180:320:force_original_aspect_ratio=increase,crop=180:320,boxblur=8:2,eq=brightness=-0.16,scale=720:1280[bg];' +
+          '[0:v]scale=720:-2:force_original_aspect_ratio=decrease[fg];' +
+          '[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]';
+
+      const inputs = wmPath ? ['-i', media.filePath, '-i', wmPath] : ['-i', media.filePath];
+
+      await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
+        '-y',
+        ...inputs,
+        ...durationArgs,
+        '-filter_complex',
+        filterComplex,
+        '-map',
+        '[v]',
+        '-map',
+        '0:a?',
+        '-r',
+        '30',
+        '-g',
+        '60',
+        '-c:v',
+        'libx264',
+        '-profile:v',
+        'main',
+        '-preset',
+        'ultrafast',
+        '-crf',
+        '22',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-ar',
+        '44100',
+        '-ac',
+        '2',
+        '-movflags',
+        '+faststart',
+        outPath
+      ]);
+    } else if (wmPath) {
       const filterComplex =
-        '[0:v]scale=180:320:force_original_aspect_ratio=increase,crop=180:320,boxblur=8:2,eq=brightness=-0.16,scale=720:1280[bg];' +
-        '[0:v]scale=720:-2:force_original_aspect_ratio=decrease[fg];' +
-        '[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]';
+        'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black[base];' +
+        `[1:v]format=rgba[wm];[base][wm]overlay=${VIRAL_RADAR_WATERMARK_X}:${VIRAL_RADAR_WATERMARK_Y}:format=auto,setsar=1[v]`;
 
       await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
         '-y',
         '-i',
         media.filePath,
+        '-i',
+        wmPath,
         ...durationArgs,
         '-filter_complex',
-        filterComplex,
+        `[0:v]${filterComplex}`,
         '-map',
         '[v]',
         '-map',
@@ -696,13 +760,21 @@ export async function ensureVerticalShortMedia(
   const nextProbe = await probeVideo(media.filePath);
   let nextPublicUrl = media.publicUrl;
 
-  if (options?.syncPublicBlob && process.env.BLOB_READ_WRITE_TOKEN) {
+  const shouldSyncBlob =
+    Boolean(options?.syncPublicBlob) || media.publicUrl.includes('.blob.vercel-storage.com');
+  if (shouldSyncBlob && process.env.BLOB_READ_WRITE_TOKEN) {
     const uploaded = await safePutBlob(
-      `social-staged/${media.id}.mp4`,
+      `social-staged/${media.id}_vrwm.mp4`,
       () => fs.createReadStream(media.filePath),
       { contentType: 'video/mp4' }
     );
     if (uploaded?.url) {
+      if (
+        media.publicUrl.includes('.blob.vercel-storage.com/social-staged/') &&
+        media.publicUrl !== uploaded.url
+      ) {
+        await del(media.publicUrl).catch(() => {});
+      }
       nextPublicUrl = uploaded.url;
     }
   }
@@ -713,7 +785,8 @@ export async function ensureVerticalShortMedia(
     width: nextProbe.width ?? 720,
     height: nextProbe.height ?? 1280,
     durationSeconds: nextProbe.durationSeconds ?? duration,
-    publicUrl: nextPublicUrl
+    publicUrl: nextPublicUrl,
+    watermarked: true
   };
 
   const index = readIndex();

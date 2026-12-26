@@ -412,6 +412,7 @@ export function VerticalEditorModal({
       texts: textItemsRef.current,
       logo: logoOverlayRef.current,
       logoImage: logoImageElRef.current,
+      showSystemWatermark: true,
       editorGuides: {
         selectedTarget: selectedTargetRef.current,
         showSafeZones: showSafeZonesRef.current,

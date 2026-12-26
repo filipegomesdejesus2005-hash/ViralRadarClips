@@ -233,6 +233,8 @@ export interface DrawOverlaysOptions {
   texts: StudioTextItem[];
   logo: StudioLogoOverlay | null;
   logoImage: HTMLImageElement | null;
+  /** Desenha a marca d'água escrita translúcida "Viral Radar" no preview ao vivo (no MP4 final o FFmpeg aplica o PNG oficial uma única vez) */
+  showSystemWatermark?: boolean;
   /** Guias visuais exibidas apenas no preview do editor, nunca na exportação PNG/MP4 */
   editorGuides?: {
     selectedTarget: { kind: 'text' | 'logo'; id: string } | null;
@@ -477,7 +479,21 @@ export function drawStudioOverlays(
     });
   }
 
-  // 4. Anel de seleção e linhas magnéticas de alinhamento (somente no preview)
+  // 4. Marca d'água escrita translúcida oficial do Viral Radar (somente no preview; no MP4 final o servidor grava via FFmpeg)
+  if (options.showSystemWatermark) {
+    ctx.save();
+    ctx.font = `700 ${Math.round(21 * scaleFactor)}px "Inter", system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.18)';
+    ctx.shadowBlur = 4 * scaleFactor;
+    ctx.shadowOffsetY = 1 * scaleFactor;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.29)';
+    ctx.fillText('Viral Radar', 28 * scaleFactor, 474 * scaleFactor);
+    ctx.restore();
+  }
+
+  // 5. Anel de seleção e linhas magnéticas de alinhamento (somente no preview)
   if (options.editorGuides) {
     const { selectedTarget, snapX, snapYSplit } = options.editorGuides;
 

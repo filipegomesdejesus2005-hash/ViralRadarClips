@@ -104,6 +104,8 @@ export interface StagedMediaRecord {
   width: number | null;
   height: number | null;
   publicUrl: string;
+  /** Indica se a marca d'água escrita translúcida do Viral Radar já foi aplicada ao MP4 */
+  watermarked?: boolean;
   createdAt: number;
   expiresAt: number;
 }

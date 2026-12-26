@@ -72,6 +72,7 @@ export async function POST(req: NextRequest) {
           width: staged.width,
           height: staged.height,
           publicUrl: staged.publicUrl,
+          watermarked: Boolean(staged.watermarked),
           expiresAt: staged.expiresAt
         }
       });
@@ -109,6 +110,7 @@ export async function POST(req: NextRequest) {
         width: staged.width,
         height: staged.height,
         publicUrl: staged.publicUrl,
+        watermarked: Boolean(staged.watermarked),
         expiresAt: staged.expiresAt
       }
     });

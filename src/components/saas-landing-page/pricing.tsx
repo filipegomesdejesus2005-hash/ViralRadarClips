@@ -49,7 +49,7 @@ export function Pricing() {
                 Acesso Completo — Beta Aberto
               </h3>
               <p className={cn(text.body, "mt-1")}>
-                Use todas as ferramentas do Viral Radar sem limites de marca d&apos;água ou assinatura mensal.
+                Use todas as ferramentas de monitoramento, edição 9:16 e publicação direta sem assinatura mensal.
               </p>
             </div>
 
