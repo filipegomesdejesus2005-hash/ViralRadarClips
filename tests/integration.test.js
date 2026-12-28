@@ -2061,4 +2061,18 @@ test('Dark SaaS dashboard refactor enforces resilient media fallbacks, Live/Offl
     sidebarSrc.includes('Contas conectadas') && sidebarSrc.includes('Integrações'),
     'DashboardSidebar must display clean vertical connected accounts summary linking to Integrações'
   );
+
+  // 5. 9:16 Vertical Editor keeps phone preview pinned (independent settings scroll) & never closes on backdrop click
+  const editorSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'VerticalEditorModal.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    !editorSrc.includes('e.target === e.currentTarget'),
+    'VerticalEditorModal must NOT close when clicking outside the dialog area'
+  );
+  assert.ok(
+    editorSrc.includes('h-[94dvh]') && editorSrc.includes('Prévia Fixa (9:16)'),
+    'VerticalEditorModal must lock modal height and isolate scrolling to settings so the 9:16 phone preview never scrolls away'
+  );
 });

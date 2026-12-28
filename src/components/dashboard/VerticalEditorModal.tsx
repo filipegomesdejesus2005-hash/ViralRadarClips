@@ -1518,16 +1518,13 @@ export function VerticalEditorModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-2.5 sm:p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
     >
-      <div className="w-full max-w-6xl max-h-[95vh] overflow-y-auto rounded-2xl border border-white/12 bg-[#121216] p-4 sm:p-6 shadow-[0_30px_80px_rgba(0,0,0,0.85)]">
-        {/* Cabeçalho do Estúdio */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
+      <div className="flex h-[94dvh] max-h-[94dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#111114] p-3.5 sm:p-5 shadow-[0_30px_80px_rgba(0,0,0,0.85)]">
+        {/* Cabeçalho fixo do Estúdio */}
+        <div className="mb-3.5 flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
           <div>
             <h3 className="text-base sm:text-lg font-bold tracking-tight text-white">
               📱 Estúdio Vertical 9:16 Pro
@@ -1546,9 +1543,10 @@ export function VerticalEditorModal({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.48fr_0.88fr] items-start">
-          {/* Coluna Esquerda: Palco 16:9 + Timeline & Áudio + Abas Criativas */}
-          <div className="space-y-3">
+        {/* Corpo dividido: apenas a coluna de configurações rola; o celular 9:16 permanece sempre fixo e visível */}
+        <div className="flex min-h-0 flex-1 flex-col-reverse gap-3.5 overflow-hidden md:grid md:grid-cols-[minmax(0,1fr)_286px] md:gap-5 lg:grid-cols-[minmax(0,1.5fr)_304px]">
+          {/* Coluna Esquerda (única área com rolagem vertical das configurações) */}
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1.5 pb-4 [scrollbar-width:thin] md:h-full">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#9146ff]/20 font-mono text-[11px] font-bold text-[#c4b5fd]">
@@ -2888,56 +2886,58 @@ export function VerticalEditorModal({
             </div>
           </div>
 
-          {/* Coluna Direita: Moldura Realista Interativa 9:16 + Botões Exportar/Publicar */}
-          <div className="flex flex-col items-center">
-            <div className="mb-2.5 flex w-full max-w-[278px] items-center justify-between gap-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                2. Tela Interativa (9:16):
-              </p>
-              <button
-                type="button"
-                onClick={() => setShowSafeZones((prev) => !prev)}
-                title="Mostrar áreas ocupadas pelos botões e legendas do TikTok/Reels/Shorts"
-                className={cn(
-                  'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer',
-                  showSafeZones
-                    ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
-                    : 'border-white/10 bg-zinc-900 text-zinc-400 hover:text-white'
-                )}
-              >
-                {showSafeZones ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                Zona Segura
-              </button>
-            </div>
-
-            {/* Moldura Smartphone */}
-            <div className="relative rounded-[34px] border-[3px] border-zinc-700/80 bg-[#050507] p-2.5 shadow-[0_25px_65px_rgba(0,0,0,0.9),0_0_45px_rgba(145,70,255,0.22)]">
-              {/* Dynamic Island / Speaker */}
-              <div className="pointer-events-none absolute top-4 left-1/2 z-20 h-4 w-20 -translate-x-1/2 rounded-full bg-black ring-1 ring-white/10" />
-
-              <div className="relative aspect-[9/16] w-[256px] overflow-hidden rounded-[24px] bg-black">
-                <canvas
-                  ref={canvasRef}
-                  width={720}
-                  height={1280}
-                  onPointerDown={handlePhoneCanvasPointerDown}
+          {/* Coluna Direita Fixa: Prévia Smartphone 9:16 (NUNCA desce com a rolagem das configurações) */}
+          <div className="flex shrink-0 flex-col items-center border-b border-white/[0.08] pb-3 md:h-full md:min-h-0 md:justify-between md:overflow-y-auto md:border-b-0 md:border-l md:border-white/[0.06] md:pb-0 md:pl-4 [scrollbar-width:none]">
+            <div className="flex w-full flex-col items-center">
+              <div className="mb-2 flex w-full max-w-[278px] items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  2. Prévia Fixa (9:16):
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowSafeZones((prev) => !prev)}
+                  title="Mostrar áreas ocupadas pelos botões e legendas do TikTok/Reels/Shorts"
                   className={cn(
-                    'block h-full w-full touch-none',
-                    textItems.length > 0 || logoOverlay ? 'cursor-grab active:cursor-grabbing' : ''
+                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer',
+                    showSafeZones
+                      ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
+                      : 'border-white/10 bg-zinc-900 text-zinc-400 hover:text-white'
                   )}
-                />
-                {!isVideoReady && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/88 p-4 text-center text-xs text-zinc-300">
-                    {loadingMsg}
-                  </div>
-                )}
+                >
+                  {showSafeZones ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                  Zona Segura
+                </button>
               </div>
 
-              {/* Barra home inferior */}
-              <div className="mx-auto mt-2 h-1 w-24 rounded-full bg-zinc-700/70" />
+              {/* Moldura Smartphone sempre visível */}
+              <div className="relative rounded-[28px] md:rounded-[32px] border-[3px] border-zinc-700/80 bg-[#050507] p-2 shadow-[0_20px_55px_rgba(0,0,0,0.9),0_0_38px_rgba(145,70,255,0.2)]">
+                {/* Dynamic Island / Speaker */}
+                <div className="pointer-events-none absolute top-3.5 left-1/2 z-20 h-3.5 w-16 md:w-20 -translate-x-1/2 rounded-full bg-black ring-1 ring-white/10" />
+
+                <div className="relative aspect-[9/16] h-[27dvh] max-h-[445px] min-h-[185px] w-auto md:h-[calc(94dvh-318px)] md:min-h-[260px] md:max-w-[250px] overflow-hidden rounded-[20px] md:rounded-[23px] bg-black">
+                  <canvas
+                    ref={canvasRef}
+                    width={720}
+                    height={1280}
+                    onPointerDown={handlePhoneCanvasPointerDown}
+                    className={cn(
+                      'block h-full w-full touch-none',
+                      textItems.length > 0 || logoOverlay ? 'cursor-grab active:cursor-grabbing' : ''
+                    )}
+                  />
+                  {!isVideoReady && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/88 p-4 text-center text-xs text-zinc-300">
+                      {loadingMsg}
+                    </div>
+                  )}
+                </div>
+
+                {/* Barra home inferior */}
+                <div className="mx-auto mt-1.5 h-1 w-20 rounded-full bg-zinc-700/70" />
+              </div>
             </div>
 
-            <div className="mt-4 flex w-full max-w-[278px] flex-col gap-2">
+            <div className="mt-2.5 md:mt-3 flex w-full max-w-[278px] shrink-0 flex-col gap-1.5">
               {isTrimmed && (
                 <div className="flex items-center justify-center gap-1.5 rounded-lg border border-[#53fc18]/35 bg-[#53fc18]/10 px-2.5 py-1.5 text-center font-mono text-[11px] font-semibold text-[#53fc18]">
                   <Scissors className="h-3 w-3 shrink-0" />
