@@ -1,5 +1,24 @@
 import type { Metadata } from 'next';
+import localFont from 'next/font/local';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/jetbrains-mono';
 import './globals.css';
+
+const interSans = localFont({
+  src: '../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2',
+  variable: '--font-inter',
+  weight: '100 900',
+  style: 'normal',
+  display: 'swap'
+});
+
+const jetbrainsMono = localFont({
+  src: '../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2',
+  variable: '--font-jetbrains-mono',
+  weight: '100 800',
+  style: 'normal',
+  display: 'swap'
+});
 
 const siteUrl =
   process.env.NEXT_PUBLIC_BASE_URL?.replace(/\/+$/, '') ||
@@ -47,7 +66,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="pt-BR">
+    <html
+      lang="pt-BR"
+      className={`dark ${interSans.variable} ${jetbrainsMono.variable}`}
+    >
       <head>
         <meta
           name="tiktok-developers-site-verification"
@@ -61,14 +83,8 @@ export default function RootLayout({
           name="tiktok-developers-site-verification"
           content="nD96mIKKHRQKSQm03EIkWWQ8vcx8eyhW"
         />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
-          rel="stylesheet"
-        />
       </head>
-      <body className="min-h-screen font-sans antialiased">
+      <body className="min-h-screen bg-[#070B0A] font-sans text-[#F4F7F6] antialiased selection:bg-emerald-500/25 selection:text-emerald-200">
         {children}
       </body>
     </html>

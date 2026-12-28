@@ -2188,3 +2188,69 @@ test('Obsidian-Emerald Live Monitoring supports Multistream filter, 30s Auto-Syn
     'StreamClipsDrawer must support copy link feedback, persisted favorites, retry on error, and 1-click 9:16 Studio opening'
   );
 });
+
+test('Etapa 1 global foundation fixes Inter/JetBrains Mono @theme, T·K Kick feed budget, route-separated Sidebar & executive /dashboard Bento Grid', () => {
+  const rootDir = path.join(__dirname, '..');
+
+  // 1. Self-hosted Inter + JetBrains Mono & @theme (no @theme inline dropping --font-sans)
+  const layoutSrc = fs.readFileSync(path.join(rootDir, 'src', 'app', 'layout.tsx'), 'utf8');
+  const globalsSrc = fs.readFileSync(path.join(rootDir, 'src', 'app', 'globals.css'), 'utf8');
+  assert.ok(
+    layoutSrc.includes('@fontsource-variable/inter') &&
+      layoutSrc.includes('@fontsource-variable/jetbrains-mono') &&
+      !layoutSrc.includes('fonts.googleapis.com'),
+    'layout.tsx must self-host Inter and JetBrains Mono without fragile third-party Google Fonts links'
+  );
+  assert.ok(
+    globalsSrc.includes('@theme {') && !globalsSrc.includes('@theme inline'),
+    'globals.css must use @theme (not @theme inline) so --font-sans is emitted on :root'
+  );
+
+  // 2. Sidebar navigates between separate routes via Link + usePathname without repeated red viewer dots
+  const sidebarSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardSidebar.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    sidebarSrc.includes('usePathname') &&
+      sidebarSrc.includes("href: '/ao-vivo'") &&
+      sidebarSrc.includes("href: '/clipes'") &&
+      sidebarSrc.includes("href: '/meus-clipes'") &&
+      sidebarSrc.includes("href: '/integracoes'") &&
+      !sidebarSrc.includes('bg-rose-500'),
+    'DashboardSidebar must navigate separate routes and remove repeated red dots in SEGUINDO'
+  );
+
+  // 3. /dashboard is an isolated executive Bento screen without LivestreamsGrid mixed in
+  const dashPageSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'app', 'dashboard', 'page.tsx'),
+    'utf8'
+  );
+  const overviewScreenSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardOverviewScreen.tsx'),
+    'utf8'
+  );
+  const overviewBentoSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardOverviewBento.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    dashPageSrc.includes('DashboardOverviewScreen') &&
+      !overviewScreenSrc.includes('LivestreamsGrid') &&
+      overviewBentoSrc.includes('Ver ao vivo') &&
+      overviewBentoSrc.includes('ComposedChart') &&
+      overviewBentoSrc.includes('BarChart') &&
+      overviewBentoSrc.includes('PieChart'),
+    '/dashboard must render isolated executive Bento Grid with Recharts and link to /ao-vivo without embedding LivestreamsGrid'
+  );
+
+  // 4. Full-width grey sync banner is removed
+  const shellSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'RadarWorkspaceShell.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    !shellSrc.includes('Sincronizando canais, transmissões ao vivo'),
+    'RadarWorkspaceShell must not push layout down with a full-width syncing banner'
+  );
+});

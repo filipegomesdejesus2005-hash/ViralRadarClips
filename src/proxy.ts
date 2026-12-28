@@ -17,5 +17,18 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/dashboard', '/dashboard/:path*', '/analytics', '/analytics/:path*']
+  matcher: [
+    '/dashboard',
+    '/dashboard/:path*',
+    '/ao-vivo',
+    '/ao-vivo/:path*',
+    '/clipes',
+    '/clipes/:path*',
+    '/meus-clipes',
+    '/meus-clipes/:path*',
+    '/integracoes',
+    '/integracoes/:path*',
+    '/analytics',
+    '/analytics/:path*'
+  ]
 };

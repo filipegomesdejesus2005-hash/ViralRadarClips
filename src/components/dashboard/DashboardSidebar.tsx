@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import {
   BarChart3,
   ChevronRight,
@@ -32,15 +33,10 @@ import type {
   PlatformFilter
 } from '@/types/radar';
 
-export type DashboardSectionTab = 'feed' | 'live' | 'clips' | 'my-clips' | 'integrations';
-
 interface DashboardSidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
-  activeTab: DashboardSectionTab;
-  onSelectTab: (tab: DashboardSectionTab) => void;
   platformFilter: PlatformFilter;
-  onChangePlatformFilter: (filter: PlatformFilter) => void;
   followedChannels: FollowedChannel[];
   activeFollowedKey: string | null;
   onSelectChannel: (
@@ -65,11 +61,22 @@ interface DashboardSidebarProps {
   kickWebAutoSync?: boolean;
 }
 
+const NAV_LINKS: Array<{
+  href: string;
+  label: string;
+  icon: React.ReactNode;
+  showLiveCount?: boolean;
+}> = [
+  { href: '/dashboard', label: 'Visão Geral', icon: <LayoutGrid className="h-4 w-4" /> },
+  { href: '/ao-vivo', label: 'Ao Vivo', icon: <Radio className="h-4 w-4" />, showLiveCount: true },
+  { href: '/clipes', label: 'Clipes', icon: <Flame className="h-4 w-4" /> },
+  { href: '/meus-clipes', label: 'Meus Clipes', icon: <Scissors className="h-4 w-4" /> },
+  { href: '/integracoes', label: 'Integrações', icon: <Link2 className="h-4 w-4" /> }
+];
+
 export function DashboardSidebar({
   mobileOpen,
   onCloseMobile,
-  activeTab,
-  onSelectTab,
   platformFilter,
   followedChannels,
   activeFollowedKey,
@@ -89,6 +96,7 @@ export function DashboardSidebar({
   onOpenKickSync,
   kickWebAutoSync = false
 }: DashboardSidebarProps) {
+  const pathname = usePathname() || '/dashboard';
   const [showAddKick, setShowAddKick] = useState(false);
 
   const allGroupedChannels = useMemo(
@@ -108,39 +116,24 @@ export function DashboardSidebar({
     [allGroupedChannels]
   );
 
-  const navItems: Array<{
-    id: DashboardSectionTab;
-    label: string;
-    icon: React.ReactNode;
-  }> = [
-    { id: 'feed', label: 'Visão Geral', icon: <LayoutGrid className="h-4 w-4" /> },
-    { id: 'live', label: 'Ao Vivo', icon: <Radio className="h-4 w-4" /> },
-    { id: 'clips', label: 'Clipes', icon: <Flame className="h-4 w-4" /> },
-    { id: 'my-clips', label: 'Meus Clipes', icon: <Scissors className="h-4 w-4" /> },
-    { id: 'integrations', label: 'Integrações', icon: <Link2 className="h-4 w-4" /> }
-  ];
-
   const kickDisplayName =
     kickSession.authenticated && kickSession.user
       ? kickSession.user.name || kickSession.user.username
       : null;
 
   const sidebarContent = (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#0E1312]/95 text-zinc-100 backdrop-blur-md">
-      {/* Marca Viral Radar com destaque sutil violeta/esmeralda */}
-      <div className="flex h-[54px] shrink-0 items-center justify-between border-b border-white/[0.06] px-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#070B0A]/92 font-sans text-[#F4F7F6] backdrop-blur-xl">
+      {/* Marca Viral Radar */}
+      <div className="flex h-[56px] shrink-0 items-center justify-between border-b border-white/[0.06] px-4">
         <Link
           href="/dashboard"
-          onClick={() => {
-            onSelectTab('feed');
-            onCloseMobile();
-          }}
+          onClick={onCloseMobile}
           className="group flex items-center gap-2.5"
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-purple-400/30 bg-gradient-to-br from-purple-500/20 to-emerald-500/15 text-emerald-300 shadow-[0_0_18px_rgba(124,58,237,0.18)] transition group-hover:border-emerald-400/40">
-            <Zap className="h-3.5 w-3.5 fill-emerald-300/20" />
+          <span className="flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-xl border border-violet-400/25 bg-gradient-to-br from-violet-500/25 via-violet-500/10 to-emerald-500/20 text-emerald-300 shadow-[0_0_20px_rgba(16,185,129,0.16)] transition group-hover:border-emerald-400/40">
+            <Zap className="h-3.5 w-3.5 fill-emerald-300/25" />
           </span>
-          <span className="text-[15px] font-semibold tracking-tight text-white">
+          <span className="font-sans text-[15px] font-semibold tracking-tight text-white">
             Viral Radar
           </span>
         </Link>
@@ -149,55 +142,58 @@ export function DashboardSidebar({
           type="button"
           onClick={onCloseMobile}
           aria-label="Fechar menu"
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-[#141B19] hover:text-white lg:hidden cursor-pointer"
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-[#94A39F] transition hover:bg-white/5 hover:text-white lg:hidden cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Menu principal */}
-      <nav className="shrink-0 space-y-0.5 px-2.5 py-3">
-        {navItems.map((item) => {
-          const active = activeTab === item.id && !activeFollowedKey;
+      {/* Navegação entre telas independentes */}
+      <nav className="shrink-0 space-y-1 px-2.5 py-3">
+        {NAV_LINKS.map((item) => {
+          const active =
+            (pathname === item.href || pathname.startsWith(`${item.href}/`)) &&
+            !activeFollowedKey;
           return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                onSelectTab(item.id);
-                onCloseMobile();
-              }}
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={onCloseMobile}
               className={cn(
-                'relative flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium transition cursor-pointer',
+                'relative flex h-9 w-full items-center gap-2.5 rounded-xl border px-2.5 font-sans text-[13px] font-medium transition',
                 active
-                  ? 'bg-[#141B19] text-white ring-1 ring-purple-500/30 shadow-[0_0_16px_rgba(124,58,237,0.12)]'
-                  : 'text-zinc-400 hover:bg-[#141B19]/75 hover:text-zinc-100'
+                  ? 'border-violet-400/25 bg-gradient-to-r from-violet-500/15 to-emerald-500/5 text-white shadow-[0_8px_24px_-12px_rgba(124,58,237,0.35)]'
+                  : 'border-transparent text-[#94A39F] hover:bg-white/[0.04] hover:text-[#F4F7F6]'
               )}
             >
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r-full bg-[#8B5CF6]"
+                  className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r-full bg-gradient-to-b from-violet-400 to-emerald-400"
                 />
               )}
-              <span className={active ? 'text-[#A78BFA]' : 'text-zinc-500'}>
+              <span className={active ? 'text-[#A78BFA]' : 'text-[#647470]'}>
                 {item.icon}
               </span>
               <span className="truncate">{item.label}</span>
-              {item.id === 'live' && liveCount > 0 && (
-                <span className="ml-auto inline-flex items-center gap-1 rounded-md border border-white/[0.06] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-zinc-200">
-                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+              {item.showLiveCount && liveCount > 0 && (
+                <span className="ml-auto inline-flex items-center rounded-md border border-emerald-400/20 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-emerald-300">
                   {liveCount}
                 </span>
               )}
-            </button>
+            </Link>
           );
         })}
 
         <Link
           href="/analytics"
           onClick={onCloseMobile}
-          className="relative flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-zinc-400 transition hover:bg-[#141B19]/75 hover:text-zinc-100"
+          className={cn(
+            'relative flex h-9 w-full items-center gap-2.5 rounded-xl border px-2.5 font-sans text-[13px] font-medium transition',
+            pathname.startsWith('/analytics') && !activeFollowedKey
+              ? 'border-violet-400/25 bg-gradient-to-r from-violet-500/15 to-emerald-500/5 text-white shadow-[0_8px_24px_-12px_rgba(124,58,237,0.35)]'
+              : 'border-transparent text-[#94A39F] hover:bg-white/[0.04] hover:text-[#F4F7F6]'
+          )}
         >
           <span className="text-emerald-400">
             <BarChart3 className="h-4 w-4" />
@@ -210,10 +206,10 @@ export function DashboardSidebar({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-white/[0.06] pt-3">
         <div className="flex items-center justify-between px-3.5 pb-2">
           <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+            <span className="font-sans text-[11px] font-semibold uppercase tracking-wider text-[#94A39F]">
               Seguindo
             </span>
-            <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+            <span className="font-mono text-[11px] tabular-nums text-[#647470]">
               ({groupedChannels.length})
             </span>
           </div>
@@ -226,8 +222,8 @@ export function DashboardSidebar({
               className={cn(
                 'flex h-7 w-7 items-center justify-center rounded-lg p-1.5 transition cursor-pointer',
                 showAddKick
-                  ? 'bg-[#141B19] text-white ring-1 ring-purple-400/30'
-                  : 'text-zinc-400 hover:bg-[#141B19] hover:text-white'
+                  ? 'bg-white/10 text-white ring-1 ring-violet-400/30'
+                  : 'text-[#94A39F] hover:bg-white/5 hover:text-white'
               )}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -248,7 +244,7 @@ export function DashboardSidebar({
                 'flex h-7 w-7 items-center justify-center rounded-lg p-1.5 transition cursor-pointer',
                 kickWebAutoSync
                   ? 'text-emerald-400 hover:bg-emerald-500/15'
-                  : 'text-zinc-400 hover:bg-[#141B19] hover:text-white'
+                  : 'text-[#94A39F] hover:bg-white/5 hover:text-white'
               )}
             >
               <RefreshCw
@@ -273,13 +269,13 @@ export function DashboardSidebar({
                 onChange={(e) => onChangeKickFollowInput(e.target.value)}
                 placeholder="Adicionar canal Kick..."
                 aria-label="Seguir canal da Kick"
-                className="h-7.5 min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#070B0A] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition focus:border-emerald-400/35"
+                className="h-7.5 min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#0C1211] px-2.5 font-sans text-xs text-[#F4F7F6] placeholder:text-[#647470] outline-none transition focus:border-emerald-400/35"
               />
               <button
                 type="submit"
                 disabled={kickFollowLoading}
                 title="Adicionar"
-                className="flex h-7.5 items-center justify-center rounded-lg border border-purple-400/30 bg-[#7C3AED] px-2.5 text-xs font-medium text-white transition hover:bg-[#6D28D9] disabled:opacity-50 cursor-pointer"
+                className="flex h-7.5 items-center justify-center rounded-lg border border-violet-400/30 bg-[#7C3AED] px-2.5 font-sans text-xs font-medium text-white transition hover:bg-[#6D28D9] disabled:opacity-50 cursor-pointer"
               >
                 OK
               </button>
@@ -291,7 +287,7 @@ export function DashboardSidebar({
                   onOpenKickSync();
                   onCloseMobile();
                 }}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400/20 bg-emerald-500/10 py-1 text-[11px] font-medium text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400/20 bg-emerald-500/10 py-1 font-sans text-[11px] font-medium text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
               >
                 <Sparkles className="h-3 w-3" />
                 {kickWebAutoSync
@@ -304,7 +300,7 @@ export function DashboardSidebar({
 
         <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-3 [scrollbar-width:thin]">
           {groupedChannels.length === 0 ? (
-            <p className="px-2.5 py-4 text-xs leading-relaxed text-zinc-400">
+            <p className="px-2.5 py-4 font-sans text-xs leading-relaxed text-[#94A39F]">
               {platformFilter === 'multistream'
                 ? 'Nenhum streamer seguido está vinculado simultaneamente na Twitch e Kick.'
                 : platformFilter === 'twitch'
@@ -324,6 +320,10 @@ export function DashboardSidebar({
                 (twitchChannel &&
                   activeFollowedKey === `twitch:${twitchChannel.slug || twitchChannel.login}`) ||
                 (kickChannel && activeFollowedKey === `kick:${kickSlug}`);
+
+              const livePlatforms = group.platforms.filter(
+                (plat) => group.byPlatform[plat]?.is_live
+              );
 
               const tooltipParts: string[] = [];
               if (isMulti) {
@@ -383,10 +383,10 @@ export function DashboardSidebar({
                     }
                   }}
                   className={cn(
-                    'group relative flex h-8.5 items-center gap-2.5 rounded-lg px-2 transition cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-purple-400/40',
+                    'group relative flex h-8.5 items-center gap-2.5 rounded-lg px-2 transition cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-violet-400/40',
                     isSelected
-                      ? 'bg-[#141B19] text-white ring-1 ring-purple-500/30'
-                      : 'hover:bg-[#141B19]/80'
+                      ? 'bg-[#0F1715] text-white ring-1 ring-violet-500/30'
+                      : 'hover:bg-white/[0.04]'
                   )}
                 >
                   <StreamerAvatar
@@ -396,15 +396,15 @@ export function DashboardSidebar({
                     platforms={group.platforms}
                     size="sm"
                     offline={!group.is_live}
-                    ringClassName="ring-[#0E1312]"
+                    ringClassName="ring-[#070B0A]"
                   />
 
                   <span
                     className={cn(
-                      'min-w-0 flex-1 truncate text-xs font-medium transition-colors',
+                      'min-w-0 flex-1 truncate font-sans text-xs font-medium transition-colors',
                       group.is_live
-                        ? 'text-zinc-100 group-hover:text-white'
-                        : 'text-zinc-300/70 group-hover:text-zinc-100'
+                        ? 'text-[#F4F7F6] group-hover:text-white'
+                        : 'text-[#94A39F]/80 group-hover:text-[#F4F7F6]'
                     )}
                   >
                     {ch.name}
@@ -417,9 +417,26 @@ export function DashboardSidebar({
                     )}
                   >
                     {group.is_live && (
-                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium tabular-nums text-zinc-200">
-                        <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                        {formatCompactNumber(group.total_viewer_count)}
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#F4F7F6]">
+                        {/* Mini ponto(s) da plataforma ativa (sem repetir bolinhas vermelhas em toda linha) */}
+                        <span className="inline-flex items-center gap-0.5">
+                          {(livePlatforms.length > 0 ? livePlatforms : [ch.platform]).map(
+                            (plat) => (
+                              <span
+                                key={plat}
+                                className={cn(
+                                  'h-1.5 w-1.5 rounded-full',
+                                  plat === 'kick'
+                                    ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.55)]'
+                                    : 'bg-purple-400 shadow-[0_0_6px_rgba(167,139,250,0.55)]'
+                                )}
+                              />
+                            )
+                          )}
+                        </span>
+                        <span className="font-mono tabular-nums">
+                          {formatCompactNumber(group.total_viewer_count)}
+                        </span>
                       </span>
                     )}
                   </div>
@@ -433,7 +450,7 @@ export function DashboardSidebar({
                       }}
                       title={`Remover ${ch.name} da Kick`}
                       aria-label={`Deixar de seguir ${ch.name} na Kick`}
-                      className="absolute right-1.5 flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 opacity-0 transition hover:bg-white/10 hover:text-white group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+                      className="absolute right-1.5 flex h-6 w-6 items-center justify-center rounded-md text-[#94A39F] opacity-0 transition hover:bg-white/10 hover:text-white group-hover:opacity-100 focus:opacity-100 cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -446,46 +463,43 @@ export function DashboardSidebar({
       </div>
 
       {/* Rodapé: CONTAS CONECTADAS + Encerrar sessão */}
-      <div className="shrink-0 border-t border-white/[0.06] bg-[#0A0E0D] p-3">
+      <div className="shrink-0 border-t border-white/[0.06] bg-[#070B0A] p-3">
         <div className="mb-2 flex items-center justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+          <span className="font-sans text-[10px] font-semibold uppercase tracking-wider text-[#647470]">
             Contas conectadas
           </span>
-          <button
-            type="button"
-            onClick={() => {
-              onSelectTab('integrations');
-              onCloseMobile();
-            }}
-            className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-300/90 transition hover:text-emerald-200 cursor-pointer"
+          <Link
+            href="/integracoes"
+            onClick={onCloseMobile}
+            className="inline-flex items-center gap-0.5 font-sans text-[11px] font-medium text-emerald-300/90 transition hover:text-emerald-200"
           >
             Integrações
             <ChevronRight className="h-3 w-3" />
-          </button>
+          </Link>
         </div>
 
         <div className="space-y-1.5">
           {twitchUser ? (
-            <div className="group flex h-8 items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#0E1312] px-2.5 transition hover:border-purple-400/25">
+            <div className="group flex h-8 items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0C1211] px-2.5 transition hover:border-purple-400/25">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded bg-purple-500/15 text-purple-300">
+                <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border border-purple-500/25 bg-purple-500/15 text-purple-300">
                   <SiTwitch className="h-2.5 w-2.5" />
                 </span>
                 <span
                   title={twitchUser.display_name}
-                  className="truncate text-xs font-medium text-zinc-200"
+                  className="truncate font-sans text-xs font-medium text-[#F4F7F6]"
                 >
                   {twitchUser.display_name}
                 </span>
               </div>
               <div className="flex shrink-0 items-center">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)] group-hover:hidden" />
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)] group-hover:hidden" />
                 <button
                   type="button"
                   onClick={onDisconnectTwitch}
                   title="Desconectar Twitch"
                   aria-label="Desconectar Twitch"
-                  className="hidden text-[11px] font-medium text-zinc-400 hover:text-rose-300 group-hover:inline cursor-pointer"
+                  className="hidden font-sans text-[11px] font-medium text-[#94A39F] hover:text-rose-300 group-hover:inline cursor-pointer"
                 >
                   Desconectar
                 </button>
@@ -494,7 +508,7 @@ export function DashboardSidebar({
           ) : (
             <a
               href="/auth/twitch"
-              className="flex h-8 w-full items-center justify-between rounded-lg border border-purple-500/25 bg-purple-500/10 px-2.5 text-xs font-medium text-purple-200 transition hover:bg-purple-500/20 hover:text-white"
+              className="flex h-8 w-full items-center justify-between rounded-xl border border-purple-500/25 bg-purple-500/15 px-2.5 font-sans text-xs font-medium text-purple-300 transition hover:bg-purple-500/25 hover:text-white"
             >
               <span className="inline-flex items-center gap-2">
                 <SiTwitch className="h-3 w-3 text-purple-300" />
@@ -505,26 +519,26 @@ export function DashboardSidebar({
           )}
 
           {kickDisplayName ? (
-            <div className="group flex h-8 items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#0E1312] px-2.5 transition hover:border-emerald-400/25">
+            <div className="group flex h-8 items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#0C1211] px-2.5 transition hover:border-emerald-400/25">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded bg-emerald-500/15 text-emerald-300">
+                <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border border-emerald-500/25 bg-emerald-500/15 text-emerald-300">
                   <SiKick className="h-2.5 w-2.5" />
                 </span>
                 <span
                   title={kickDisplayName}
-                  className="truncate text-xs font-medium text-zinc-200"
+                  className="truncate font-sans text-xs font-medium text-[#F4F7F6]"
                 >
                   {kickDisplayName}
                 </span>
               </div>
               <div className="flex shrink-0 items-center">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)] group-hover:hidden" />
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)] group-hover:hidden" />
                 <button
                   type="button"
                   onClick={onDisconnectKick}
                   title="Desconectar Kick"
                   aria-label="Desconectar Kick"
-                  className="hidden text-[11px] font-medium text-zinc-400 hover:text-rose-300 group-hover:inline cursor-pointer"
+                  className="hidden font-sans text-[11px] font-medium text-[#94A39F] hover:text-rose-300 group-hover:inline cursor-pointer"
                 >
                   Desconectar
                 </button>
@@ -533,7 +547,7 @@ export function DashboardSidebar({
           ) : (
             <a
               href="/auth/kick"
-              className="flex h-8 w-full items-center justify-between rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/20 hover:text-white"
+              className="flex h-8 w-full items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-500/15 px-2.5 font-sans text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25 hover:text-white"
             >
               <span className="inline-flex items-center gap-2">
                 <SiKick className="h-3 w-3 text-emerald-300" />
@@ -548,7 +562,7 @@ export function DashboardSidebar({
           type="button"
           id="global-logout-btn"
           onClick={onGlobalLogout}
-          className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium text-zinc-500 transition hover:bg-[#141B19] hover:text-zinc-200 cursor-pointer"
+          className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-lg font-sans text-[11px] font-medium text-[#647470] transition hover:bg-white/[0.04] hover:text-[#F4F7F6] cursor-pointer"
         >
           <LogOut className="h-3 w-3" />
           Encerrar sessão

@@ -1558,42 +1558,56 @@ function createApp(deps = {}) {
       const clipMap = new Map();
       let nextCursor = null;
       let monitoredChannelsCount = 0;
+      let pendingColdChannelsCount = 0;
 
       if (followed.length > 0 && scope !== 'discover') {
+        const feedStartedAt = Date.now();
         const prioritized = (await prioritizeFollowedKickChannels(followed, sid)).slice(0, 100);
-        // Inclui todos os canais que já estão em cache (0ms) + até 15 canais frios priorizados (ao vivo/ativos primeiro),
-        // processados com concorrência máxima = 2 e intervalo controlado pelo scheduler do KickUnofficialApi.
-        const maxColdFetches = kickUnofficialApi.requestDelayMs > 0 ? 15 : prioritized.length;
+        // Inclui todos os canais já em cache (0ms) + até 8 canais frios priorizados (ao vivo primeiro)
+        // dentro de um orçamento estrito de 5.5s para evitar timeout 504 na Vercel e K 0 na carga inicial.
+        const isThrottled = kickUnofficialApi.requestDelayMs > 0;
+        const maxColdFetches = isThrottled ? 8 : prioritized.length;
+        const coldBudgetMs = isThrottled ? 5500 : Number.POSITIVE_INFINITY;
         let coldCount = 0;
         const selectedChannels = [];
 
         for (const ch of prioritized) {
-          const isCached = kickUnofficialApi.hasFreshChannelClipsCache?.(ch.slug, {
-            days,
-            sortBy
-          });
+          const isCached = Boolean(
+            kickUnofficialApi.hasFreshChannelClipsCache?.(ch.slug, {
+              days,
+              sortBy
+            })
+          );
           if (isCached) {
-            selectedChannels.push(ch);
+            selectedChannels.push({ channel: ch, isCached: true });
           } else if (coldCount < maxColdFetches) {
             coldCount += 1;
-            selectedChannels.push(ch);
+            selectedChannels.push({ channel: ch, isCached: false });
           }
         }
-        monitoredChannelsCount = selectedChannels.length;
+        pendingColdChannelsCount = Math.max(0, prioritized.length - selectedChannels.length);
 
+        let scannedCount = 0;
         const perChannelResults = await mapWithConcurrency(
           selectedChannels,
           2,
-          (ch, idx) =>
-            kickUnofficialApi
+          async ({ channel: ch, isCached }, idx) => {
+            if (!isCached && Date.now() - feedStartedAt > coldBudgetMs) {
+              pendingColdChannelsCount += 1;
+              return null;
+            }
+            scannedCount += 1;
+            return kickUnofficialApi
               .getChannelClips(ch.slug, {
                 days,
                 sortBy,
-                singlePage: idx >= 20,
+                singlePage: isThrottled || idx >= 20,
                 isolateRateLimit: true
               })
-              .catch(() => null)
+              .catch(() => null);
+          }
         );
+        monitoredChannelsCount = scannedCount;
 
         for (const result of perChannelResults) {
           for (const clip of result?.clips || []) {
@@ -1625,6 +1639,7 @@ function createApp(deps = {}) {
         platform: 'kick',
         followedCount: followed.length,
         monitoredChannelsCount,
+        pendingColdChannelsCount,
         totalClipsCount: scope === 'followed' ? followedClipsTotal : sortedAllClips.length,
         followedClipsCount: followedClipsTotal,
         clips,

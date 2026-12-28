@@ -10,6 +10,8 @@
     "autosync": "node scripts/git-autosync.js"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
     "@tabler/icons-react": "^3.55.0",
     "@types/pg": "^8.23.1",
     "@vercel/blob": "^2.9.0",
