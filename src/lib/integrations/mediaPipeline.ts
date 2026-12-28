@@ -229,8 +229,12 @@ export async function applyCustomVerticalCropToFile(
   let overlayPath: string | null = null;
   const ffmpegBin = resolveFfmpegBin();
 
-  const cam = clampCropRect(cropConfig.camRect, { x: 0.03, y: 0.05, w: 0.26, h: 0.3 });
-  const game = clampCropRect(cropConfig.gameRect, { x: 0.26, y: 0, w: 0.48, h: 1 });
+  const defaultGameFallback: VerticalCropRect =
+    cropConfig.layoutMode === 'full'
+      ? { x: 0.3418, y: 0, w: 0.3164, h: 1 }
+      : { x: 0.2566, y: 0, w: 0.4868, h: 1 };
+  const cam = clampCropRect(cropConfig.camRect, { x: 0.025, y: 0.04, w: 0.2531, h: 0.28 });
+  const game = clampCropRect(cropConfig.gameRect, defaultGameFallback);
 
   const overlayBuf = decodeValidatedOverlayPng(cropConfig.overlayPngDataUrl);
   if (overlayBuf) {

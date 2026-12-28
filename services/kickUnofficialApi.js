@@ -65,12 +65,21 @@ function extractClipsPayload(payload) {
   return { authoritativeV1: false, clips: [], nextCursor: null };
 }
 
+function computeAccurateViewsPerHour(viewCount, createdAtMs, nowMs = Date.now()) {
+  const views = Math.max(0, Number(viewCount) || 0);
+  if (views === 0) return 0;
+  const elapsedHours = Number.isNaN(createdAtMs)
+    ? 1
+    : Math.max(0, (nowMs - createdAtMs) / (1000 * 60 * 60));
+  // Piso mínimo de 1h para impedir inflação artificial de 10x em clipes recém-criados (< 60 min)
+  const effectiveHours = Math.max(elapsedHours, 1);
+  const rawVph = views / effectiveHours;
+  return rawVph >= 10 ? Math.round(rawVph) : Math.round(rawVph * 10) / 10;
+}
+
 function normalizeKickClip(clip, fallbackChannel = {}) {
   const now = Date.now();
   const createdAtMs = clip?.created_at ? new Date(clip.created_at).getTime() : NaN;
-  const hoursSinceCreation = Number.isNaN(createdAtMs)
-    ? 1
-    : Math.max((now - createdAtMs) / (1000 * 60 * 60), 0.1);
 
   const viewCount = Number(clip?.views_count ?? clip?.view_count ?? clip?.views ?? 0);
   const likesCount = Number(clip?.likes_count ?? clip?.likes ?? 0);
@@ -118,7 +127,7 @@ function normalizeKickClip(clip, fallbackChannel = {}) {
           slug: clip.category.slug || ''
         }
       : null,
-    views_per_hour: Math.round(viewCount / hoursSinceCreation)
+    views_per_hour: computeAccurateViewsPerHour(viewCount, createdAtMs, now)
   };
 }
 
@@ -132,7 +141,12 @@ function sortClipsList(clips, sortBy) {
       return b.likes_count - a.likes_count;
     });
   } else {
-    copy.sort((a, b) => b.views_per_hour - a.views_per_hour);
+    copy.sort((a, b) => {
+      const vphDiff = (b.views_per_hour || 0) - (a.views_per_hour || 0);
+      if (vphDiff !== 0) return vphDiff;
+      if ((b.view_count || 0) !== (a.view_count || 0)) return (b.view_count || 0) - (a.view_count || 0);
+      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+    });
   }
   return copy;
 }

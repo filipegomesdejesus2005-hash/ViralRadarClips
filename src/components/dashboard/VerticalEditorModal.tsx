@@ -5,16 +5,24 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  Camera,
+  CheckCircle2,
   Crop,
+  Crosshair,
   Download,
   Eye,
   EyeOff,
+  Gamepad2,
+  Lock,
+  Maximize2,
   Pause,
   Play,
   Plus,
   RotateCcw,
+  ScanFace,
   Scissors,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
   Type,
@@ -22,7 +30,8 @@ import {
   Volume1,
   Volume2,
   VolumeX,
-  X
+  X,
+  ZoomIn
 } from 'lucide-react';
 import { SiInstagram, SiTiktok, SiYoutube } from 'react-icons/si';
 import { cn } from '@/lib/utils';
@@ -92,6 +101,81 @@ declare global {
 }
 
 type StudioTab = 'framing' | 'text' | 'logo';
+type ActiveCropLayer = 'cam' | 'game';
+type AiCamZoomMode = 'frame' | 'tight';
+
+// Proporções reais das zonas no canvas vertical 720x1280 (celular 9:16)
+const PHONE_CANVAS_W = 720;
+const PHONE_CANVAS_H = 1280;
+const PHONE_SPLIT_CAM_H = 448; // 35% do topo
+const PHONE_SPLIT_GAME_H = 832; // 65% da base
+
+/**
+ * Retorna a razão normalizada exata (k = w / h no vídeo de origem) para que o recorte preencha
+ * a zona correspondente do celular 9:16 com proporção 1:1 real (zero esticamento e zero achatamento).
+ */
+function getProportionalNormRatio(
+  target: ActiveCropLayer,
+  mode: 'split' | 'full',
+  videoAspect = 16 / 9
+): number {
+  const safeVideoAspect = Number.isFinite(videoAspect) && videoAspect > 0.2 ? videoAspect : 16 / 9;
+  const destAspect =
+    target === 'cam'
+      ? PHONE_CANVAS_W / PHONE_SPLIT_CAM_H
+      : mode === 'full'
+        ? PHONE_CANVAS_W / PHONE_CANVAS_H
+        : PHONE_CANVAS_W / PHONE_SPLIT_GAME_H;
+  return destAspect / safeVideoAspect;
+}
+
+function fitProportionalCropRect(params: {
+  centerX: number;
+  centerY: number;
+  targetHeight: number;
+  normRatio: number;
+  minHeight?: number;
+}): CropRect {
+  const k = Math.max(0.15, params.normRatio);
+  const maxH = Math.min(1, 1 / k);
+  const minH = Math.min(maxH, params.minHeight ?? 0.16);
+  let h = Math.max(minH, Math.min(maxH, params.targetHeight));
+  let w = h * k;
+  if (w > 1) {
+    w = 1;
+    h = w / k;
+  }
+  const x = Math.max(0, Math.min(1 - w, params.centerX - w / 2));
+  const y = Math.max(0, Math.min(1 - h, params.centerY - h / 2));
+  return {
+    x: Math.round(x * 10000) / 10000,
+    y: Math.round(y * 10000) / 10000,
+    w: Math.round(w * 10000) / 10000,
+    h: Math.round(h * 10000) / 10000
+  };
+}
+
+function buildDefaultCamRect(videoAspect = 16 / 9): CropRect {
+  const k = getProportionalNormRatio('cam', 'split', videoAspect);
+  const h = 0.28;
+  const w = Math.min(1, h * k);
+  return fitProportionalCropRect({
+    centerX: 0.025 + w / 2,
+    centerY: 0.04 + h / 2,
+    targetHeight: h,
+    normRatio: k
+  });
+}
+
+function buildDefaultGameRect(mode: 'split' | 'full', videoAspect = 16 / 9, centerX = 0.5): CropRect {
+  const k = getProportionalNormRatio('game', mode, videoAspect);
+  return fitProportionalCropRect({
+    centerX,
+    centerY: 0.5,
+    targetHeight: 1.0,
+    normRatio: k
+  });
+}
 
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
 
@@ -174,9 +258,20 @@ export function VerticalEditorModal({
   const hitBoxesRef = useRef<OverlayHitBox[]>([]);
 
   const [studioTab, setStudioTab] = useState<StudioTab>('framing');
-  const [camRect, setCamRect] = useState<CropRect>({ x: 0.03, y: 0.05, w: 0.26, h: 0.3 });
-  const [gameRect, setGameRect] = useState<CropRect>({ x: 0.26, y: 0.0, w: 0.48, h: 1.0 });
+  const [activeCropLayer, setActiveCropLayer] = useState<ActiveCropLayer>('cam');
+  const [videoAspect, setVideoAspect] = useState<number>(16 / 9);
+  const [camRect, setCamRect] = useState<CropRect>(() => buildDefaultCamRect(16 / 9));
+  const [gameRect, setGameRect] = useState<CropRect>(() => buildDefaultGameRect('split', 16 / 9));
   const [layoutMode, setLayoutMode] = useState<'split' | 'full'>('split');
+  const [aiCamZoomMode, setAiCamZoomMode] = useState<AiCamZoomMode>('frame');
+  const [isAiScanning, setIsAiScanning] = useState<boolean>(false);
+  const [aiConfidencePct, setAiConfidencePct] = useState<number | null>(null);
+  const [lastFaceBox, setLastFaceBox] = useState<{
+    xCenter: number;
+    yCenter: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   // Corte de duração do clipe (Início e Fim em segundos)
   const [trimStart, setTrimStart] = useState<number>(0);
@@ -222,6 +317,8 @@ export function VerticalEditorModal({
   const camRectRef = useRef(camRect);
   const gameRectRef = useRef(gameRect);
   const layoutModeRef = useRef(layoutMode);
+  const videoAspectRef = useRef(videoAspect);
+  const aiCamZoomModeRef = useRef(aiCamZoomMode);
   const textItemsRef = useRef(textItems);
   const logoOverlayRef = useRef(logoOverlay);
   const logoImageElRef = useRef(logoImageEl);
@@ -243,6 +340,12 @@ export function VerticalEditorModal({
   useEffect(() => {
     layoutModeRef.current = layoutMode;
   }, [layoutMode]);
+  useEffect(() => {
+    videoAspectRef.current = videoAspect;
+  }, [videoAspect]);
+  useEffect(() => {
+    aiCamZoomModeRef.current = aiCamZoomMode;
+  }, [aiCamZoomMode]);
   useEffect(() => {
     textItemsRef.current = textItems;
   }, [textItems]);
@@ -422,14 +525,41 @@ export function VerticalEditorModal({
     });
   }, []);
 
+  const applyAiFaceBox = useCallback(
+    (
+      box: { xCenter: number; yCenter: number; width: number; height: number },
+      modeOverride?: AiCamZoomMode
+    ) => {
+      const zoomMode = modeOverride ?? aiCamZoomModeRef.current;
+      const camK = getProportionalNormRatio('cam', 'split', videoAspectRef.current);
+      const heightMultiplier = zoomMode === 'tight' ? 2.45 : 3.15;
+      const minH = zoomMode === 'tight' ? 0.19 : 0.24;
+      const maxH = zoomMode === 'tight' ? 0.38 : 0.46;
+      const targetHeight = Math.min(maxH, Math.max(minH, box.height * heightMultiplier));
+
+      const nextCam = fitProportionalCropRect({
+        centerX: box.xCenter,
+        centerY: box.yCenter + box.height * 0.05,
+        targetHeight,
+        normRatio: camK,
+        minHeight: 0.16
+      });
+      camRectRef.current = nextCam;
+      setCamRect(nextCam);
+      setActiveCropLayer('cam');
+      renderVerticalFrame();
+    },
+    [renderVerticalFrame]
+  );
+
   const detectWebcamAutomatically = useCallback(async () => {
     const video = videoRef.current;
     if (!video || video.readyState < 2 || video.videoWidth === 0) {
-      setAiStatus('⏳ Aguardando vídeo carregar...');
+      setAiStatus('Aguardando frame do vídeo carregar...');
       return;
     }
     if (!window.FaceDetection) {
-      setAiStatus('⚠️ Biblioteca de IA ainda carregando...');
+      setAiStatus('Motor neural carregando — tente novamente em 1s.');
       return;
     }
 
@@ -439,12 +569,14 @@ export function VerticalEditorModal({
       });
       detector.setOptions({
         model: 'full',
-        minDetectionConfidence: 0.3
+        minDetectionConfidence: 0.28
       });
       detector.onResults((results) => {
+        setIsAiScanning(false);
         if (!results.detections || results.detections.length === 0) {
+          setAiConfidencePct(null);
           setAiStatus(
-            '⚠️ Rosto não encontrado neste frame. Pause onde o streamer aparece ou arraste manualmente.'
+            'Nenhum rosto visível neste instante. Avance para onde o streamer aparece ou posicione nos atalhos.'
           );
           return;
         }
@@ -454,22 +586,18 @@ export function VerticalEditorModal({
           return currScore > prevScore ? curr : prev;
         });
 
-        const box = bestFace.boundingBox;
-        const camWidth = Math.min(0.45, Math.max(0.2, box.width * 3.4));
-        const camHeight = Math.min(0.5, Math.max(0.22, box.height * 2.8));
-        const x = Math.max(0, Math.min(1 - camWidth, box.xCenter - camWidth / 2));
-        const y = Math.max(0, Math.min(1 - camHeight, box.yCenter - camHeight * 0.42));
-
-        const nextCam = { x, y, w: camWidth, h: camHeight };
-        camRectRef.current = nextCam;
-        setCamRect(nextCam);
-        renderVerticalFrame();
-        setAiStatus('✅ Webcam enquadrada automaticamente!');
+        const rawScore = bestFace.score?.[0] ?? 0.92;
+        const pct = Math.max(65, Math.min(99, Math.round(rawScore * 100)));
+        setAiConfidencePct(pct);
+        setLastFaceBox(bestFace.boundingBox);
+        applyAiFaceBox(bestFace.boundingBox);
+        setAiStatus(`Webcam rastreada com proporção 9:16 preservada (${pct}% precisão)`);
       });
       faceDetectorRef.current = detector;
     }
 
-    setAiStatus('🔍 Analisando frame com IA...');
+    setIsAiScanning(true);
+    setAiStatus('Escaneando frame em busca da webcam...');
     try {
       const tempCanvas = document.createElement('canvas');
       tempCanvas.width = video.videoWidth;
@@ -478,11 +606,14 @@ export function VerticalEditorModal({
       if (tempCtx) {
         tempCtx.drawImage(video, 0, 0, tempCanvas.width, tempCanvas.height);
         await faceDetectorRef.current.send({ image: tempCanvas });
+      } else {
+        setIsAiScanning(false);
       }
     } catch (err) {
-      setAiStatus(`❌ Erro na IA: ${err instanceof Error ? err.message : 'desconhecido'}`);
+      setIsAiScanning(false);
+      setAiStatus(`Falha ao analisar frame: ${err instanceof Error ? err.message : 'erro desconhecido'}`);
     }
-  }, [renderVerticalFrame]);
+  }, [applyAiFaceBox]);
 
   useEffect(() => {
     if (!clipId) return;
@@ -504,6 +635,18 @@ export function VerticalEditorModal({
     );
     setExportStatus('');
     setAiStatus('');
+    setIsAiScanning(false);
+    setAiConfidencePct(null);
+    setLastFaceBox(null);
+    setActiveCropLayer('cam');
+    setLayoutMode('split');
+    layoutModeRef.current = 'split';
+    const initialCam = buildDefaultCamRect(16 / 9);
+    const initialGame = buildDefaultGameRect('split', 16 / 9);
+    camRectRef.current = initialCam;
+    gameRectRef.current = initialGame;
+    setCamRect(initialCam);
+    setGameRect(initialGame);
     setLogoError(null);
     setPosterSnapshot(null);
     setPreparedCropConfig(null);
@@ -517,6 +660,23 @@ export function VerticalEditorModal({
     if (!video) return;
 
     let autoDetected = false;
+    let aspectSynced = false;
+
+    const syncVideoGeometry = () => {
+      if (aspectSynced || !video.videoWidth || !video.videoHeight) return;
+      const realAspect = video.videoWidth / video.videoHeight;
+      if (!Number.isFinite(realAspect) || realAspect <= 0.2) return;
+      aspectSynced = true;
+      videoAspectRef.current = realAspect;
+      setVideoAspect(realAspect);
+
+      const propCam = buildDefaultCamRect(realAspect);
+      const propGame = buildDefaultGameRect(layoutModeRef.current, realAspect);
+      camRectRef.current = propCam;
+      gameRectRef.current = propGame;
+      setCamRect(propCam);
+      setGameRect(propGame);
+    };
 
     const syncInitialDuration = (rawDur: number) => {
       if (!Number.isFinite(rawDur) || rawDur <= 0) return;
@@ -561,6 +721,7 @@ export function VerticalEditorModal({
     };
     const onLoadedMetadata = () => {
       syncInitialDuration(video.duration || 0);
+      syncVideoGeometry();
     };
     const onEnded = () => {
       const restartAt = trimStartRef.current || 0;
@@ -584,6 +745,7 @@ export function VerticalEditorModal({
     video.oncanplay = () => {
       setIsVideoReady(true);
       syncInitialDuration(video.duration || 0);
+      syncVideoGeometry();
       const targetVol = Math.max(0, Math.min(1, clipVolumeRef.current));
       const wantMuted = isMutedRef.current || targetVol <= 0;
       video.volume = targetVol;
@@ -828,49 +990,106 @@ export function VerticalEditorModal({
     isSeekingRef.current = false;
   }
 
-  function startDrag(e: React.MouseEvent, target: 'cam' | 'game', dir: string) {
+  function startDrag(
+    e: React.PointerEvent<HTMLElement>,
+    target: 'cam' | 'game',
+    dir: string
+  ) {
     e.stopPropagation();
     e.preventDefault();
     const stage = stageRef.current;
     if (!stage) return;
 
+    setActiveCropLayer(target);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer events
+    }
+
     const startX = e.clientX;
     const startY = e.clientY;
     const startRect = target === 'cam' ? { ...camRectRef.current } : { ...gameRectRef.current };
+    const k = getProportionalNormRatio(target, layoutModeRef.current, videoAspectRef.current);
+    const minH = target === 'cam' ? 0.15 : 0.28;
+    const maxH = Math.min(1, 1 / k);
 
-    const onMouseMove = (moveEvt: MouseEvent) => {
+    const onPointerMove = (moveEvt: PointerEvent) => {
       const bounds = stage.getBoundingClientRect();
+      if (bounds.width <= 0 || bounds.height <= 0) return;
       const dx = (moveEvt.clientX - startX) / bounds.width;
       const dy = (moveEvt.clientY - startY) / bounds.height;
-      const minSize = 0.08;
 
-      let { x, y, w, h } = startRect;
+      let next: CropRect;
 
       if (dir === 'move') {
-        x = Math.max(0, Math.min(1 - w, x + dx));
-        y = Math.max(0, Math.min(1 - h, y + dy));
+        let nextX = Math.max(0, Math.min(1 - startRect.w, startRect.x + dx));
+        const nextY = Math.max(0, Math.min(1 - startRect.h, startRect.y + dy));
+        // Imã suave no centro horizontal para manter gameplay alinhada
+        if (target === 'game' && Math.abs(nextX + startRect.w / 2 - 0.5) < 0.016) {
+          nextX = Math.max(0, Math.min(1 - startRect.w, 0.5 - startRect.w / 2));
+        }
+        next = {
+          x: Math.round(nextX * 10000) / 10000,
+          y: Math.round(nextY * 10000) / 10000,
+          w: startRect.w,
+          h: startRect.h
+        };
       } else {
-        if (dir.includes('e')) {
-          w = Math.max(minSize, Math.min(1 - x, w + dx));
+        // Redimensionamento 100% proporcional à tela do celular (w = h * k)
+        let desiredH = startRect.h;
+        if ((dir === 'e' || dir === 'w') && !dir.includes('n') && !dir.includes('s')) {
+          const desiredW = dir === 'e' ? startRect.w + dx : startRect.w - dx;
+          desiredH = desiredW / k;
+        } else if ((dir === 'n' || dir === 's') && !dir.includes('e') && !dir.includes('w')) {
+          desiredH = dir === 's' ? startRect.h + dy : startRect.h - dy;
+        } else {
+          const deltaW = dir.includes('e') ? dx : -dx;
+          const deltaH = dir.includes('s') ? dy : -dy;
+          desiredH = startRect.h + (deltaH + deltaW / k) / 2;
         }
-        if (dir.includes('w')) {
-          const maxLeft = x + w - minSize;
-          const newX = Math.max(0, Math.min(maxLeft, x + dx));
-          w += x - newX;
-          x = newX;
+
+        let nextH = Math.max(minH, Math.min(maxH, desiredH));
+        let nextW = nextH * k;
+        if (nextW > 1) {
+          nextW = 1;
+          nextH = nextW / k;
         }
-        if (dir.includes('s')) {
-          h = Math.max(minSize, Math.min(1 - y, h + dy));
-        }
-        if (dir.includes('n')) {
-          const maxTop = y + h - minSize;
-          const newY = Math.max(0, Math.min(maxTop, y + dy));
-          h += y - newY;
-          y = newY;
-        }
+
+        const anchorX =
+          dir.includes('w') && !dir.includes('e')
+            ? startRect.x + startRect.w
+            : dir.includes('e') && !dir.includes('w')
+              ? startRect.x
+              : startRect.x + startRect.w / 2;
+        const anchorY =
+          dir.includes('n') && !dir.includes('s')
+            ? startRect.y + startRect.h
+            : dir.includes('s') && !dir.includes('n')
+              ? startRect.y
+              : startRect.y + startRect.h / 2;
+
+        const rawX =
+          dir.includes('w') && !dir.includes('e')
+            ? anchorX - nextW
+            : dir.includes('e') && !dir.includes('w')
+              ? anchorX
+              : anchorX - nextW / 2;
+        const rawY =
+          dir.includes('n') && !dir.includes('s')
+            ? anchorY - nextH
+            : dir.includes('s') && !dir.includes('n')
+              ? anchorY
+              : anchorY - nextH / 2;
+
+        next = {
+          x: Math.round(Math.max(0, Math.min(1 - nextW, rawX)) * 10000) / 10000,
+          y: Math.round(Math.max(0, Math.min(1 - nextH, rawY)) * 10000) / 10000,
+          w: Math.round(nextW * 10000) / 10000,
+          h: Math.round(nextH * 10000) / 10000
+        };
       }
 
-      const next = { x, y, w, h };
       if (target === 'cam') {
         camRectRef.current = next;
         setCamRect(next);
@@ -880,13 +1099,15 @@ export function VerticalEditorModal({
       }
     };
 
-    const onMouseUp = () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+    const onPointerUp = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
     };
 
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
   }
 
   // Arraste direto de Textos e da Logo na tela do celular 9:16 (mouse + touch)
@@ -1069,19 +1290,103 @@ export function VerticalEditorModal({
     }
   }
 
-  function applyPreset(preset: 'tl' | 'tr' | 'bl' | 'br') {
-    const w = 0.26;
-    const h = 0.32;
-    const next: CropRect =
-      preset === 'tl'
-        ? { x: 0.02, y: 0.04, w, h }
-        : preset === 'tr'
-          ? { x: 1 - w - 0.02, y: 0.04, w, h }
-          : preset === 'bl'
-            ? { x: 0.02, y: 1 - h - 0.04, w, h }
-            : { x: 1 - w - 0.02, y: 1 - h - 0.04, w, h };
+  function handleChangeLayoutMode(nextMode: 'split' | 'full') {
+    layoutModeRef.current = nextMode;
+    setLayoutMode(nextMode);
+    if (nextMode === 'full') {
+      setActiveCropLayer('game');
+    }
+    const prevGame = gameRectRef.current;
+    const prevCenterX = prevGame.x + prevGame.w / 2;
+    const nextGame = buildDefaultGameRect(nextMode, videoAspectRef.current, prevCenterX);
+    gameRectRef.current = nextGame;
+    setGameRect(nextGame);
+  }
+
+  function applyPreset(preset: 'tl' | 'tc' | 'tr' | 'bl' | 'br') {
+    const k = getProportionalNormRatio('cam', 'split', videoAspectRef.current);
+    const curH = Math.max(0.18, Math.min(0.45, camRectRef.current.h || 0.28));
+    const w = Math.min(1, curH * k);
+    const h = w / k;
+    const padX = 0.02;
+    const padY = 0.035;
+
+    const x =
+      preset === 'tl' || preset === 'bl'
+        ? padX
+        : preset === 'tr' || preset === 'br'
+          ? 1 - w - padX
+          : (1 - w) / 2;
+    const y = preset === 'bl' || preset === 'br' ? 1 - h - padY : padY;
+
+    const next: CropRect = {
+      x: Math.round(Math.max(0, Math.min(1 - w, x)) * 10000) / 10000,
+      y: Math.round(Math.max(0, Math.min(1 - h, y)) * 10000) / 10000,
+      w: Math.round(w * 10000) / 10000,
+      h: Math.round(h * 10000) / 10000
+    };
     camRectRef.current = next;
     setCamRect(next);
+    setActiveCropLayer('cam');
+  }
+
+  function applyGameplayHorizontalAnchor(anchor: 'left' | 'center' | 'right' | 'reset') {
+    const k = getProportionalNormRatio('game', layoutModeRef.current, videoAspectRef.current);
+    if (anchor === 'reset') {
+      const fresh = buildDefaultGameRect(layoutModeRef.current, videoAspectRef.current, 0.5);
+      gameRectRef.current = fresh;
+      setGameRect(fresh);
+      setActiveCropLayer('game');
+      return;
+    }
+    const cur = gameRectRef.current;
+    const w = Math.min(1, cur.h * k);
+    const h = w / k;
+    const x = anchor === 'left' ? 0 : anchor === 'right' ? 1 - w : (1 - w) / 2;
+    const next: CropRect = {
+      x: Math.round(Math.max(0, Math.min(1 - w, x)) * 10000) / 10000,
+      y: Math.round(Math.max(0, Math.min(1 - h, cur.y)) * 10000) / 10000,
+      w: Math.round(w * 10000) / 10000,
+      h: Math.round(h * 10000) / 10000
+    };
+    gameRectRef.current = next;
+    setGameRect(next);
+    setActiveCropLayer('game');
+  }
+
+  function handleLayerZoomPct(target: ActiveCropLayer, zoomPct: number) {
+    // zoomPct: 100% = enquadramento base máximo proporcional, 220% = close aproximado sem distorcer
+    const clampedZoom = Math.max(100, Math.min(240, zoomPct));
+    const k = getProportionalNormRatio(target, layoutModeRef.current, videoAspectRef.current);
+    const maxBaseH = target === 'cam' ? Math.min(0.46, 1 / k) : Math.min(1, 1 / k);
+    const minH = target === 'cam' ? 0.15 : 0.34;
+    const targetHeight = Math.max(minH, Math.min(maxBaseH, maxBaseH / (clampedZoom / 100)));
+
+    const current = target === 'cam' ? camRectRef.current : gameRectRef.current;
+    const fitted = fitProportionalCropRect({
+      centerX: current.x + current.w / 2,
+      centerY: current.y + current.h / 2,
+      targetHeight,
+      normRatio: k,
+      minHeight: minH
+    });
+
+    if (target === 'cam') {
+      camRectRef.current = fitted;
+      setCamRect(fitted);
+    } else {
+      gameRectRef.current = fitted;
+      setGameRect(fitted);
+    }
+    setActiveCropLayer(target);
+  }
+
+  function handleSelectAiZoomMode(nextZoomMode: AiCamZoomMode) {
+    aiCamZoomModeRef.current = nextZoomMode;
+    setAiCamZoomMode(nextZoomMode);
+    if (lastFaceBox) {
+      applyAiFaceBox(lastFaceBox, nextZoomMode);
+    }
   }
 
   function buildFinalCropConfig(): VerticalCropConfig {
@@ -1244,18 +1549,54 @@ export function VerticalEditorModal({
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.48fr_0.88fr] items-start">
           {/* Coluna Esquerda: Palco 16:9 + Timeline & Áudio + Abas Criativas */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                1. Recorte 16:9 (Webcam roxa + Gameplay verde):
-              </p>
-              <span className="text-[11px] text-zinc-500">
-                Dica: arraste textos e logo direto no celular à direita →
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-[#9146ff]/20 font-mono text-[11px] font-bold text-[#c4b5fd]">
+                  1
+                </span>
+                <p className="text-xs font-semibold tracking-wide text-zinc-200">
+                  Palco 16:9 com Proporção de Celular Travada
+                </p>
+                <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
+                  <Lock className="h-2.5 w-2.5" />
+                  Zero Distorção
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {layoutMode === 'split' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveCropLayer('cam')}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition cursor-pointer',
+                      activeCropLayer === 'cam'
+                        ? 'border-[#9146ff] bg-[#9146ff]/25 text-white shadow-[0_0_12px_rgba(145,70,255,0.3)]'
+                        : 'border-white/10 bg-zinc-900 text-zinc-400 hover:text-white'
+                    )}
+                  >
+                    <Camera className="h-3 w-3 text-[#bf94ff]" />
+                    Webcam
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveCropLayer('game')}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition cursor-pointer',
+                    activeCropLayer === 'game' || layoutMode === 'full'
+                      ? 'border-[#53fc18]/70 bg-[#53fc18]/15 text-[#53fc18] shadow-[0_0_12px_rgba(83,252,24,0.2)]'
+                      : 'border-white/10 bg-zinc-900 text-zinc-400 hover:text-white'
+                  )}
+                >
+                  <Gamepad2 className="h-3 w-3" />
+                  Gameplay
+                </button>
+              </div>
             </div>
 
             <div
               ref={stageRef}
-              className="relative aspect-video w-full select-none overflow-hidden rounded-xl border border-white/15 bg-black shadow-xl"
+              className="relative aspect-video w-full select-none overflow-hidden rounded-2xl border border-white/15 bg-black shadow-[0_18px_45px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.04]"
             >
               <video
                 ref={videoRef}
@@ -1264,48 +1605,112 @@ export function VerticalEditorModal({
                 className="h-full w-full object-fill"
               />
 
+              {/* Efeito Laser de Scanner IA quando ativo */}
+              {isAiScanning && (
+                <div className="pointer-events-none absolute inset-0 z-30 bg-gradient-to-b from-[#9146ff]/18 via-cyan-400/12 to-transparent animate-pulse">
+                  <div className="absolute inset-x-0 top-1/3 h-0.5 bg-gradient-to-r from-transparent via-cyan-300 to-transparent shadow-[0_0_14px_#22d3ee]" />
+                </div>
+              )}
+
+              {/* Viewfinder Moderno: WEBCAM */}
               {layoutMode === 'split' && (
                 <div
-                  onMouseDown={(e) => startDrag(e, 'cam', 'move')}
+                  onPointerDown={(e) => startDrag(e, 'cam', 'move')}
                   style={{
                     left: `${camRect.x * 100}%`,
                     top: `${camRect.y * 100}%`,
                     width: `${camRect.w * 100}%`,
                     height: `${camRect.h * 100}%`
                   }}
-                  className="absolute z-20 cursor-move border-2 border-[#9146ff] bg-[#9146ff]/22"
+                  className={cn(
+                    'group/cam absolute cursor-move touch-none rounded-lg transition-shadow duration-150',
+                    activeCropLayer === 'cam'
+                      ? 'z-30 border-2 border-[#a855f7] bg-[#9146ff]/18 shadow-[0_0_0_1px_rgba(168,85,247,0.4),0_0_24px_rgba(145,70,255,0.4)]'
+                      : 'z-20 border border-[#9146ff]/80 bg-[#9146ff]/10 hover:border-[#a855f7]'
+                  )}
                 >
-                  <span className="pointer-events-none absolute top-1 left-1 rounded bg-[#9146ff] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
-                    📷 WEBCAM
+                  {/* Cantoneiras estilo Viewfinder Cinema */}
+                  <span className="pointer-events-none absolute -top-0.5 -left-0.5 h-3 w-3 rounded-tl-md border-t-2 border-l-2 border-white" />
+                  <span className="pointer-events-none absolute -top-0.5 -right-0.5 h-3 w-3 rounded-tr-md border-t-2 border-r-2 border-white" />
+                  <span className="pointer-events-none absolute -bottom-0.5 -left-0.5 h-3 w-3 rounded-bl-md border-b-2 border-l-2 border-white" />
+                  <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-br-md border-b-2 border-r-2 border-white" />
+
+                  {/* Mira sutil de centro */}
+                  <Crosshair className="pointer-events-none absolute top-1/2 left-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 text-white/35 opacity-0 transition-opacity group-hover/cam:opacity-100" />
+
+                  {/* Badge Glassmorphic Webcam */}
+                  <span className="pointer-events-none absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md border border-white/20 bg-[#120d1d]/85 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-md backdrop-blur-md">
+                    <Camera className="h-2.5 w-2.5 text-[#c084fc]" />
+                    <span>WEBCAM</span>
+                    {aiConfidencePct && (
+                      <span className="ml-0.5 rounded bg-[#9146ff]/40 px-1 font-mono text-[9px] text-cyan-200">
+                        IA {aiConfidencePct}%
+                      </span>
+                    )}
                   </span>
+
                   {HANDLES.map((dir) => (
                     <div
                       key={dir}
-                      onMouseDown={(e) => startDrag(e, 'cam', dir)}
-                      className={`absolute z-30 h-2.5 w-2.5 rounded-sm border-2 border-[#09090b] bg-white ${HANDLE_CLASSES[dir]}`}
+                      onPointerDown={(e) => startDrag(e, 'cam', dir)}
+                      className={cn(
+                        'absolute z-30 h-3 w-3 rounded-full border-2 border-[#120d1d] bg-white shadow-[0_0_8px_rgba(168,85,247,0.9)] transition-transform hover:scale-125 touch-none',
+                        HANDLE_CLASSES[dir]
+                      )}
                     />
                   ))}
                 </div>
               )}
 
+              {/* Viewfinder Moderno: GAMEPLAY */}
               <div
-                onMouseDown={(e) => startDrag(e, 'game', 'move')}
+                onPointerDown={(e) => startDrag(e, 'game', 'move')}
                 style={{
                   left: `${gameRect.x * 100}%`,
                   top: `${gameRect.y * 100}%`,
                   width: `${gameRect.w * 100}%`,
                   height: `${gameRect.h * 100}%`
                 }}
-                className="absolute z-10 cursor-move border-2 border-dashed border-[#00e676] bg-[#00e676]/12"
+                className={cn(
+                  'group/game absolute cursor-move touch-none rounded-lg transition-shadow duration-150',
+                  activeCropLayer === 'game' || layoutMode === 'full'
+                    ? 'z-20 border-2 border-[#53fc18] bg-[#53fc18]/[0.07] shadow-[0_0_0_9999px_rgba(0,0,0,0.42),0_0_24px_rgba(83,252,24,0.28)]'
+                    : 'z-10 border border-[#53fc18]/65 bg-[#53fc18]/[0.04] shadow-[0_0_0_9999px_rgba(0,0,0,0.34)] hover:border-[#53fc18]'
+                )}
               >
-                <span className="pointer-events-none absolute top-1 left-1 rounded bg-[#00e676] px-1.5 py-0.5 text-[10px] font-extrabold text-[#052e16]">
-                  🎮 GAMEPLAY
+                {/* Grade 3x3 sutil de auxílio no hover */}
+                <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 opacity-0 transition-opacity group-hover/game:opacity-100">
+                  <div className="border-r border-b border-white/10" />
+                  <div className="border-r border-b border-white/10" />
+                  <div className="border-b border-white/10" />
+                  <div className="border-r border-b border-white/10" />
+                  <div className="border-r border-b border-white/10" />
+                  <div className="border-b border-white/10" />
+                  <div className="border-r border-white/10" />
+                  <div className="border-r border-white/10" />
+                  <div />
+                </div>
+
+                {/* Cantoneiras Verdes */}
+                <span className="pointer-events-none absolute -top-0.5 -left-0.5 h-3.5 w-3.5 rounded-tl-md border-t-2 border-l-2 border-[#53fc18]" />
+                <span className="pointer-events-none absolute -top-0.5 -right-0.5 h-3.5 w-3.5 rounded-tr-md border-t-2 border-r-2 border-[#53fc18]" />
+                <span className="pointer-events-none absolute -bottom-0.5 -left-0.5 h-3.5 w-3.5 rounded-bl-md border-b-2 border-l-2 border-[#53fc18]" />
+                <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-br-md border-b-2 border-r-2 border-[#53fc18]" />
+
+                {/* Badge Glassmorphic Gameplay */}
+                <span className="pointer-events-none absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md border border-[#53fc18]/35 bg-[#07190c]/85 px-2 py-0.5 text-[10px] font-bold tracking-wide text-[#53fc18] shadow-md backdrop-blur-md">
+                  <Gamepad2 className="h-3 w-3" />
+                  <span>{layoutMode === 'full' ? 'GAMEPLAY · 9:16 TELA CHEIA' : 'GAMEPLAY · 9:16'}</span>
                 </span>
+
                 {HANDLES.map((dir) => (
                   <div
                     key={dir}
-                    onMouseDown={(e) => startDrag(e, 'game', dir)}
-                    className={`absolute z-30 h-2.5 w-2.5 rounded-sm border-2 border-[#09090b] bg-white ${HANDLE_CLASSES[dir]}`}
+                    onPointerDown={(e) => startDrag(e, 'game', dir)}
+                    className={cn(
+                      'absolute z-30 h-3 w-3 rounded-full border-2 border-[#052e16] bg-[#53fc18] shadow-[0_0_8px_rgba(83,252,24,0.8)] transition-transform hover:scale-125 touch-none',
+                      HANDLE_CLASSES[dir]
+                    )}
                   />
                 ))}
               </div>
@@ -1577,52 +1982,333 @@ export function VerticalEditorModal({
                 </button>
               </div>
 
-              {/* ABA 1: ENQUADRAMENTO + IA */}
+              {/* ABA 1: ENQUADRAMENTO MODERNO + DETECÇÃO DE CÂMERA COM IA */}
               {studioTab === 'framing' && (
-                <div className="space-y-3">
-                  <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-                    <label className="text-xs font-semibold text-zinc-400">Layout do Corte:</label>
-                    <select
-                      value={layoutMode}
-                      onChange={(e) => setLayoutMode(e.target.value as 'split' | 'full')}
-                      className="h-9 rounded-lg border border-white/[0.08] bg-[#121216] px-3 text-xs text-white outline-none focus:border-[#9146ff]"
+                <div className="space-y-3.5">
+                  {/* Cards Visuais de Layout 9:16 (Proporção de Celular Nativa) */}
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => handleChangeLayoutMode('split')}
+                      className={cn(
+                        'group flex items-center gap-3 rounded-xl border p-3 text-left transition-all cursor-pointer',
+                        layoutMode === 'split'
+                          ? 'border-[#9146ff]/80 bg-gradient-to-br from-[#9146ff]/18 via-[#151320] to-[#121216] shadow-[0_0_24px_rgba(145,70,255,0.16)]'
+                          : 'border-white/[0.08] bg-[#121216] hover:border-white/20'
+                      )}
                     >
-                      <option value="split">Split: Webcam no Topo + Gameplay</option>
-                      <option value="full">Tela Cheia: Gameplay Centralizada</option>
-                    </select>
+                      {/* Mini ilustração 9:16 Split */}
+                      <div className="flex h-12 w-7 shrink-0 flex-col overflow-hidden rounded-md border border-white/20 bg-black p-0.5">
+                        <div className="h-[36%] w-full rounded-t-[3px] bg-[#9146ff]/75" />
+                        <div className="mt-0.5 flex-1 rounded-b-[3px] bg-[#53fc18]/65" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-xs font-bold text-white">Split Streamer</span>
+                          <span
+                            className={cn(
+                              'rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold',
+                              layoutMode === 'split'
+                                ? 'bg-[#9146ff] text-white'
+                                : 'bg-zinc-800 text-zinc-400'
+                            )}
+                          >
+                            35% + 65%
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                          Webcam no topo + Gameplay embaixo na medida exata do celular.
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleChangeLayoutMode('full')}
+                      className={cn(
+                        'group flex items-center gap-3 rounded-xl border p-3 text-left transition-all cursor-pointer',
+                        layoutMode === 'full'
+                          ? 'border-[#53fc18]/70 bg-gradient-to-br from-[#53fc18]/14 via-[#101913] to-[#121216] shadow-[0_0_24px_rgba(83,252,24,0.12)]'
+                          : 'border-white/[0.08] bg-[#121216] hover:border-white/20'
+                      )}
+                    >
+                      {/* Mini ilustração 9:16 Full */}
+                      <div className="flex h-12 w-7 shrink-0 flex-col overflow-hidden rounded-md border border-white/20 bg-black p-0.5">
+                        <div className="h-full w-full rounded-[3px] bg-gradient-to-b from-[#53fc18]/75 to-emerald-500/50" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-xs font-bold text-white">Tela Cheia 9:16</span>
+                          <span
+                            className={cn(
+                              'rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold',
+                              layoutMode === 'full'
+                                ? 'bg-[#53fc18] text-black'
+                                : 'bg-zinc-800 text-zinc-400'
+                            )}
+                          >
+                            100% 9:16
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] leading-snug text-zinc-400">
+                          Foco vertical puro no centro da ação sem esticar a imagem.
+                        </p>
+                      </div>
+                    </button>
                   </div>
 
-                  {layoutMode === 'split' && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
-                      <span className="mr-1">Posição da Webcam:</span>
-                      {(['tl', 'tr', 'bl', 'br'] as const).map((p) => (
+                  {/* Controles Finos de Camada (Webcam e Gameplay com Zoom Proporcional) */}
+                  <div className="rounded-xl border border-white/[0.07] bg-[#121216] p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#09090b] p-0.5">
+                        {layoutMode === 'split' && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveCropLayer('cam')}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-bold transition cursor-pointer',
+                              activeCropLayer === 'cam'
+                                ? 'bg-[#9146ff] text-white'
+                                : 'text-zinc-400 hover:text-white'
+                            )}
+                          >
+                            <Camera className="h-3 w-3" />
+                            Ajustar Webcam
+                          </button>
+                        )}
                         <button
-                          key={p}
                           type="button"
-                          onClick={() => applyPreset(p)}
-                          className="rounded-lg border border-white/[0.08] bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-[#9146ff] hover:bg-[#9146ff]/15 transition cursor-pointer"
+                          onClick={() => setActiveCropLayer('game')}
+                          className={cn(
+                            'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-bold transition cursor-pointer',
+                            activeCropLayer === 'game' || layoutMode === 'full'
+                              ? 'bg-[#53fc18] text-zinc-950'
+                              : 'text-zinc-400 hover:text-white'
+                          )}
                         >
-                          {p === 'tl'
-                            ? '↖ Topo Esq'
-                            : p === 'tr'
-                              ? '↗ Topo Dir'
-                              : p === 'bl'
-                                ? '↙ Base Esq'
-                                : '↘ Base Dir'}
+                          <Gamepad2 className="h-3 w-3" />
+                          Ajustar Gameplay
                         </button>
-                      ))}
+                      </div>
+
+                      <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400">
+                        <Smartphone className="h-3 w-3 text-emerald-400" />
+                        Proporção 9:16 automática
+                      </span>
+                    </div>
+
+                    {layoutMode === 'split' && activeCropLayer === 'cam' ? (
+                      <div className="space-y-2.5">
+                        {/* Atalhos modernos de canto da Webcam */}
+                        <div className="grid grid-cols-5 gap-1.5">
+                          {(
+                            [
+                              { id: 'tl', label: '↖ Topo Esq' },
+                              { id: 'tc', label: '↑ Centro' },
+                              { id: 'tr', label: '↗ Topo Dir' },
+                              { id: 'bl', label: '↙ Base Esq' },
+                              { id: 'br', label: '↘ Base Dir' }
+                            ] as const
+                          ).map((pos) => (
+                            <button
+                              key={pos.id}
+                              type="button"
+                              onClick={() => applyPreset(pos.id)}
+                              className="rounded-lg border border-white/[0.08] bg-[#09090b] px-2 py-1.5 text-[10px] font-semibold text-zinc-200 hover:border-[#9146ff] hover:bg-[#9146ff]/15 hover:text-white transition cursor-pointer"
+                            >
+                              {pos.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Slider de Zoom Proporcional da Webcam */}
+                        <div className="flex items-center gap-2.5">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+                            <ZoomIn className="h-3.5 w-3.5 text-[#bf94ff]" />
+                            Zoom Cam:
+                          </span>
+                          <input
+                            type="range"
+                            min={100}
+                            max={230}
+                            step={2}
+                            value={Math.round(
+                              Math.min(
+                                230,
+                                Math.max(
+                                  100,
+                                  (Math.min(
+                                    0.46,
+                                    1 / getProportionalNormRatio('cam', 'split', videoAspect)
+                                  ) /
+                                    Math.max(0.15, camRect.h)) *
+                                    100
+                                )
+                              )
+                            )}
+                            onChange={(e) => handleLayerZoomPct('cam', Number(e.target.value))}
+                            aria-label="Zoom proporcional da webcam"
+                            className="flex-1 cursor-pointer accent-[#9146ff]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const resetCam = buildDefaultCamRect(videoAspect);
+                              camRectRef.current = resetCam;
+                              setCamRect(resetCam);
+                            }}
+                            className="rounded-md border border-white/10 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                          >
+                            Padrão
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {/* Atalhos horizontais de Gameplay */}
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {(
+                            [
+                              { id: 'left', label: '← Esquerda' },
+                              { id: 'center', label: '⊕ Centralizar' },
+                              { id: 'right', label: 'Direita →' },
+                              { id: 'reset', label: '↺ Padrão 1:1' }
+                            ] as const
+                          ).map((pos) => (
+                            <button
+                              key={pos.id}
+                              type="button"
+                              onClick={() => applyGameplayHorizontalAnchor(pos.id)}
+                              className="rounded-lg border border-white/[0.08] bg-[#09090b] px-2 py-1.5 text-[10px] font-semibold text-zinc-200 hover:border-[#53fc18]/60 hover:bg-[#53fc18]/12 hover:text-[#53fc18] transition cursor-pointer"
+                            >
+                              {pos.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Slider de Zoom Proporcional da Gameplay */}
+                        <div className="flex items-center gap-2.5">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+                            <Maximize2 className="h-3.5 w-3.5 text-[#53fc18]" />
+                            Zoom Jogo:
+                          </span>
+                          <input
+                            type="range"
+                            min={100}
+                            max={220}
+                            step={2}
+                            value={Math.round(
+                              Math.min(
+                                220,
+                                Math.max(
+                                  100,
+                                  (Math.min(
+                                    1,
+                                    1 / getProportionalNormRatio('game', layoutMode, videoAspect)
+                                  ) /
+                                    Math.max(0.34, gameRect.h)) *
+                                    100
+                                )
+                              )
+                            )}
+                            onChange={(e) => handleLayerZoomPct('game', Number(e.target.value))}
+                            aria-label="Zoom proporcional da gameplay"
+                            className="flex-1 cursor-pointer accent-[#53fc18]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => applyGameplayHorizontalAnchor('reset')}
+                            className="rounded-md border border-white/10 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                          >
+                            100%
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card Moderno de Detecção de Câmera por IA */}
+                  {layoutMode === 'split' && (
+                    <div className="relative overflow-hidden rounded-xl border border-[#9146ff]/35 bg-gradient-to-br from-[#9146ff]/14 via-[#13111c] to-cyan-500/[0.07] p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={cn(
+                              'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#9146ff]/40 bg-[#9146ff]/20 text-[#d8b4fe] shadow-[0_0_18px_rgba(145,70,255,0.25)]',
+                              isAiScanning && 'animate-pulse'
+                            )}
+                          >
+                            <ScanFace className="h-4 w-4" />
+                          </span>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-white">
+                                Visão IA · Auto-Scanner de Webcam
+                              </span>
+                              {aiConfidencePct ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                                  <CheckCircle2 className="h-2.5 w-2.5" />
+                                  {aiConfidencePct}%
+                                </span>
+                              ) : (
+                                <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[9px] font-semibold text-zinc-400">
+                                  Neural Face
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-zinc-400">
+                              {aiStatus ||
+                                'Localiza o rosto do streamer e aplica o quadro proporcional automaticamente.'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {/* Modo de proximidade da IA */}
+                          <div className="inline-flex rounded-lg border border-white/10 bg-black/45 p-0.5 text-[10px]">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectAiZoomMode('frame')}
+                              className={cn(
+                                'rounded-md px-2 py-1 font-semibold transition cursor-pointer',
+                                aiCamZoomMode === 'frame'
+                                  ? 'bg-[#9146ff]/40 text-white'
+                                  : 'text-zinc-400 hover:text-white'
+                              )}
+                            >
+                              Webcam Completa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectAiZoomMode('tight')}
+                              className={cn(
+                                'rounded-md px-2 py-1 font-semibold transition cursor-pointer',
+                                aiCamZoomMode === 'tight'
+                                  ? 'bg-[#9146ff]/40 text-white'
+                                  : 'text-zinc-400 hover:text-white'
+                              )}
+                            >
+                              Close Rosto
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={!isVideoReady || isAiScanning}
+                            onClick={detectWebcamAutomatically}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#9146ff] to-[#7c3aed] px-3 py-1.5 text-xs font-bold text-white shadow-[0_6px_18px_rgba(145,70,255,0.35)] hover:brightness-110 disabled:opacity-50 transition cursor-pointer"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            {isAiScanning
+                              ? 'Escaneando...'
+                              : aiConfidencePct
+                                ? 'Re-escanear Frame'
+                                : 'Detectar com IA'}
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   )}
-
-                  <button
-                    type="button"
-                    onClick={detectWebcamAutomatically}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#9146ff]/35 bg-[#9146ff]/15 px-3 py-2 text-xs font-semibold text-[#e9d5ff] hover:bg-[#9146ff]/25 transition cursor-pointer"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Auto-Detectar Webcam com IA
-                  </button>
-                  {aiStatus && <p className="text-xs text-[#bf94ff]">{aiStatus}</p>}
                 </div>
               )}
 
@@ -2291,28 +2977,34 @@ export function VerticalEditorModal({
 
               <button
                 type="button"
-                disabled={isExporting || !isVideoReady}
-                onClick={() => prepareAndOpenPublish('instagram')}
-                title="Renderiza o 9:16 com o trecho selecionado, textos, logo e áudio ajustado e abre publicação no Instagram Reels"
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#f58529] via-[#dd2a7b] to-[#8134af] py-2.5 text-xs font-bold text-white shadow-[0_6px_20px_rgba(221,42,123,0.3)] hover:opacity-95 transition disabled:opacity-50 cursor-pointer"
+                disabled
+                aria-disabled="true"
+                title="Publicação direta no Instagram Reels — Em breve"
+                className="inline-flex w-full items-center justify-between rounded-xl border border-white/[0.08] bg-zinc-900/75 px-3.5 py-2.5 text-xs font-semibold text-zinc-500 opacity-80 cursor-not-allowed select-none"
               >
-                <SiInstagram className="h-3.5 w-3.5" />
-                {isTrimmed
-                  ? `Publicar Trecho (${selectedDuration.toFixed(1)}s) no Reels`
-                  : 'Publicar no Instagram Reels'}
+                <span className="inline-flex items-center gap-2">
+                  <SiInstagram className="h-3.5 w-3.5 text-zinc-500" />
+                  <span>Instagram Reels</span>
+                </span>
+                <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                  Em breve
+                </span>
               </button>
 
               <button
                 type="button"
-                disabled={isExporting || !isVideoReady}
-                onClick={() => prepareAndOpenPublish('youtube')}
-                title="Renderiza o 9:16 com o trecho selecionado, textos, logo e áudio ajustado e abre publicação no YouTube Shorts"
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 py-2.5 text-xs font-bold text-white shadow-[0_6px_20px_rgba(220,38,38,0.3)] hover:bg-red-500 transition disabled:opacity-50 cursor-pointer"
+                disabled
+                aria-disabled="true"
+                title="Publicação direta no YouTube Shorts — Em breve"
+                className="inline-flex w-full items-center justify-between rounded-xl border border-white/[0.08] bg-zinc-900/75 px-3.5 py-2.5 text-xs font-semibold text-zinc-500 opacity-80 cursor-not-allowed select-none"
               >
-                <SiYoutube className="h-3.5 w-3.5" />
-                {isTrimmed
-                  ? `Publicar Trecho (${selectedDuration.toFixed(1)}s) no Shorts`
-                  : 'Publicar no YouTube Shorts'}
+                <span className="inline-flex items-center gap-2">
+                  <SiYoutube className="h-3.5 w-3.5 text-zinc-500" />
+                  <span>YouTube Shorts</span>
+                </span>
+                <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                  Em breve
+                </span>
               </button>
             </div>
 

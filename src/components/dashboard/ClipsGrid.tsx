@@ -247,28 +247,26 @@ export function ClipsGrid({
                         TikTok
                       </button>
                     )}
-                    {onSendToInstagram && (
-                      <button
-                        type="button"
-                        onClick={() => onSendToInstagram(clip)}
-                        title="Publicar apenas no Instagram Reels"
-                        className={SECONDARY_BTN}
-                      >
-                        <SiInstagram className="h-3 w-3 shrink-0 text-[#f56040]" />
-                        Reels
-                      </button>
-                    )}
-                    {onSendToYouTube && (
-                      <button
-                        type="button"
-                        onClick={() => onSendToYouTube(clip)}
-                        title="Publicar apenas no YouTube Shorts"
-                        className={SECONDARY_BTN}
-                      >
-                        <SiYoutube className="h-3 w-3 shrink-0 text-[#ff0000]" />
-                        Shorts
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      title="Publicação direta no Instagram Reels — Em breve"
+                      className="inline-flex h-[30px] items-center justify-center gap-1 rounded-md border border-white/[0.06] bg-[#1f1f24]/60 px-1.5 text-[10px] font-semibold text-zinc-500 opacity-75 cursor-not-allowed select-none"
+                    >
+                      <SiInstagram className="h-2.5 w-2.5 shrink-0 text-zinc-500" />
+                      <span className="truncate">Em breve</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      title="Publicação direta no YouTube Shorts — Em breve"
+                      className="inline-flex h-[30px] items-center justify-center gap-1 rounded-md border border-white/[0.06] bg-[#1f1f24]/60 px-1.5 text-[10px] font-semibold text-zinc-500 opacity-75 cursor-not-allowed select-none"
+                    >
+                      <SiYoutube className="h-2.5 w-2.5 shrink-0 text-zinc-500" />
+                      <span className="truncate">Em breve</span>
+                    </button>
                   </div>
                 )}
               </article>

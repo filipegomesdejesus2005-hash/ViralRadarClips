@@ -1807,3 +1807,202 @@ test('Subtle written "Viral Radar" watermark is semi-transparent RGBA PNG and co
 
   assert.ok(fs.existsSync(outMp4) && fs.statSync(outMp4).size > 500);
 });
+
+test('Reels & Shorts UI Em breve lock (preserving backend routes), 9:16 smartphone aspect lock & accurate KPI metrics', async (t) => {
+  const rootDir = path.join(__dirname, '..');
+
+  // 1. UI buttons for Reels & Shorts are disabled with "Em breve", while backend API routes remain intact
+  const uiFiles = [
+    path.join(rootDir, 'src', 'components', 'dashboard', 'ClipsGrid.tsx'),
+    path.join(rootDir, 'src', 'components', 'dashboard', 'MyClipsPanel.tsx'),
+    path.join(rootDir, 'src', 'components', 'dashboard', 'VerticalEditorModal.tsx'),
+    path.join(rootDir, 'src', 'components', 'dashboard', 'IntegrationsPanel.tsx')
+  ];
+  for (const uiFile of uiFiles) {
+    const content = fs.readFileSync(uiFile, 'utf8');
+    assert.ok(
+      content.includes('Em breve'),
+      `${path.basename(uiFile)} must mark Reels/Shorts as Em breve`
+    );
+  }
+  const preservedBackendFiles = [
+    path.join(rootDir, 'src', 'app', 'api', 'instagram', 'publish', 'route.ts'),
+    path.join(rootDir, 'src', 'app', 'api', 'auth', 'instagram', 'route.ts'),
+    path.join(rootDir, 'src', 'app', 'api', 'auth', 'instagram', 'callback', 'route.ts'),
+    path.join(rootDir, 'src', 'app', 'api', 'integrations', 'publish', 'route.ts'),
+    path.join(rootDir, 'src', 'app', 'api', 'integrations', '[provider]', 'connect', 'route.ts'),
+    path.join(rootDir, 'src', 'app', 'api', 'integrations', '[provider]', 'callback', 'route.ts'),
+    path.join(rootDir, 'src', 'lib', 'integrations', 'providers', 'youtube.ts'),
+    path.join(rootDir, 'src', 'components', 'dashboard', 'InstagramPublishModal.tsx'),
+    path.join(rootDir, 'src', 'components', 'dashboard', 'SocialPublishModal.tsx')
+  ];
+  for (const apiFile of preservedBackendFiles) {
+    assert.ok(fs.existsSync(apiFile), `Backend/modal file must NOT be deleted: ${apiFile}`);
+  }
+
+  // 2. Proportional 9:16 smartphone defaults in VerticalEditorModal & mediaPipeline have 0% aspect-ratio distortion
+  const editorSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'VerticalEditorModal.tsx'),
+    'utf8'
+  );
+  const pipelineSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'lib', 'integrations', 'mediaPipeline.ts'),
+    'utf8'
+  );
+  assert.ok(
+    editorSrc.includes('getProportionalNormRatio') && editorSrc.includes('fitProportionalCropRect'),
+    'VerticalEditorModal must enforce proportional smartphone aspect-ratio lock'
+  );
+  assert.ok(
+    pipelineSrc.includes('w: 0.4868') && pipelineSrc.includes('w: 0.3164'),
+    'mediaPipeline fallback crops must match exact 720x832 split and 720x1280 full 9:16 smartphone proportions'
+  );
+
+  // 3. Accurate views_per_hour (no artificial 10x multiplier on < 1h clips, 1-decimal precision < 10)
+  const { computeAccurateViewsPerHour } = require('../server');
+  const nowMs = Date.now();
+  // 5 views created 3 minutes ago must be 5 views/h (NOT 50 views/h!)
+  assert.equal(computeAccurateViewsPerHour(5, nowMs - 3 * 60 * 1000, nowMs), 5);
+  // 12 views over 5 hours = 2.4 views/h (NOT collapsed to 2 or 0)
+  assert.equal(computeAccurateViewsPerHour(12, nowMs - 5 * 3600 * 1000, nowMs), 2.4);
+  // 2400 views over 12 hours = 200 views/h
+  assert.equal(computeAccurateViewsPerHour(2400, nowMs - 12 * 3600 * 1000, nowMs), 200);
+
+  // 4. /api/followed-feed prioritizes live Twitch channels even beyond index 25 and returns exact totalClipsCount
+  const { dir, file } = makeTempStorePath();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const followedList = Array.from({ length: 35 }, (_, idx) => ({
+    broadcaster_id: String(1000 + idx),
+    broadcaster_login: `ch_${idx}`,
+    broadcaster_name: `Channel ${idx}`
+  }));
+
+  const mockFetch = async (url) => {
+    const u = String(url);
+    if (u.startsWith('https://api.twitch.tv/helix/users')) {
+      if (u.includes('id=')) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          data: [{ id: '999', login: 'clipper', display_name: 'Clipper', profile_image_url: '' }]
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.startsWith('https://api.twitch.tv/helix/channels/followed')) {
+      return new Response(JSON.stringify({ data: followedList }), { status: 200 });
+    }
+    if (u.startsWith('https://api.twitch.tv/helix/streams')) {
+      // Channel #33 (index 33, previously dropped by .slice(0, 25)) is LIVE with 8500 viewers!
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'st_33',
+              user_id: '1033',
+              user_login: 'ch_33',
+              user_name: 'Channel 33',
+              title: 'Live Explosiva',
+              game_name: 'GTA V',
+              viewer_count: 8500,
+              thumbnail_url: 'https://img/{width}x{height}.jpg',
+              started_at: new Date().toISOString()
+            }
+          ]
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.startsWith('https://api.twitch.tv/helix/clips')) {
+      const parsed = new URL(u);
+      const bid = parsed.searchParams.get('broadcaster_id');
+      const clips =
+        bid === '1033'
+          ? [
+              {
+                id: 'live_viral_clip',
+                title: 'Clipe do Canal Ao Vivo #33',
+                url: 'https://clips.twitch.tv/live_viral_clip',
+                broadcaster_name: 'Channel 33',
+                creator_id: '77',
+                creator_name: 'Viewer',
+                view_count: 1800,
+                thumbnail_url: 'https://img/c.jpg',
+                duration: 28,
+                created_at: new Date(nowMs - 2 * 3600 * 1000).toISOString()
+              }
+            ]
+          : [
+              {
+                id: `clip_${bid}_a`,
+                title: `Clip A ${bid}`,
+                url: `https://clips.twitch.tv/clip_${bid}_a`,
+                broadcaster_name: `Channel ${bid}`,
+                creator_id: '77',
+                creator_name: 'Viewer',
+                view_count: 20,
+                thumbnail_url: 'https://img/c.jpg',
+                duration: 20,
+                created_at: new Date(nowMs - 4 * 3600 * 1000).toISOString()
+              },
+              {
+                id: `clip_${bid}_b`,
+                title: `Clip B ${bid}`,
+                url: `https://clips.twitch.tv/clip_${bid}_b`,
+                broadcaster_name: `Channel ${bid}`,
+                creator_id: '77',
+                creator_name: 'Viewer',
+                view_count: 15,
+                thumbnail_url: 'https://img/c.jpg',
+                duration: 20,
+                created_at: new Date(nowMs - 5 * 3600 * 1000).toISOString()
+              },
+              {
+                id: `clip_${bid}_c`,
+                title: `Clip C ${bid}`,
+                url: `https://clips.twitch.tv/clip_${bid}_c`,
+                broadcaster_name: `Channel ${bid}`,
+                creator_id: '77',
+                creator_name: 'Viewer',
+                view_count: 10,
+                thumbnail_url: 'https://img/c.jpg',
+                duration: 20,
+                created_at: new Date(nowMs - 6 * 3600 * 1000).toISOString()
+              }
+            ];
+      return new Response(JSON.stringify({ data: clips }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ data: [] }), { status: 200 });
+  };
+
+  const sessionStore = new KickSessionStore({ filePath: file, secret: 'test-secret' });
+  const app = createApp({
+    twitchClientId: 'tw_cid',
+    twitchClientSecret: 'tw_sec',
+    kickSessionStore: sessionStore,
+    kickUnofficialApi: new KickUnofficialApi({ fetchImpl: mockFetch, requestDelayMs: 0 }),
+    fetchImpl: mockFetch
+  });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  t.after(() => server.close());
+
+  const port = server.address().port;
+  const res = await fetch(`http://127.0.0.1:${port}/api/followed-feed?days=7&sort=velocity`, {
+    headers: { Authorization: 'Bearer fake_tw_token' }
+  });
+  assert.equal(res.status, 200);
+  const payload = await res.json();
+
+  // Channel #33 (live) was prioritized first and its explosive clip is Top #1 (1800 / 2h = 900 views/h)
+  assert.equal(payload.clips[0].id, 'live_viral_clip');
+  assert.equal(payload.clips[0].views_per_hour, 900);
+  // 1 clip from channel #33 + 3 clips * 29 other monitored channels = 88 totalClipsCount (> 80 page slice)
+  assert.equal(payload.monitoredChannelsCount, 30);
+  assert.equal(payload.totalClipsCount, 88);
+  assert.equal(payload.clips.length, 80);
+});

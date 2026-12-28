@@ -68,7 +68,14 @@ function sortClipsList(clips: ClipItem[], sortBy: SortMode): ClipItem[] {
       return (b.likes_count || 0) - (a.likes_count || 0);
     });
   } else {
-    copy.sort((a, b) => (b.views_per_hour || 0) - (a.views_per_hour || 0));
+    copy.sort((a, b) => {
+      const vphDiff = (b.views_per_hour || 0) - (a.views_per_hour || 0);
+      if (vphDiff !== 0) return vphDiff;
+      if ((b.view_count || 0) !== (a.view_count || 0)) {
+        return (b.view_count || 0) - (a.view_count || 0);
+      }
+      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+    });
   }
   return copy;
 }
@@ -103,6 +110,14 @@ export function DashboardClient() {
   const [twitchClips, setTwitchClips] = useState<ClipItem[]>([]);
   const [kickClips, setKickClips] = useState<ClipItem[]>([]);
   const [kickNextCursor, setKickNextCursor] = useState<string | null>(null);
+  const [twitchMonitoredMeta, setTwitchMonitoredMeta] = useState<{
+    totalClips: number;
+    monitoredChannels: number;
+  }>({ totalClips: 0, monitoredChannels: 0 });
+  const [kickMonitoredMeta, setKickMonitoredMeta] = useState<{
+    totalClips: number;
+    monitoredChannels: number;
+  }>({ totalClips: 0, monitoredChannels: 0 });
 
   const [activeSearch, setActiveSearch] = useState<ActiveSearchState | null>(null);
   const [activeFollowedKey, setActiveFollowedKey] = useState<string | null>(null);
@@ -299,6 +314,10 @@ export function DashboardClient() {
       const followedClips: ClipItem[] = (data.clips || []).filter((c: ClipItem) =>
         Boolean(c.is_followed)
       );
+      const serverFollowedTotal = Number(
+        data.followedClipsCount ?? data.totalClipsCount ?? followedClips.length
+      );
+      const serverMonitoredChannels = Number(data.monitoredChannelsCount ?? 0);
 
       if (append) {
         setKickClips((prev) => {
@@ -310,10 +329,18 @@ export function DashboardClient() {
               seen.add(clip.id);
             }
           }
+          setKickMonitoredMeta((meta) => ({
+            totalClips: Math.max(meta.totalClips, merged.length, serverFollowedTotal),
+            monitoredChannels: Math.max(meta.monitoredChannels, serverMonitoredChannels)
+          }));
           return merged;
         });
       } else {
         setKickClips(followedClips);
+        setKickMonitoredMeta({
+          totalClips: Math.max(followedClips.length, serverFollowedTotal),
+          monitoredChannels: serverMonitoredChannels
+        });
       }
     },
     [days, sortBy]
@@ -338,16 +365,25 @@ export function DashboardClient() {
           setTwitchChannels([]);
           setTwitchLivestreams([]);
           setTwitchClips([]);
+          setTwitchMonitoredMeta({ totalClips: 0, monitoredChannels: 0 });
           return;
         }
         const data = await res.json();
         if (!res.ok) {
           throw new Error(data.error || 'Erro ao carregar seguidos da Twitch');
         }
+        const incomingClips: ClipItem[] = data.clips || [];
         setTwitchUser(data.user);
         setTwitchChannels(data.channels || []);
         setTwitchLivestreams(data.livestreams || []);
-        setTwitchClips(data.clips || []);
+        setTwitchClips(incomingClips);
+        setTwitchMonitoredMeta({
+          totalClips: Math.max(
+            incomingClips.length,
+            Number(data.totalClipsCount ?? incomingClips.length)
+          ),
+          monitoredChannels: Number(data.monitoredChannelsCount ?? (data.channels || []).length)
+        });
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
         if (msg.includes('expirada')) {
@@ -646,6 +682,7 @@ export function DashboardClient() {
     setTwitchChannels([]);
     setTwitchLivestreams([]);
     setTwitchClips([]);
+    setTwitchMonitoredMeta({ totalClips: 0, monitoredChannels: 0 });
   }
 
   async function handleDisconnectKick() {
@@ -791,18 +828,30 @@ export function DashboardClient() {
   }, [platformFilter, twitchLivestreams, kickLivestreams]);
 
   const displayedClips = useMemo(() => {
-    if (activeSearch) {
-      return activeSearch.clips;
+    const sourceList = activeSearch
+      ? activeSearch.clips
+      : [
+          ...(platformFilter === 'all' || platformFilter === 'twitch' ? twitchClips : []),
+          ...(platformFilter === 'all' || platformFilter === 'kick' ? kickClips : [])
+        ];
+
+    const deduped: ClipItem[] = [];
+    const seenKeys = new Set<string>();
+    for (const clip of sourceList) {
+      const key = `${clip.platform}:${clip.id}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        deduped.push(clip);
+      }
     }
-    let combined: ClipItem[] = [];
-    if (platformFilter === 'all' || platformFilter === 'twitch') {
-      combined = combined.concat(twitchClips);
-    }
-    if (platformFilter === 'all' || platformFilter === 'kick') {
-      combined = combined.concat(kickClips);
-    }
-    return sortClipsList(combined, sortBy);
+    return activeSearch ? deduped : sortClipsList(deduped, sortBy);
   }, [activeSearch, platformFilter, twitchClips, kickClips, sortBy]);
+
+  const monitoredChannelsTotal = useMemo(() => {
+    if (platformFilter === 'twitch') return twitchMonitoredMeta.monitoredChannels;
+    if (platformFilter === 'kick') return kickMonitoredMeta.monitoredChannels;
+    return twitchMonitoredMeta.monitoredChannels + kickMonitoredMeta.monitoredChannels;
+  }, [platformFilter, twitchMonitoredMeta.monitoredChannels, kickMonitoredMeta.monitoredChannels]);
 
   const showLoadMore = activeSearch
     ? activeSearch.platform === 'kick' && Boolean(activeSearch.nextCursor)
@@ -920,6 +969,11 @@ export function DashboardClient() {
             <KpiBentoGrid
               livestreams={visibleLivestreams}
               clips={displayedClips}
+              platformFilter={platformFilter}
+              totalTwitchClips={twitchMonitoredMeta.totalClips}
+              totalKickClips={kickMonitoredMeta.totalClips}
+              monitoredChannelsCount={monitoredChannelsTotal}
+              isChannelSearch={Boolean(activeSearch)}
               onSelectTopClip={(clip) =>
                 setPlayerClip({ id: clip.id, platform: clip.platform, videoUrl: clip.video_url })
               }

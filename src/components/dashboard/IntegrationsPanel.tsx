@@ -175,7 +175,8 @@ export function IntegrationsPanel({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {providers.map((item) => {
           const meta = PROVIDER_META[item.provider];
-          const account = item.account;
+          const isComingSoon = item.provider === 'instagram' || item.provider === 'youtube';
+          const account = isComingSoon ? null : item.account;
           const isDisconnecting = disconnecting === item.provider;
 
           return (
@@ -183,7 +184,7 @@ export function IntegrationsPanel({
               key={item.provider}
               className={cn(
                 'flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121216] p-5 transition duration-200',
-                meta.accentBorder
+                isComingSoon ? 'opacity-75' : meta.accentBorder
               )}
             >
               <div>
@@ -193,38 +194,51 @@ export function IntegrationsPanel({
                     <span
                       className={cn(
                         'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl',
-                        meta.accentBg
+                        isComingSoon ? 'bg-zinc-800/80 text-zinc-400' : meta.accentBg
                       )}
                     >
                       {meta.icon}
                     </span>
                     <div>
-                      <h3 className="text-sm font-semibold text-zinc-100">{item.label}</h3>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-sm font-semibold text-zinc-100">{item.label}</h3>
+                        {isComingSoon && (
+                          <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                            Em breve
+                          </span>
+                        )}
+                      </div>
                       <span
                         className={cn(
                           'mt-0.5 inline-flex items-center gap-1.5 text-[11px] font-medium',
-                          account
-                            ? 'text-emerald-400'
-                            : item.configured
-                              ? 'text-zinc-400'
-                              : 'text-amber-400'
+                          isComingSoon
+                            ? 'text-zinc-500'
+                            : account
+                              ? 'text-emerald-400'
+                              : item.configured
+                                ? 'text-zinc-400'
+                                : 'text-amber-400'
                         )}
                       >
                         <span
                           className={cn(
                             'h-1.5 w-1.5 rounded-full',
-                            account
-                              ? 'bg-emerald-400'
-                              : item.configured
-                                ? 'bg-zinc-500'
-                                : 'bg-amber-400'
+                            isComingSoon
+                              ? 'bg-zinc-600'
+                              : account
+                                ? 'bg-emerald-400'
+                                : item.configured
+                                  ? 'bg-zinc-500'
+                                  : 'bg-amber-400'
                           )}
                         />
-                        {account
-                          ? 'Conectado'
-                          : item.configured
-                            ? 'Desconectado'
-                            : 'Credenciais pendentes'}
+                        {isComingSoon
+                          ? 'Disponível em breve'
+                          : account
+                            ? 'Conectado'
+                            : item.configured
+                              ? 'Desconectado'
+                              : 'Credenciais pendentes'}
                       </span>
                     </div>
                   </div>
@@ -259,7 +273,7 @@ export function IntegrationsPanel({
                 )}
 
                 {/* Missing env vars hint */}
-                {!item.configured && (
+                {!isComingSoon && !item.configured && (
                   <div className="mt-4 rounded-xl border border-amber-500/20 bg-amber-500/[0.06] p-3 text-[11px] text-amber-200/90">
                     <p className="font-medium text-amber-300">Configure no arquivo .env:</p>
                     <p className="mt-1 font-mono text-[10px] text-amber-200/80">
@@ -271,7 +285,17 @@ export function IntegrationsPanel({
 
               {/* Actions */}
               <div className="mt-5 flex items-center gap-2 pt-3 border-t border-white/[0.06]">
-                {account ? (
+                {isComingSoon ? (
+                  <button
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs font-semibold text-zinc-500 cursor-not-allowed select-none"
+                  >
+                    {meta.icon}
+                    <span>{item.label} — Em breve</span>
+                  </button>
+                ) : account ? (
                   <>
                     <a
                       href={

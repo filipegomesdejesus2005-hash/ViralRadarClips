@@ -28,6 +28,18 @@ function detectPlatform(slug, requestedPlatform) {
   return typeof slug === 'string' && slug.startsWith('clip_') ? 'kick' : 'twitch';
 }
 
+function computeAccurateViewsPerHour(viewCount, createdAtMs, nowMs = Date.now()) {
+  const views = Math.max(0, Number(viewCount) || 0);
+  if (views === 0) return 0;
+  const elapsedHours = Number.isNaN(createdAtMs)
+    ? 1
+    : Math.max(0, (nowMs - createdAtMs) / (1000 * 60 * 60));
+  // Piso de 1h para evitar picos falsos de 10x em clipes com poucos minutos de vida
+  const effectiveHours = Math.max(elapsedHours, 1);
+  const rawVph = views / effectiveHours;
+  return rawVph >= 10 ? Math.round(rawVph) : Math.round(rawVph * 10) / 10;
+}
+
 function sortClipsUnified(clips, sortBy) {
   const copy = [...clips];
   if (sortBy === 'date') {
@@ -40,7 +52,14 @@ function sortClipsUnified(clips, sortBy) {
       return (b.likes_count || 0) - (a.likes_count || 0);
     });
   } else {
-    copy.sort((a, b) => (b.views_per_hour || 0) - (a.views_per_hour || 0));
+    copy.sort((a, b) => {
+      const vphDiff = (b.views_per_hour || 0) - (a.views_per_hour || 0);
+      if (vphDiff !== 0) return vphDiff;
+      if ((b.view_count || 0) !== (a.view_count || 0)) {
+        return (b.view_count || 0) - (a.view_count || 0);
+      }
+      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+    });
   }
   return copy;
 }
@@ -699,46 +718,65 @@ function createApp(deps = {}) {
         profile_url: `https://twitch.tv/${ch.broadcaster_login}`
       }));
 
-      const startedAt = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-      const channelsToFetch = enrichedChannels.slice(0, 25);
       const now = Date.now();
+      const startedAtMs = now - days * 24 * 60 * 60 * 1000;
+      const startedAt = new Date(startedAtMs).toISOString();
+      // Prioriza canais AO VIVO (por audiência) antes de cortar a janela de varredura
+      const prioritizedChannels = [...enrichedChannels].sort((a, b) => {
+        if (Boolean(a.is_live) !== Boolean(b.is_live)) {
+          return a.is_live ? -1 : 1;
+        }
+        return (b.viewer_count || 0) - (a.viewer_count || 0);
+      });
+      const channelsToFetch = prioritizedChannels.slice(0, 30);
 
       const clipsPromises = channelsToFetch.map(async (channel) => {
-        const url = `https://api.twitch.tv/helix/clips?broadcaster_id=${channel.id}&first=5&started_at=${startedAt}`;
+        const url = `https://api.twitch.tv/helix/clips?broadcaster_id=${channel.id}&first=15&started_at=${startedAt}`;
         const r = await fetchImpl(url, {
           headers: {
             'Client-ID': CLIENT_ID,
             Authorization: `Bearer ${userToken}`
           }
         });
-        const d = await r.json();
-        return (d.data || []).map((clip) => {
-          const createdAt = new Date(clip.created_at).getTime();
-          const hoursSinceCreation = Math.max((now - createdAt) / (1000 * 60 * 60), 0.1);
-          return {
-            id: clip.id,
-            platform: 'twitch',
-            title: clip.title,
-            url: clip.url,
-            channel_url: `https://twitch.tv/${channel.login}`,
-            broadcaster_name: clip.broadcaster_name,
-            broadcaster_slug: channel.login,
-            broadcaster_avatar: channel.avatar,
-            creator_id: clip.creator_id ? String(clip.creator_id) : null,
-            creator_name: clip.creator_name,
-            view_count: clip.view_count,
-            likes_count: 0,
-            thumbnail_url: clip.thumbnail_url,
-            duration: clip.duration,
-            vod_offset: clip.vod_offset != null ? Number(clip.vod_offset) : null,
-            created_at: clip.created_at,
-            views_per_hour: Math.round(clip.view_count / hoursSinceCreation)
-          };
-        });
+        const d = await r.json().catch(() => ({}));
+        return (d.data || [])
+          .filter((clip) => {
+            if (!clip?.created_at) return true;
+            const ms = new Date(clip.created_at).getTime();
+            return Number.isNaN(ms) || ms >= startedAtMs;
+          })
+          .map((clip) => {
+            const createdAt = clip.created_at ? new Date(clip.created_at).getTime() : NaN;
+            return {
+              id: clip.id,
+              platform: 'twitch',
+              title: clip.title,
+              url: clip.url,
+              channel_url: `https://twitch.tv/${channel.login}`,
+              broadcaster_name: clip.broadcaster_name,
+              broadcaster_slug: channel.login,
+              broadcaster_avatar: channel.avatar,
+              creator_id: clip.creator_id ? String(clip.creator_id) : null,
+              creator_name: clip.creator_name,
+              view_count: Number(clip.view_count || 0),
+              likes_count: 0,
+              thumbnail_url: clip.thumbnail_url,
+              duration: clip.duration,
+              vod_offset: clip.vod_offset != null ? Number(clip.vod_offset) : null,
+              created_at: clip.created_at,
+              views_per_hour: computeAccurateViewsPerHour(clip.view_count, createdAt, now)
+            };
+          });
       });
 
       const clipsArrays = await Promise.all(clipsPromises);
-      const allClips = sortClipsUnified(clipsArrays.flat(), sortBy);
+      const uniqueClipsMap = new Map();
+      for (const clip of clipsArrays.flat()) {
+        if (clip?.id && !uniqueClipsMap.has(clip.id)) {
+          uniqueClipsMap.set(clip.id, clip);
+        }
+      }
+      const allClips = sortClipsUnified(Array.from(uniqueClipsMap.values()), sortBy);
 
       res.json({
         user: {
@@ -747,7 +785,10 @@ function createApp(deps = {}) {
         },
         channels: enrichedChannels,
         livestreams,
-        clips: allClips.slice(0, 40)
+        totalClipsCount: allClips.length,
+        monitoredChannelsCount: channelsToFetch.length,
+        totalFollowedCount: enrichedChannels.length,
+        clips: allClips.slice(0, 80)
       });
     } catch (error) {
       console.error(error);
@@ -1516,6 +1557,7 @@ function createApp(deps = {}) {
 
       const clipMap = new Map();
       let nextCursor = null;
+      let monitoredChannelsCount = 0;
 
       if (followed.length > 0 && scope !== 'discover') {
         const prioritized = (await prioritizeFollowedKickChannels(followed, sid)).slice(0, 100);
@@ -1537,6 +1579,7 @@ function createApp(deps = {}) {
             selectedChannels.push(ch);
           }
         }
+        monitoredChannelsCount = selectedChannels.length;
 
         const perChannelResults = await mapWithConcurrency(
           selectedChannels,
@@ -1575,10 +1618,15 @@ function createApp(deps = {}) {
         }
       }
 
-      const clips = sortClipsUnified(Array.from(clipMap.values()), sortBy).slice(0, 40);
+      const sortedAllClips = sortClipsUnified(Array.from(clipMap.values()), sortBy);
+      const followedClipsTotal = sortedAllClips.filter((c) => Boolean(c.is_followed)).length;
+      const clips = sortedAllClips.slice(0, 80);
       return res.json({
         platform: 'kick',
         followedCount: followed.length,
+        monitoredChannelsCount,
+        totalClipsCount: scope === 'followed' ? followedClipsTotal : sortedAllClips.length,
+        followedClipsCount: followedClipsTotal,
         clips,
         nextCursor
       });
@@ -1622,6 +1670,7 @@ function createApp(deps = {}) {
         return res.json({
           platform: 'kick',
           streamer: kickData.streamer,
+          totalClipsCount: kickData.clips.length,
           clips: kickData.clips,
           nextCursor: kickData.nextCursor
         });
@@ -1634,8 +1683,10 @@ function createApp(deps = {}) {
         return res.status(404).json({ error: 'Streamer não encontrado na Twitch.' });
       }
 
-      const startedAt = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-      const clipsUrl = `https://api.twitch.tv/helix/clips?broadcaster_id=${streamer.id}&first=20&started_at=${startedAt}`;
+      const now = Date.now();
+      const startedAtMs = now - days * 24 * 60 * 60 * 1000;
+      const startedAt = new Date(startedAtMs).toISOString();
+      const clipsUrl = `https://api.twitch.tv/helix/clips?broadcaster_id=${streamer.id}&first=60&started_at=${startedAt}`;
       const clipsResponse = await fetchImpl(clipsUrl, {
         headers: {
           'Client-ID': CLIENT_ID,
@@ -1644,31 +1695,35 @@ function createApp(deps = {}) {
       });
 
       const clipsData = await clipsResponse.json();
-      const now = Date.now();
 
-      const mapped = (clipsData.data || []).map((clip) => {
-        const createdAt = new Date(clip.created_at).getTime();
-        const hoursSinceCreation = Math.max((now - createdAt) / (1000 * 60 * 60), 0.1);
-        return {
-          id: clip.id,
-          platform: 'twitch',
-          title: clip.title,
-          url: clip.url,
-          channel_url: `https://twitch.tv/${streamer.login}`,
-          broadcaster_name: streamer.display_name,
-          broadcaster_slug: streamer.login,
-          broadcaster_avatar: streamer.profile_image_url,
-          creator_id: clip.creator_id ? String(clip.creator_id) : null,
-          creator_name: clip.creator_name,
-          view_count: clip.view_count,
-          likes_count: 0,
-          thumbnail_url: clip.thumbnail_url,
-          duration: clip.duration,
-          vod_offset: clip.vod_offset != null ? Number(clip.vod_offset) : null,
-          created_at: clip.created_at,
-          views_per_hour: Math.round(clip.view_count / hoursSinceCreation)
-        };
-      });
+      const mapped = (clipsData.data || [])
+        .filter((clip) => {
+          if (!clip?.created_at) return true;
+          const ms = new Date(clip.created_at).getTime();
+          return Number.isNaN(ms) || ms >= startedAtMs;
+        })
+        .map((clip) => {
+          const createdAt = clip.created_at ? new Date(clip.created_at).getTime() : NaN;
+          return {
+            id: clip.id,
+            platform: 'twitch',
+            title: clip.title,
+            url: clip.url,
+            channel_url: `https://twitch.tv/${streamer.login}`,
+            broadcaster_name: streamer.display_name,
+            broadcaster_slug: streamer.login,
+            broadcaster_avatar: streamer.profile_image_url,
+            creator_id: clip.creator_id ? String(clip.creator_id) : null,
+            creator_name: clip.creator_name,
+            view_count: Number(clip.view_count || 0),
+            likes_count: 0,
+            thumbnail_url: clip.thumbnail_url,
+            duration: clip.duration,
+            vod_offset: clip.vod_offset != null ? Number(clip.vod_offset) : null,
+            created_at: clip.created_at,
+            views_per_hour: computeAccurateViewsPerHour(clip.view_count, createdAt, now)
+          };
+        });
 
       const clips = sortClipsUnified(mapped, sortBy);
 
@@ -1679,6 +1734,7 @@ function createApp(deps = {}) {
           slug: streamer.login,
           profile_image_url: streamer.profile_image_url
         },
+        totalClipsCount: clips.length,
         clips
       });
     } catch (error) {
@@ -1955,11 +2011,8 @@ function createApp(deps = {}) {
                     const key = `twitch:${clip.id}`;
                     if (collectedMap.has(key)) continue;
 
-                    const createdMs = new Date(clip.created_at).getTime();
+                    const createdMs = clip.created_at ? new Date(clip.created_at).getTime() : NaN;
                     if (cutoffMs && !Number.isNaN(createdMs) && createdMs < cutoffMs) continue;
-                    const hoursSince = Number.isNaN(createdMs)
-                      ? 1
-                      : Math.max((now - createdMs) / (1000 * 60 * 60), 0.1);
 
                     collectedMap.set(key, {
                       id: clip.id,
@@ -1978,7 +2031,7 @@ function createApp(deps = {}) {
                       duration: Number(clip.duration || 0),
                       vod_offset: clip.vod_offset != null ? Number(clip.vod_offset) : null,
                       created_at: clip.created_at,
-                      views_per_hour: Math.round(Number(clip.view_count || 0) / hoursSince)
+                      views_per_hour: computeAccurateViewsPerHour(clip.view_count, createdMs, now)
                     });
                   }
 
@@ -2361,5 +2414,6 @@ if (require.main === module) {
 module.exports = {
   createApp,
   detectPlatform,
-  sortClipsUnified
+  sortClipsUnified,
+  computeAccurateViewsPerHour
 };
