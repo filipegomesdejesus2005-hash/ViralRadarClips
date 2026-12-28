@@ -20,6 +20,7 @@ const {
   isBlobStorageAvailable,
   safePutBlob
 } = require('./services/blobStorageManager');
+const { isPostgresConfigured, dbQuery } = require('./services/postgresDb');
 
 function detectPlatform(slug, requestedPlatform) {
   if (requestedPlatform === 'kick' || requestedPlatform === 'twitch') {
@@ -777,6 +778,21 @@ function createApp(deps = {}) {
         }
       }
       const allClips = sortClipsUnified(Array.from(uniqueClipsMap.values()), sortBy);
+
+      // Indexação passiva instantânea de clipes criados pelo próprio usuário logado na Twitch
+      if (currentUser?.id) {
+        const twUid = String(currentUser.id);
+        const twLogin = String(currentUser.login || '').toLowerCase();
+        const twDisp = String(currentUser.display_name || '').toLowerCase();
+        const myFeedClips = allClips.filter((c) => {
+          if (c.creator_id && String(c.creator_id) === twUid) return true;
+          const cn = String(c.creator_name || '').trim().toLowerCase();
+          return Boolean(cn && (cn === twLogin || (twDisp && cn === twDisp)));
+        });
+        if (myFeedClips.length > 0) {
+          saveUserAuthoredClips(`twitch:${twUid}`, 'twitch', myFeedClips);
+        }
+      }
 
       res.json({
         user: {
@@ -1633,6 +1649,31 @@ function createApp(deps = {}) {
       }
 
       const sortedAllClips = sortClipsUnified(Array.from(clipMap.values()), sortBy);
+
+      // Indexação passiva instantânea de clipes criados pelo próprio usuário logado na Kick
+      const activeKickSess = kickSessionStore.getSession(sid);
+      if (activeKickSess?.user) {
+        const ku = activeKickSess.user;
+        const kUid = ku.user_id != null ? String(ku.user_id) : '';
+        const kUname = String(ku.username || ku.name || '').trim().toLowerCase();
+        const kCompact = kUname.replace(/[\s_-]/g, '');
+        const myKickFeedClips = sortedAllClips.filter((c) => {
+          if (kUid && c.creator_id && String(c.creator_id) === kUid) return true;
+          const cn = String(c.creator_name || '').trim().toLowerCase();
+          const cs = String(c.creator_slug || '').trim().toLowerCase();
+          if (!cn && !cs) return false;
+          if (kUname && (cn === kUname || cs === kUname)) return true;
+          return Boolean(
+            kCompact &&
+              (cn.replace(/[\s_-]/g, '') === kCompact || cs.replace(/[\s_-]/g, '') === kCompact)
+          );
+        });
+        const kOwner = kUid || kUname;
+        if (kOwner && myKickFeedClips.length > 0) {
+          saveUserAuthoredClips(`kick:${kOwner}`, 'kick', myKickFeedClips);
+        }
+      }
+
       const followedClipsTotal = sortedAllClips.filter((c) => Boolean(c.is_followed)).length;
       const clips = sortedAllClips.slice(0, 80);
       return res.json({
@@ -1758,10 +1799,113 @@ function createApp(deps = {}) {
   });
 
   // ==========================================
-  // 5.1 MEUS CLIPES (CLIPES CRIADOS PELO PRÓPRIO USUÁRIO NA TWITCH E NA KICK)
+  // 5.1 MEUS CLIPES (OTIMIZADO: CACHE PERSISTENTE + COLHEITA EM MEMÓRIA + LOTES PROGRESSIVOS <= 3s)
   // ==========================================
+  const usePersistentUserClipsDb = isPostgresConfigured() && !deps.fetchImpl;
+  const userAuthoredClipsMem = new Map(); // ownerKey -> Map<clipId, clip>
+  const myClipsIdentityPlanCache = new Map(); // planKey -> { expiresAt, data }
+  const twitchBroadcasterAvatarCache = new Map(); // broadcasterId -> { expiresAt, avatar }
+
+  function saveUserAuthoredClips(ownerKey, platform, clipsList) {
+    if (!ownerKey || !Array.isArray(clipsList) || clipsList.length === 0) return;
+    let bucket = userAuthoredClipsMem.get(ownerKey);
+    if (!bucket) {
+      bucket = new Map();
+      userAuthoredClipsMem.set(ownerKey, bucket);
+    }
+    const freshToPersist = [];
+    for (const clip of clipsList) {
+      if (!clip?.id) continue;
+      const cleanClip = { ...clip, platform };
+      bucket.set(String(clip.id), cleanClip);
+      freshToPersist.push(cleanClip);
+    }
+
+    if (usePersistentUserClipsDb && freshToPersist.length > 0) {
+      (async () => {
+        for (const clip of freshToPersist) {
+          const createdIso =
+            clip.created_at && !Number.isNaN(new Date(clip.created_at).getTime())
+              ? new Date(clip.created_at).toISOString()
+              : null;
+          await dbQuery(
+            `INSERT INTO user_authored_clips (
+               owner_key, platform, clip_id, broadcaster_slug, clip_created_at, view_count, clip_json, updated_at
+             )
+             VALUES ($1, $2, $3, $4, $5::timestamptz, $6, $7::jsonb, NOW())
+             ON CONFLICT (owner_key, platform, clip_id) DO UPDATE SET
+               broadcaster_slug = EXCLUDED.broadcaster_slug,
+               view_count = GREATEST(user_authored_clips.view_count, EXCLUDED.view_count),
+               clip_json = EXCLUDED.clip_json,
+               updated_at = NOW()`,
+            [
+              ownerKey,
+              platform,
+              String(clip.id),
+              String(clip.broadcaster_slug || clip.broadcaster_name || '').toLowerCase(),
+              createdIso,
+              Math.max(0, Number(clip.view_count) || 0),
+              JSON.stringify(clip)
+            ]
+          );
+        }
+      })().catch((err) => {
+        console.warn('Aviso ao indexar user_authored_clips no PostgreSQL:', err.message);
+      });
+    }
+  }
+
+  async function loadUserAuthoredClips(ownerKeys) {
+    const validKeys = (ownerKeys || []).filter(Boolean);
+    if (validKeys.length === 0) return [];
+
+    const outMap = new Map();
+    for (const ok of validKeys) {
+      const memBucket = userAuthoredClipsMem.get(ok);
+      if (memBucket) {
+        for (const clip of memBucket.values()) {
+          outMap.set(`${clip.platform}:${clip.id}`, clip);
+        }
+      }
+    }
+
+    if (usePersistentUserClipsDb) {
+      try {
+        const dbRes = await dbQuery(
+          `SELECT owner_key, platform, clip_id, clip_json
+           FROM user_authored_clips
+           WHERE owner_key = ANY($1::text[])
+           ORDER BY clip_created_at DESC NULLS LAST
+           LIMIT 500`,
+          [validKeys]
+        );
+        for (const row of dbRes.rows || []) {
+          const clip =
+            typeof row.clip_json === 'string' ? JSON.parse(row.clip_json) : row.clip_json;
+          if (clip?.id) {
+            const key = `${row.platform}:${clip.id}`;
+            if (!outMap.has(key)) {
+              outMap.set(key, clip);
+            }
+            let bucket = userAuthoredClipsMem.get(row.owner_key);
+            if (!bucket) {
+              bucket = new Map();
+              userAuthoredClipsMem.set(row.owner_key, bucket);
+            }
+            bucket.set(String(clip.id), clip);
+          }
+        }
+      } catch (err) {
+        console.warn('Aviso ao ler user_authored_clips do PostgreSQL:', err.message);
+      }
+    }
+
+    return Array.from(outMap.values());
+  }
+
   app.get('/api/my-clips', async (req, res) => {
     try {
+      const requestStartedAt = Date.now();
       const sid = kickSessionStore.ensureSid(req, res);
       const ownerKey = kickSessionStore.getOwnerKey(sid);
       const requestedPlatform =
@@ -1785,14 +1929,31 @@ function createApp(deps = {}) {
         .trim()
         .toLowerCase()
         .replace(/^@/, '');
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const twOffset = Math.max(0, parseInt(String(req.query.tw_offset || '0'), 10) || 0);
+      const kkOffset = Math.max(0, parseInt(String(req.query.kk_offset || '0'), 10) || 0);
+      const isThrottled = kickUnofficialApi.requestDelayMs > 0;
 
-      // 1. Resolver identidade na Twitch (sessão OAuth conectada ou @usuário manual)
+      // 1. Resolver identidades e listas de canais (em paralelo + cache de 3 min para lotes subsequentes)
       let twitchIdentity = null;
       let twitchAuthToken = '';
-      let twitchFollowedList = [];
+      let twitchFollowedTargets = [];
+      let kickIdentity = null;
+      let prioritizedKickSlugs = [];
 
-      if (requestedPlatform === 'all' || requestedPlatform === 'twitch') {
+      const resolveTwitchPlan = async () => {
+        if (requestedPlatform !== 'all' && requestedPlatform !== 'twitch') return;
         const userToken = await resolveActiveTwitchToken(req, res);
+        const twPlanKey = `tw-plan:${sid}:${userToken ? userToken.slice(-12) : 'none'}:${manualTwitchUser}`;
+        const cachedPlan = !forceRefresh ? myClipsIdentityPlanCache.get(twPlanKey) : null;
+        if (cachedPlan && Date.now() < cachedPlan.expiresAt) {
+          twitchIdentity = cachedPlan.data.twitchIdentity;
+          twitchAuthToken = cachedPlan.data.twitchAuthToken;
+          twitchFollowedTargets = cachedPlan.data.twitchFollowedTargets;
+          return;
+        }
+
+        let followedRaw = [];
         if (userToken && CLIENT_ID) {
           try {
             const uRes = await fetchImpl('https://api.twitch.tv/helix/users', {
@@ -1813,20 +1974,29 @@ function createApp(deps = {}) {
                   display_name: u.display_name || u.login,
                   avatar: u.profile_image_url || ''
                 };
+                if (u.profile_image_url) {
+                  twitchBroadcasterAvatarCache.set(String(u.id), {
+                    expiresAt: Date.now() + 30 * 60 * 1000,
+                    avatar: u.profile_image_url
+                  });
+                }
 
                 if (!specificChannel) {
-                  const fRes = await fetchImpl(
-                    `https://api.twitch.tv/helix/channels/followed?user_id=${encodeURIComponent(u.id)}&first=100`,
-                    {
+                  let afterCursor = null;
+                  for (let p = 0; p < 2; p += 1) {
+                    const fUrl = `https://api.twitch.tv/helix/channels/followed?user_id=${encodeURIComponent(u.id)}&first=100${afterCursor ? `&after=${encodeURIComponent(afterCursor)}` : ''}`;
+                    const fRes = await fetchImpl(fUrl, {
                       headers: {
                         'Client-ID': CLIENT_ID,
                         Authorization: `Bearer ${userToken}`
                       }
-                    }
-                  );
-                  if (fRes.ok) {
+                    });
+                    if (!fRes.ok) break;
                     const fData = await fRes.json();
-                    twitchFollowedList = Array.isArray(fData?.data) ? fData.data : [];
+                    const chunk = Array.isArray(fData?.data) ? fData.data : [];
+                    followedRaw = followedRaw.concat(chunk);
+                    afterCursor = fData?.pagination?.cursor || null;
+                    if (!afterCursor || chunk.length < 100) break;
                   }
                 }
               }
@@ -1854,17 +2024,108 @@ function createApp(deps = {}) {
             // ignore
           }
         }
-      }
 
-      // 2. Resolver identidade na Kick (sessão OAuth conectada ou @usuário manual)
-      let kickIdentity = null;
-      if (requestedPlatform === 'all' || requestedPlatform === 'kick') {
+        if (twitchIdentity && !specificChannel) {
+          // Prioriza canais AO VIVO na Twitch no início da fila (1 chamada leve quando houver >= 20 seguidos)
+          const liveViewersById = new Map();
+          if (isThrottled && followedRaw.length >= 20 && twitchAuthToken) {
+            try {
+              const sQuery = followedRaw
+                .slice(0, 100)
+                .map((c) => `user_id=${encodeURIComponent(c.broadcaster_id)}`)
+                .join('&');
+              const sRes = await fetchImpl(`https://api.twitch.tv/helix/streams?${sQuery}`, {
+                headers: {
+                  'Client-ID': CLIENT_ID,
+                  Authorization: `Bearer ${twitchAuthToken}`
+                }
+              });
+              if (sRes.ok) {
+                const sData = await sRes.json();
+                for (const st of sData?.data || []) {
+                  liveViewersById.set(String(st.user_id), Number(st.viewer_count || 1));
+                }
+              }
+            } catch {
+              // ignore live prioritization error
+            }
+          }
+
+          const seenIds = new Set([String(twitchIdentity.id)]);
+          const orderedTargets = [
+            {
+              id: String(twitchIdentity.id),
+              login: twitchIdentity.login,
+              name: twitchIdentity.display_name,
+              avatar: twitchIdentity.avatar || '',
+              isOwn: true,
+              liveViewers: 9999999
+            }
+          ];
+
+          const sortedFollowed = [...followedRaw].sort((a, b) => {
+            const va = liveViewersById.get(String(a.broadcaster_id)) || 0;
+            const vb = liveViewersById.get(String(b.broadcaster_id)) || 0;
+            return vb - va;
+          });
+
+          for (const ch of sortedFollowed) {
+            const bid = String(ch.broadcaster_id);
+            if (!seenIds.has(bid)) {
+              seenIds.add(bid);
+              orderedTargets.push({
+                id: bid,
+                login: ch.broadcaster_login,
+                name: ch.broadcaster_name,
+                avatar: '',
+                isOwn: false,
+                liveViewers: liveViewersById.get(bid) || 0
+              });
+            }
+          }
+          twitchFollowedTargets = orderedTargets;
+        }
+
+        if (twitchIdentity) {
+          myClipsIdentityPlanCache.set(twPlanKey, {
+            expiresAt: Date.now() + 3 * 60 * 1000,
+            data: { twitchIdentity, twitchAuthToken, twitchFollowedTargets }
+          });
+        }
+      };
+
+      const resolveKickPlan = async () => {
+        if (requestedPlatform !== 'all' && requestedPlatform !== 'kick') return;
         const kickSess = kickSessionStore.getSession(sid);
-        if (kickSess?.user && (kickSess.user.username || kickSess.user.name || kickSess.user.user_id)) {
+        const followedKick = kickSessionStore.listFollowedChannels(ownerKey);
+        const kkPlanKey = `kk-plan:${ownerKey}:${kickSess?.user?.user_id || 'anon'}:${manualKickUser}:${followedKick.length}`;
+        const cachedPlan = !forceRefresh ? myClipsIdentityPlanCache.get(kkPlanKey) : null;
+        if (cachedPlan && Date.now() < cachedPlan.expiresAt) {
+          kickIdentity = cachedPlan.data.kickIdentity;
+          prioritizedKickSlugs = cachedPlan.data.prioritizedKickSlugs;
+          return;
+        }
+
+        if (
+          kickSess?.user &&
+          (kickSess.user.username || kickSess.user.name || kickSess.user.user_id)
+        ) {
           const uname = String(kickSess.user.username || kickSess.user.name || '').trim();
           let resolvedSlug = uname.toLowerCase().replace(/[\s_]+/g, '-');
 
-          if (kickSess.user.user_id != null) {
+          // Verifica se o próprio canal já está em kick_follows antes de gastar 1 roundtrip OAuth
+          const matchedOwnFollow =
+            kickSess.user.user_id != null
+              ? followedKick.find(
+                  (f) =>
+                    f.broadcaster_user_id != null &&
+                    String(f.broadcaster_user_id) === String(kickSess.user.user_id)
+                )
+              : null;
+
+          if (matchedOwnFollow?.slug) {
+            resolvedSlug = String(matchedOwnFollow.slug).toLowerCase();
+          } else if (kickSess.user.user_id != null && kickOfficialApi.isConfigured()) {
             try {
               const chLookup = await withKickOfficialAuth(sid, async (token) =>
                 kickOfficialApi.getChannels(token, {
@@ -1899,62 +2160,253 @@ function createApp(deps = {}) {
             avatar: pub?.profile_picture || ''
           };
         }
-      }
+
+        if (kickIdentity && !specificChannel) {
+          const slugs = [];
+          const seen = new Set();
+          const pushSlug = (s) => {
+            const clean = String(s || '')
+              .trim()
+              .toLowerCase()
+              .replace(/^@/, '');
+            if (clean && !seen.has(clean)) {
+              seen.add(clean);
+              slugs.push(clean);
+            }
+          };
+
+          if (kickIdentity.slug) pushSlug(kickIdentity.slug);
+          if (kickIdentity.username) pushSlug(kickIdentity.username);
+          const prioritizedFollowed = await prioritizeFollowedKickChannels(followedKick, sid);
+          for (const ch of prioritizedFollowed) {
+            pushSlug(ch.slug);
+          }
+          prioritizedKickSlugs = slugs;
+        }
+
+        if (kickIdentity) {
+          myClipsIdentityPlanCache.set(kkPlanKey, {
+            expiresAt: Date.now() + 3 * 60 * 1000,
+            data: { kickIdentity, prioritizedKickSlugs }
+          });
+        }
+      };
+
+      await Promise.all([resolveTwitchPlan(), resolveKickPlan()]);
 
       const collectedMap = new Map();
       let scannedTwitchChannels = 0;
       let scannedKickChannels = 0;
+      let totalTwitchChannels = 0;
+      let totalKickChannels = 0;
+      let nextTwitchOffset = null;
+      let nextKickOffset = null;
+
       const now = Date.now();
       const startedAtIso = daysNum
         ? new Date(now - daysNum * 24 * 60 * 60 * 1000).toISOString()
         : null;
+      const recent30dIso = new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString();
       const cutoffMs = daysNum ? now - daysNum * 24 * 60 * 60 * 1000 : null;
 
-      // 3. Buscar clipes feitos pelo usuário na Twitch
+      const twitchOwnerStorageKey = twitchIdentity
+        ? `twitch:${twitchIdentity.id || twitchIdentity.login}`
+        : null;
+      const kickOwnerStorageKey = kickIdentity
+        ? `kick:${kickIdentity.user_id || kickIdentity.slug || kickIdentity.username}`
+        : null;
+
+      // 2. Carregamento instantâneo (< 40ms) dos clipes já indexados em banco/memória
+      const indexedClips = await loadUserAuthoredClips([
+        requestedPlatform === 'all' || requestedPlatform === 'twitch'
+          ? twitchOwnerStorageKey
+          : null,
+        requestedPlatform === 'all' || requestedPlatform === 'kick' ? kickOwnerStorageKey : null
+      ]);
+
+      for (const cachedClip of indexedClips) {
+        if (!cachedClip?.id) continue;
+        if (specificChannel) {
+          const bSlug = String(
+            cachedClip.broadcaster_slug || cachedClip.broadcaster_name || ''
+          ).toLowerCase();
+          if (bSlug !== specificChannel) continue;
+        }
+        if (cutoffMs && cachedClip.created_at) {
+          const ts = new Date(cachedClip.created_at).getTime();
+          if (!Number.isNaN(ts) && ts < cutoffMs) continue;
+        }
+        const createdMs = cachedClip.created_at ? new Date(cachedClip.created_at).getTime() : NaN;
+        collectedMap.set(`${cachedClip.platform}:${cachedClip.id}`, {
+          ...cachedClip,
+          views_per_hour: computeAccurateViewsPerHour(cachedClip.view_count, createdMs, now)
+        });
+      }
+
+      // 3. Varredura rápida da Twitch (alta concorrência + hidratação lazy de avatares + janela recente em canais gigantes)
       const scanTwitchTask = async () => {
         if (!twitchIdentity || !CLIENT_ID) return;
         const tokenToUse = twitchAuthToken || (await getTwitchAppToken());
-        const targets = [];
-        const seenIds = new Set();
+        let allTargets = [];
 
         if (specificChannel) {
           const targetStreamer = await getTwitchBroadcaster(specificChannel, tokenToUse);
           if (targetStreamer) {
-            targets.push({
-              id: String(targetStreamer.id),
-              login: targetStreamer.login,
-              name: targetStreamer.display_name,
-              avatar: targetStreamer.profile_image_url || ''
-            });
+            allTargets = [
+              {
+                id: String(targetStreamer.id),
+                login: targetStreamer.login,
+                name: targetStreamer.display_name,
+                avatar: targetStreamer.profile_image_url || ''
+              }
+            ];
           }
         } else {
-          // Próprio canal + canais seguidos na Twitch
-          seenIds.add(String(twitchIdentity.id));
-          targets.push({
-            id: String(twitchIdentity.id),
-            login: twitchIdentity.login,
-            name: twitchIdentity.display_name,
-            avatar: twitchIdentity.avatar
-          });
+          allTargets = twitchFollowedTargets;
+        }
 
-          for (const ch of twitchFollowedList.slice(0, 45)) {
-            const bid = String(ch.broadcaster_id);
-            if (!seenIds.has(bid)) {
-              seenIds.add(bid);
-              targets.push({
-                id: bid,
-                login: ch.broadcaster_login,
-                name: ch.broadcaster_name,
-                avatar: ''
-              });
+        totalTwitchChannels = allTargets.length;
+        if (allTargets.length === 0 || twOffset >= allTargets.length) {
+          scannedTwitchChannels = allTargets.length;
+          nextTwitchOffset = null;
+          return;
+        }
+
+        const twitchBatchLimit =
+          specificChannel || !isThrottled ? allTargets.length : 55;
+        const sliceEnd = Math.min(allTargets.length, twOffset + twitchBatchLimit);
+        const batchTargets = allTargets.slice(twOffset, sliceEnd);
+        scannedTwitchChannels = sliceEnd;
+        nextTwitchOffset = sliceEnd < allTargets.length ? sliceEnd : null;
+
+        const maxPagesPerChannel = specificChannel ? 5 : 1;
+        const twId = String(twitchIdentity.id);
+        const twLogin = twitchIdentity.login.toLowerCase();
+        const twDisplay = String(twitchIdentity.display_name || '').toLowerCase();
+
+        const isCreatedByTwitchUser = (rawClip) => {
+          if (rawClip.creator_id && String(rawClip.creator_id) === twId) return true;
+          const cName = String(rawClip.creator_name || '').trim().toLowerCase();
+          if (!cName) return false;
+          return cName === twLogin || (twDisplay && cName === twDisplay);
+        };
+
+        const newlyFoundTwitch = [];
+        const channelsWithMatches = new Map();
+
+        const ingestTwitchClips = (items, channel) => {
+          for (const clip of items) {
+            if (!isCreatedByTwitchUser(clip)) continue;
+            const key = `twitch:${clip.id}`;
+            const createdMs = clip.created_at ? new Date(clip.created_at).getTime() : NaN;
+            if (cutoffMs && !Number.isNaN(createdMs) && createdMs < cutoffMs) continue;
+
+            const cachedAvatarEntry = twitchBroadcasterAvatarCache.get(channel.id);
+            const resolvedAvatar =
+              channel.avatar ||
+              (cachedAvatarEntry && Date.now() < cachedAvatarEntry.expiresAt
+                ? cachedAvatarEntry.avatar
+                : '');
+
+            const normalized = {
+              id: clip.id,
+              platform: 'twitch',
+              title: clip.title,
+              url: clip.url,
+              channel_url: `https://twitch.tv/${channel.login}`,
+              broadcaster_name: clip.broadcaster_name || channel.name,
+              broadcaster_slug: channel.login,
+              broadcaster_avatar: resolvedAvatar,
+              creator_id: clip.creator_id ? String(clip.creator_id) : twId,
+              creator_name: clip.creator_name,
+              view_count: Number(clip.view_count || 0),
+              likes_count: 0,
+              thumbnail_url: clip.thumbnail_url,
+              duration: Number(clip.duration || 0),
+              vod_offset: clip.vod_offset != null ? Number(clip.vod_offset) : null,
+              created_at: clip.created_at,
+              views_per_hour: computeAccurateViewsPerHour(clip.view_count, createdMs, now)
+            };
+
+            collectedMap.set(key, normalized);
+            newlyFoundTwitch.push({ clip: normalized, channelId: channel.id });
+            if (!resolvedAvatar) {
+              channelsWithMatches.set(channel.id, channel);
+            }
+          }
+        };
+
+        await mapWithConcurrency(batchTargets, 18, async (channel) => {
+          let cursor = null;
+          let hitFullTop100WithoutDate = false;
+
+          for (let page = 0; page < maxPagesPerChannel; page += 1) {
+            const params = new URLSearchParams({
+              broadcaster_id: channel.id,
+              first: '100'
+            });
+            if (startedAtIso) params.set('started_at', startedAtIso);
+            if (cursor) params.set('after', cursor);
+
+            try {
+              const r = await fetchImpl(
+                `https://api.twitch.tv/helix/clips?${params.toString()}`,
+                {
+                  headers: {
+                    'Client-ID': CLIENT_ID,
+                    Authorization: `Bearer ${tokenToUse}`
+                  }
+                }
+              );
+              if (!r.ok) break;
+              const d = await r.json();
+              const items = Array.isArray(d?.data) ? d.data : [];
+              ingestTwitchClips(items, channel);
+
+              if (page === 0 && !startedAtIso && items.length >= 100) {
+                hitFullTop100WithoutDate = true;
+              }
+
+              cursor = d?.pagination?.cursor || null;
+              if (!cursor || items.length < 100) break;
+            } catch {
+              break;
             }
           }
 
-          // Hidrata avatares dos canais seguidos em 1 única chamada Helix
-          const missingAvatarIds = targets.filter((t) => !t.avatar).map((t) => t.id);
-          for (let i = 0; i < missingAvatarIds.length; i += 100) {
-            const chunk = missingAvatarIds.slice(i, i + 100);
-            if (chunk.length === 0) continue;
+          // Em canais grandes (>= 100 clipes históricos) quando days=all, a Twitch Helix retorna apenas o Top 100
+          // histórico por views — fazemos uma busca extra nos últimos 30 dias para achar clipes recentes com poucas views!
+          if (hitFullTop100WithoutDate && isThrottled) {
+            try {
+              const recentParams = new URLSearchParams({
+                broadcaster_id: channel.id,
+                first: '100',
+                started_at: recent30dIso
+              });
+              const rRecent = await fetchImpl(
+                `https://api.twitch.tv/helix/clips?${recentParams.toString()}`,
+                {
+                  headers: {
+                    'Client-ID': CLIENT_ID,
+                    Authorization: `Bearer ${tokenToUse}`
+                  }
+                }
+              );
+              if (rRecent.ok) {
+                const dRecent = await rRecent.json();
+                ingestTwitchClips(Array.isArray(dRecent?.data) ? dRecent.data : [], channel);
+              }
+            } catch {
+              // ignore recent window error
+            }
+          }
+        });
+
+        // Hidratação lazy de avatares SOMENTE para os canais onde o usuário realmente possui clipes
+        const missingIds = Array.from(channelsWithMatches.keys());
+        if (missingIds.length > 0) {
+          for (let i = 0; i < missingIds.length; i += 100) {
+            const chunk = missingIds.slice(i, i + 100);
             try {
               const q = chunk.map((id) => `id=${encodeURIComponent(id)}`).join('&');
               const pRes = await fetchImpl(`https://api.twitch.tv/helix/users?${q}`, {
@@ -1968,9 +2420,15 @@ function createApp(deps = {}) {
                 const avatarById = new Map(
                   (pData?.data || []).map((u) => [String(u.id), u.profile_image_url || ''])
                 );
-                for (const t of targets) {
-                  if (!t.avatar && avatarById.has(t.id)) {
-                    t.avatar = avatarById.get(t.id);
+                for (const [bid, avatar] of avatarById.entries()) {
+                  twitchBroadcasterAvatarCache.set(bid, {
+                    expiresAt: Date.now() + 30 * 60 * 1000,
+                    avatar
+                  });
+                }
+                for (const item of newlyFoundTwitch) {
+                  if (!item.clip.broadcaster_avatar && avatarById.has(item.channelId)) {
+                    item.clip.broadcaster_avatar = avatarById.get(item.channelId);
                   }
                 }
               }
@@ -1980,114 +2438,22 @@ function createApp(deps = {}) {
           }
         }
 
-        scannedTwitchChannels = targets.length;
-        const maxPagesPerChannel = specificChannel ? 5 : 1;
-        const twId = String(twitchIdentity.id);
-        const twLogin = twitchIdentity.login.toLowerCase();
-        const twDisplay = String(twitchIdentity.display_name || '').toLowerCase();
-
-        const isCreatedByTwitchUser = (rawClip) => {
-          if (rawClip.creator_id && String(rawClip.creator_id) === twId) return true;
-          const cName = String(rawClip.creator_name || '').trim().toLowerCase();
-          if (!cName) return false;
-          return cName === twLogin || (twDisplay && cName === twDisplay);
-        };
-
-        const batchSize = 10;
-        for (let i = 0; i < targets.length; i += batchSize) {
-          const batch = targets.slice(i, i + batchSize);
-          await Promise.all(
-            batch.map(async (channel) => {
-              let cursor = null;
-              for (let page = 0; page < maxPagesPerChannel; page += 1) {
-                const params = new URLSearchParams({
-                  broadcaster_id: channel.id,
-                  first: '100'
-                });
-                if (startedAtIso) params.set('started_at', startedAtIso);
-                if (cursor) params.set('after', cursor);
-
-                try {
-                  const r = await fetchImpl(
-                    `https://api.twitch.tv/helix/clips?${params.toString()}`,
-                    {
-                      headers: {
-                        'Client-ID': CLIENT_ID,
-                        Authorization: `Bearer ${tokenToUse}`
-                      }
-                    }
-                  );
-                  if (!r.ok) break;
-                  const d = await r.json();
-                  const items = Array.isArray(d?.data) ? d.data : [];
-
-                  for (const clip of items) {
-                    if (!isCreatedByTwitchUser(clip)) continue;
-                    const key = `twitch:${clip.id}`;
-                    if (collectedMap.has(key)) continue;
-
-                    const createdMs = clip.created_at ? new Date(clip.created_at).getTime() : NaN;
-                    if (cutoffMs && !Number.isNaN(createdMs) && createdMs < cutoffMs) continue;
-
-                    collectedMap.set(key, {
-                      id: clip.id,
-                      platform: 'twitch',
-                      title: clip.title,
-                      url: clip.url,
-                      channel_url: `https://twitch.tv/${channel.login}`,
-                      broadcaster_name: clip.broadcaster_name || channel.name,
-                      broadcaster_slug: channel.login,
-                      broadcaster_avatar: channel.avatar || '',
-                      creator_id: clip.creator_id ? String(clip.creator_id) : twId,
-                      creator_name: clip.creator_name,
-                      view_count: Number(clip.view_count || 0),
-                      likes_count: 0,
-                      thumbnail_url: clip.thumbnail_url,
-                      duration: Number(clip.duration || 0),
-                      vod_offset: clip.vod_offset != null ? Number(clip.vod_offset) : null,
-                      created_at: clip.created_at,
-                      views_per_hour: computeAccurateViewsPerHour(clip.view_count, createdMs, now)
-                    });
-                  }
-
-                  cursor = d?.pagination?.cursor || null;
-                  if (!cursor || items.length < 100) break;
-                } catch {
-                  break;
-                }
-              }
-            })
+        if (twitchOwnerStorageKey && newlyFoundTwitch.length > 0) {
+          saveUserAuthoredClips(
+            twitchOwnerStorageKey,
+            'twitch',
+            newlyFoundTwitch.map((x) => x.clip)
           );
         }
       };
 
-      // 4. Buscar clipes feitos pelo usuário na Kick
+      // 4. Varredura rápida da Kick (colheita 0ms de cache + orçamento estrito <= 2.8s por lote)
       const scanKickTask = async () => {
         if (!kickIdentity) return;
-        const kickSlugs = [];
-        const seenSlugs = new Set();
 
-        const pushSlug = (s) => {
-          const clean = String(s || '').trim().toLowerCase().replace(/^@/, '');
-          if (clean && !seenSlugs.has(clean)) {
-            seenSlugs.add(clean);
-            kickSlugs.push(clean);
-          }
-        };
+        const kickSlugs = specificChannel ? [specificChannel] : prioritizedKickSlugs;
+        totalKickChannels = kickSlugs.length;
 
-        if (specificChannel) {
-          pushSlug(specificChannel);
-        } else {
-          if (kickIdentity.slug) pushSlug(kickIdentity.slug);
-          if (kickIdentity.username) pushSlug(kickIdentity.username);
-          const followedKick = kickSessionStore.listFollowedChannels(ownerKey);
-          const prioritizedFollowed = await prioritizeFollowedKickChannels(followedKick, sid);
-          for (const ch of prioritizedFollowed) {
-            pushSlug(ch.slug);
-          }
-        }
-
-        scannedKickChannels = kickSlugs.length;
         const kickDaysArg = daysNum || 3650;
         const kickUserId = kickIdentity.user_id ? String(kickIdentity.user_id) : null;
         const kickUname = String(kickIdentity.username || '').toLowerCase();
@@ -2115,46 +2481,89 @@ function createApp(deps = {}) {
           return false;
         };
 
+        const newlyFoundKick = [];
         const collectMatchingClips = (list) => {
           for (const clip of list || []) {
             if (!isCreatedByKickUser(clip)) continue;
-            const key = `kick:${clip.id}`;
-            if (collectedMap.has(key)) continue;
-
+            if (specificChannel) {
+              const bSlug = String(
+                clip.broadcaster_slug || clip.broadcaster_name || ''
+              ).toLowerCase();
+              if (bSlug !== specificChannel) continue;
+            }
             if (cutoffMs && clip.created_at) {
               const ts = new Date(clip.created_at).getTime();
               if (!Number.isNaN(ts) && ts < cutoffMs) continue;
             }
+            const key = `kick:${clip.id}`;
             collectedMap.set(key, clip);
+            newlyFoundKick.push(clip);
           }
         };
 
-        const maxDatePages = specificChannel ? 10 : 4;
-        const maxColdKickChannels =
-          specificChannel || !(kickUnofficialApi.requestDelayMs > 0) ? kickSlugs.length : 18;
-        let coldKickScanned = 0;
-        const targetKickSlugs = [];
+        // 4a. Colheita instantânea (0ms) de todos os clipes já em memória no KickUnofficialApi
+        if (typeof kickUnofficialApi.harvestCachedClips === 'function') {
+          collectMatchingClips(kickUnofficialApi.harvestCachedClips());
+        }
 
-        for (const slug of kickSlugs) {
-          const isCached = kickUnofficialApi.hasFreshChannelClipsCache?.(slug, {
-            days: kickDaysArg,
-            sortBy: 'date'
-          });
+        if (kickSlugs.length === 0 || kkOffset >= kickSlugs.length) {
+          scannedKickChannels = kickSlugs.length;
+          nextKickOffset = null;
+          if (kickOwnerStorageKey && newlyFoundKick.length > 0) {
+            saveUserAuthoredClips(kickOwnerStorageKey, 'kick', newlyFoundKick);
+          }
+          return;
+        }
+
+        // 4b. Em produção (isThrottled), processa todos os canais em cache (0ms) + até 4 canais frios por lote
+        // dentro de um orçamento máximo de 2.8s para retorno imediato sem timeout; o cliente avança kk_offset em 2º plano.
+        const maxColdPerBatch = specificChannel || !isThrottled ? kickSlugs.length : 4;
+        const maxDatePages = specificChannel ? 8 : isThrottled ? 2 : 4;
+        const kickTimeBudgetMs = specificChannel ? 8500 : isThrottled ? 2800 : Number.POSITIVE_INFINITY;
+
+        let coldSelected = 0;
+        let cursorIdx = kkOffset;
+        const batchEntries = [];
+
+        while (cursorIdx < kickSlugs.length) {
+          const slug = kickSlugs[cursorIdx];
+          const isCached = Boolean(
+            kickUnofficialApi.hasFreshChannelClipsCache?.(slug, {
+              days: kickDaysArg,
+              sortBy: 'date'
+            })
+          );
           if (isCached) {
-            targetKickSlugs.push(slug);
-          } else if (coldKickScanned < maxColdKickChannels) {
-            coldKickScanned += 1;
-            targetKickSlugs.push(slug);
+            batchEntries.push({ slug, idx: cursorIdx, isCached: true });
+            cursorIdx += 1;
+          } else if (coldSelected < maxColdPerBatch) {
+            coldSelected += 1;
+            batchEntries.push({ slug, idx: cursorIdx, isCached: false });
+            cursorIdx += 1;
+          } else {
+            break;
           }
         }
 
-        await mapWithConcurrency(targetKickSlugs, 2, async (slug) => {
+        let earliestDeferredIdx = null;
+
+        await mapWithConcurrency(batchEntries, 2, async (entry) => {
+          if (!entry.isCached && Date.now() - requestStartedAt > kickTimeBudgetMs) {
+            if (earliestDeferredIdx === null || entry.idx < earliestDeferredIdx) {
+              earliestDeferredIdx = entry.idx;
+            }
+            return;
+          }
+
           let cursor = null;
           let firstPageFull = false;
 
           for (let page = 0; page < maxDatePages; page += 1) {
+            if (page > 0 && !entry.isCached && Date.now() - requestStartedAt > kickTimeBudgetMs + 900) {
+              break;
+            }
             try {
-              const resPage = await kickUnofficialApi.getChannelClips(slug, {
+              const resPage = await kickUnofficialApi.getChannelClips(entry.slug, {
                 days: kickDaysArg,
                 sortBy: 'date',
                 cursor,
@@ -2172,7 +2581,9 @@ function createApp(deps = {}) {
 
               if (cutoffMs && pageClips.length > 0) {
                 const lastClip = pageClips[pageClips.length - 1];
-                const lastTs = lastClip?.created_at ? new Date(lastClip.created_at).getTime() : NaN;
+                const lastTs = lastClip?.created_at
+                  ? new Date(lastClip.created_at).getTime()
+                  : NaN;
                 if (!Number.isNaN(lastTs) && lastTs < cutoffMs) {
                   break;
                 }
@@ -2185,10 +2596,13 @@ function createApp(deps = {}) {
             }
           }
 
-          // Para canais ativos com >= 20 clipes, também verifica os mais vistos do período
-          if (firstPageFull) {
+          // Verifica também os mais vistos apenas se ainda houver folga no orçamento de tempo
+          if (
+            firstPageFull &&
+            (!isThrottled || specificChannel || Date.now() - requestStartedAt < kickTimeBudgetMs - 700)
+          ) {
             try {
-              const topViewsPage = await kickUnofficialApi.getChannelClips(slug, {
+              const topViewsPage = await kickUnofficialApi.getChannelClips(entry.slug, {
                 days: kickDaysArg,
                 sortBy: 'views',
                 singlePage: true,
@@ -2202,11 +2616,22 @@ function createApp(deps = {}) {
             }
           }
         });
+
+        const effectiveNextIdx =
+          earliestDeferredIdx !== null ? earliestDeferredIdx : cursorIdx;
+        scannedKickChannels = effectiveNextIdx;
+        nextKickOffset = effectiveNextIdx < kickSlugs.length ? effectiveNextIdx : null;
+
+        if (kickOwnerStorageKey && newlyFoundKick.length > 0) {
+          saveUserAuthoredClips(kickOwnerStorageKey, 'kick', newlyFoundKick);
+        }
       };
 
       await Promise.all([scanTwitchTask(), scanKickTask()]);
 
       const clips = sortClipsUnified(Array.from(collectedMap.values()), sortBy);
+      const scanComplete = nextTwitchOffset === null && nextKickOffset === null;
+
       return res.json({
         clips,
         identities: {
@@ -2216,6 +2641,15 @@ function createApp(deps = {}) {
         scannedChannels: {
           twitch: scannedTwitchChannels,
           kick: scannedKickChannels
+        },
+        totalChannels: {
+          twitch: totalTwitchChannels,
+          kick: totalKickChannels
+        },
+        scanProgress: {
+          complete: scanComplete,
+          nextTwitchOffset,
+          nextKickOffset
         }
       });
     } catch (err) {

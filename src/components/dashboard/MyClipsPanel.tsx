@@ -1,19 +1,15 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Calendar,
-  Clock,
   Download,
-  ExternalLink,
-  Film,
   Loader2,
+  Pause,
   Play,
   RefreshCw,
   Scissors,
   Search,
   Smartphone,
-  Tv,
   X
 } from 'lucide-react';
 import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from 'react-icons/si';
@@ -28,6 +24,8 @@ import {
   StreamerAvatar
 } from './PlatformVisuals';
 import type { ClipItem, Platform, PlatformFilter } from '@/types/radar';
+
+const FAST_SESSION_CACHE_KEY = 'vr_my_clips_fast_v1';
 
 interface MyClipsIdentity {
   connected: boolean;
@@ -48,6 +46,15 @@ interface MyClipsApiResponse {
   scannedChannels?: {
     twitch: number;
     kick: number;
+  };
+  totalChannels?: {
+    twitch: number;
+    kick: number;
+  };
+  scanProgress?: {
+    complete: boolean;
+    nextTwitchOffset: number | null;
+    nextKickOffset: number | null;
   };
   error?: string;
 }
@@ -107,8 +114,42 @@ function formatClipCreatedDay(iso?: string | null): string {
   return `${dayStr} às ${timeStr}`;
 }
 
-const SECONDARY_BTN =
-  'inline-flex h-[30px] items-center justify-center gap-1.5 rounded-md bg-[#2f2f35] text-[12px] font-semibold text-[#efeff1] transition hover:bg-[#3a3a3d] disabled:opacity-50 cursor-pointer';
+function mergeAndSortMyClips(
+  existing: ClipItem[],
+  incoming: ClipItem[],
+  sortOrder: 'date' | 'views' | 'velocity'
+): ClipItem[] {
+  const map = new Map<string, ClipItem>();
+  for (const c of existing) {
+    if (c?.id) map.set(`${c.platform}:${c.id}`, c);
+  }
+  for (const c of incoming) {
+    if (!c?.id) continue;
+    const key = `${c.platform}:${c.id}`;
+    const prev = map.get(key);
+    map.set(key, {
+      ...prev,
+      ...c,
+      broadcaster_avatar: c.broadcaster_avatar || prev?.broadcaster_avatar || ''
+    });
+  }
+
+  const out = Array.from(map.values());
+  if (sortOrder === 'views') {
+    out.sort((a, b) => (Number(b.view_count) || 0) - (Number(a.view_count) || 0));
+  } else if (sortOrder === 'velocity') {
+    out.sort((a, b) => {
+      const diff = (Number(b.views_per_hour) || 0) - (Number(a.views_per_hour) || 0);
+      if (diff !== 0) return diff;
+      return (Number(b.view_count) || 0) - (Number(a.view_count) || 0);
+    });
+  } else {
+    out.sort(
+      (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+    );
+  }
+  return out;
+}
 
 export function MyClipsPanel({
   downloadingIds,
@@ -128,8 +169,18 @@ export function MyClipsPanel({
     twitch: 0,
     kick: 0
   });
+  const [totalChannels, setTotalChannels] = useState<{ twitch: number; kick: number }>({
+    twitch: 0,
+    kick: 0
+  });
 
   const [loading, setLoading] = useState(true);
+  const [backgroundScanning, setBackgroundScanning] = useState(false);
+  const [scanPaused, setScanPaused] = useState(false);
+  const [resumeOffsets, setResumeOffsets] = useState<{
+    tw: number | null;
+    kk: number | null;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
@@ -140,70 +191,263 @@ export function MyClipsPanel({
   const [manualTwitchNick, setManualTwitchNick] = useState('');
   const [manualKickNick, setManualKickNick] = useState('');
 
-  const loadMyClips = useCallback(
+  const activeScanAbortRef = useRef<AbortController | null>(null);
+
+  // Restaura snapshot rápido da sessão para reabertura em 0ms enquanto atualiza em segundo plano
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(FAST_SESSION_CACHE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        ts: number;
+        clips: ClipItem[];
+        identities: { twitch: MyClipsIdentity | null; kick: MyClipsIdentity | null };
+      };
+      if (
+        parsed &&
+        Date.now() - Number(parsed.ts || 0) < 10 * 60 * 1000 &&
+        Array.isArray(parsed.clips) &&
+        parsed.clips.length > 0
+      ) {
+        setClips(parsed.clips);
+        if (parsed.identities) setIdentities(parsed.identities);
+        setLoading(false);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const buildAuthHeaders = useCallback((): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    if (typeof window !== 'undefined') {
+      const storedToken = localStorage.getItem('twitch_user_token');
+      if (storedToken && storedToken !== 'cookie') {
+        headers.Authorization = `Bearer ${storedToken}`;
+      }
+    }
+    return headers;
+  }, []);
+
+  const runProgressiveScan = useCallback(
     async (opts?: {
+      forceRefresh?: boolean;
       channelOverride?: string;
       twitchUserOverride?: string;
       kickUserOverride?: string;
+      startTwOffset?: number | null;
+      startKkOffset?: number | null;
+      isResume?: boolean;
     }) => {
-      setLoading(true);
+      activeScanAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeScanAbortRef.current = controller;
+
+      const ch =
+        opts?.channelOverride !== undefined ? opts.channelOverride : activeChannelQuery;
+      const twNick =
+        opts?.twitchUserOverride !== undefined ? opts.twitchUserOverride : manualTwitchNick;
+      const kkNick =
+        opts?.kickUserOverride !== undefined ? opts.kickUserOverride : manualKickNick;
+
       setError(null);
-      try {
+      setScanPaused(false);
+      setResumeOffsets(null);
+
+      if (!opts?.isResume) {
+        // Mantém clipes já na tela durante refresh manual para zero piscada
+        setLoading((prev) => (clips.length > 0 && !ch.trim() ? false : prev || clips.length === 0));
+        if (ch.trim() || opts?.forceRefresh) {
+          if (ch.trim()) setClips([]);
+        }
+      }
+
+      const fetchBatch = async (
+        twOffset: number | null,
+        kkOffset: number | null,
+        isFirstBatch: boolean
+      ) => {
+        const effectivePlatform =
+          twOffset === null && kkOffset !== null
+            ? 'kick'
+            : kkOffset === null && twOffset !== null
+              ? 'twitch'
+              : 'all';
+
         const params = new URLSearchParams({
           days: daysFilter,
           sort: sortOrder,
-          platform: 'all'
+          platform: effectivePlatform
         });
-        const ch =
-          opts?.channelOverride !== undefined ? opts.channelOverride : activeChannelQuery;
-        if (ch.trim()) {
-          params.set('channel', ch.trim());
-        }
-        const twNick =
-          opts?.twitchUserOverride !== undefined ? opts.twitchUserOverride : manualTwitchNick;
-        if (twNick.trim()) {
-          params.set('twitch_user', twNick.trim());
-        }
-        const kkNick =
-          opts?.kickUserOverride !== undefined ? opts.kickUserOverride : manualKickNick;
-        if (kkNick.trim()) {
-          params.set('kick_user', kkNick.trim());
-        }
+        if (ch.trim()) params.set('channel', ch.trim());
+        if (twNick.trim()) params.set('twitch_user', twNick.trim());
+        if (kkNick.trim()) params.set('kick_user', kkNick.trim());
+        if (isFirstBatch && opts?.forceRefresh) params.set('refresh', '1');
+        if (twOffset !== null && twOffset > 0) params.set('tw_offset', String(twOffset));
+        if (kkOffset !== null && kkOffset > 0) params.set('kk_offset', String(kkOffset));
 
         const res = await fetch(`/api/my-clips?${params.toString()}`, {
-          cache: 'no-store'
+          cache: 'no-store',
+          headers: buildAuthHeaders(),
+          signal: controller.signal
         });
         const data = (await res.json().catch(() => ({}))) as MyClipsApiResponse;
         if (!res.ok) {
           throw new Error(data.error || 'Não foi possível carregar seus clipes.');
         }
+        return data;
+      };
 
-        setClips(Array.isArray(data.clips) ? data.clips : []);
-        setIdentities({
-          twitch: data.identities?.twitch || null,
-          kick: data.identities?.kick || null
-        });
-        setScannedChannels({
-          twitch: data.scannedChannels?.twitch || 0,
-          kick: data.scannedChannels?.kick || 0
-        });
+      try {
+        let nextTw: number | null =
+          opts?.startTwOffset !== undefined ? opts.startTwOffset : 0;
+        let nextKk: number | null =
+          opts?.startKkOffset !== undefined ? opts.startKkOffset : 0;
+        let batchIdx = 0;
+        const maxBatchesSafety = 45;
+
+        setBackgroundScanning(true);
+
+        while (
+          !controller.signal.aborted &&
+          batchIdx < maxBatchesSafety &&
+          (batchIdx === 0 || nextTw !== null || nextKk !== null)
+        ) {
+          const isFirst = batchIdx === 0 && !opts?.isResume;
+          const data = await fetchBatch(nextTw, nextKk, isFirst);
+          if (controller.signal.aborted) return;
+
+          const incomingClips = Array.isArray(data.clips) ? data.clips : [];
+
+          setClips((prev) => {
+            const base = isFirst && ch.trim() ? [] : prev;
+            const merged = mergeAndSortMyClips(base, incomingClips, sortOrder);
+            if (!ch.trim() && daysFilter === 'all' && merged.length > 0) {
+              try {
+                sessionStorage.setItem(
+                  FAST_SESSION_CACHE_KEY,
+                  JSON.stringify({
+                    ts: Date.now(),
+                    clips: merged.slice(0, 160),
+                    identities: data.identities || null
+                  })
+                );
+              } catch {
+                // ignore quota errors
+              }
+            }
+            return merged;
+          });
+
+          if (data.identities) {
+            setIdentities((prev) => ({
+              twitch: data.identities?.twitch ?? prev.twitch,
+              kick: data.identities?.kick ?? prev.kick
+            }));
+          }
+
+          setScannedChannels((prev) => ({
+            twitch:
+              nextTw !== null
+                ? Math.max(prev.twitch, data.scannedChannels?.twitch ?? 0)
+                : prev.twitch,
+            kick:
+              nextKk !== null
+                ? Math.max(prev.kick, data.scannedChannels?.kick ?? 0)
+                : prev.kick
+          }));
+
+          if (data.totalChannels) {
+            setTotalChannels((prev) => ({
+              twitch: Math.max(prev.twitch, data.totalChannels?.twitch ?? 0),
+              kick: Math.max(prev.kick, data.totalChannels?.kick ?? 0)
+            }));
+          }
+
+          // Libera a tela imediatamente após o Lote 0 (< 2.5s ou < 300ms via cache)!
+          setLoading(false);
+
+          const progress = data.scanProgress;
+          if (!progress || progress.complete) {
+            nextTw = null;
+            nextKk = null;
+            break;
+          }
+
+          nextTw = progress.nextTwitchOffset;
+          nextKk = progress.nextKickOffset;
+          batchIdx += 1;
+
+          if (nextTw === null && nextKk === null) {
+            break;
+          }
+        }
       } catch (err) {
+        if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : 'Erro ao buscar seus clipes.');
-      } finally {
         setLoading(false);
+      } finally {
+        if (activeScanAbortRef.current === controller) {
+          setBackgroundScanning(false);
+          setLoading(false);
+        }
       }
     },
-    [daysFilter, sortOrder, activeChannelQuery, manualTwitchNick, manualKickNick]
+    [
+      activeChannelQuery,
+      manualTwitchNick,
+      manualKickNick,
+      daysFilter,
+      sortOrder,
+      buildAuthHeaders,
+      clips.length
+    ]
   );
 
   useEffect(() => {
-    void loadMyClips();
+    setScannedChannels({ twitch: 0, kick: 0 });
+    setTotalChannels({ twitch: 0, kick: 0 });
+    void runProgressiveScan();
+    return () => {
+      activeScanAbortRef.current?.abort();
+    };
   }, [daysFilter, sortOrder, activeChannelQuery]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  function handlePauseBackgroundScan() {
+    activeScanAbortRef.current?.abort();
+    setBackgroundScanning(false);
+    setScanPaused(true);
+    setResumeOffsets({
+      tw:
+        totalChannels.twitch > 0 && scannedChannels.twitch < totalChannels.twitch
+          ? scannedChannels.twitch
+          : null,
+      kk:
+        totalChannels.kick > 0 && scannedChannels.kick < totalChannels.kick
+          ? scannedChannels.kick
+          : null
+    });
+  }
+
+  function handleResumeBackgroundScan() {
+    if (!resumeOffsets) {
+      void runProgressiveScan({ forceRefresh: true });
+      return;
+    }
+    void runProgressiveScan({
+      startTwOffset: resumeOffsets.tw,
+      startKkOffset: resumeOffsets.kk,
+      isResume: true
+    });
+  }
+
   const visibleClips = useMemo(() => {
-    if (platformFilter === 'all') return clips;
-    return clips.filter((c) => c.platform === platformFilter);
-  }, [clips, platformFilter]);
+    const filtered =
+      platformFilter === 'all' || platformFilter === 'multistream'
+        ? clips
+        : clips.filter((c) => c.platform === platformFilter);
+    return mergeAndSortMyClips([], filtered, sortOrder);
+  }, [clips, platformFilter, sortOrder]);
 
   const stats = useMemo(() => {
     const twitchCount = visibleClips.filter((c) => c.platform === 'twitch').length;
@@ -223,6 +467,10 @@ export function MyClipsPanel({
   }, [visibleClips]);
 
   const hasAnyIdentity = Boolean(identities.twitch || identities.kick);
+  const scannedSum = scannedChannels.twitch + scannedChannels.kick;
+  const totalSum = Math.max(scannedSum, totalChannels.twitch + totalChannels.kick);
+  const scanProgressPct =
+    totalSum > 0 ? Math.min(100, Math.max(6, Math.round((scannedSum / totalSum) * 100))) : 0;
 
   function handleChannelSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -231,42 +479,44 @@ export function MyClipsPanel({
 
   function handleManualIdentitySubmit(e: React.FormEvent) {
     e.preventDefault();
-    void loadMyClips({
+    setScannedChannels({ twitch: 0, kick: 0 });
+    void runProgressiveScan({
+      forceRefresh: true,
       twitchUserOverride: manualTwitchNick,
       kickUserOverride: manualKickNick
     });
   }
 
   return (
-    <section className="space-y-6">
+    <section className="space-y-5 font-sans">
       {/* Cabeçalho Meus Clipes */}
-      <div className="rounded-lg border border-white/10 bg-[#18181b] p-4 sm:p-5">
+      <div className="bento-card p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-md bg-gradient-to-br from-[#9146ff] to-[#53fc18] text-black">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-violet-400/25 bg-gradient-to-br from-violet-500/25 to-emerald-500/20 text-emerald-300">
                 <Scissors className="h-4 w-4" />
               </span>
-              <h1 className="text-xl font-bold tracking-tight text-[#efeff1]">
+              <h1 className="font-sans text-lg font-semibold tracking-tight text-[#F4F7F6]">
                 Meus <BrandGradientText>Clipes Criados</BrandGradientText>
               </h1>
             </div>
-            <p className="text-[13px] text-[#adadb8]">
-              Somente os clipes feitos por você na Twitch e na Kick — com canal clipado, data completa e duração em minutos.
+            <p className="font-sans text-xs text-[#94A39F]">
+              Somente os clipes feitos por você na Twitch e na Kick — indexados no banco para abertura instantânea e varredura progressiva em segundo plano.
             </p>
           </div>
 
           {/* Identidades conectadas + botão Atualizar */}
           <div className="flex flex-wrap items-center gap-2">
             {identities.twitch ? (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#9146ff]/40 bg-[#9146ff]/15 px-2.5 py-1 text-xs font-semibold text-[#d8b4fe]">
-                <SiTwitch className="h-3.5 w-3.5 text-[#9146ff]" />
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-purple-500/25 bg-purple-500/15 px-2.5 py-1 font-sans text-xs font-medium text-purple-300">
+                <SiTwitch className="h-3.5 w-3.5 text-purple-300" />
                 {identities.twitch.display_name}
               </span>
             ) : (
               <a
                 href="/auth/twitch"
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#9146ff] px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-[#772ce8]"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-purple-500/30 bg-purple-500/20 px-2.5 py-1 font-sans text-xs font-medium text-purple-200 transition hover:bg-purple-500/30 hover:text-white"
               >
                 <SiTwitch className="h-3.5 w-3.5" />
                 Conectar Twitch
@@ -274,14 +524,14 @@ export function MyClipsPanel({
             )}
 
             {identities.kick ? (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#53fc18]/35 bg-[#53fc18]/12 px-2.5 py-1 text-xs font-semibold text-[#53fc18]">
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/15 px-2.5 py-1 font-sans text-xs font-medium text-emerald-300">
                 <SiKick className="h-3.5 w-3.5" />
                 {identities.kick.display_name}
               </span>
             ) : (
               <a
                 href="/auth/kick"
-                className="inline-flex items-center gap-1.5 rounded-md bg-[#53fc18] px-2.5 py-1 text-xs font-bold text-black transition hover:bg-[#45e010]"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/20 px-2.5 py-1 font-sans text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/30 hover:text-white"
               >
                 <SiKick className="h-3.5 w-3.5" />
                 Conectar Kick
@@ -290,65 +540,139 @@ export function MyClipsPanel({
 
             <button
               type="button"
-              disabled={loading}
-              onClick={() => void loadMyClips()}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-[#2f2f35] px-2.5 text-xs font-semibold text-[#efeff1] transition hover:bg-[#3a3a3d] disabled:opacity-50 cursor-pointer"
+              disabled={loading && !backgroundScanning}
+              onClick={() => {
+                setScannedChannels({ twitch: 0, kick: 0 });
+                void runProgressiveScan({ forceRefresh: true });
+              }}
+              className="inline-flex h-7.5 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#0F1715] px-2.5 font-sans text-xs font-medium text-[#F4F7F6] transition hover:border-emerald-400/30 hover:bg-[#141E1B] disabled:opacity-50 cursor-pointer"
             >
-              <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
-              Atualizar
+              <RefreshCw
+                className={cn(
+                  'h-3.5 w-3.5 text-emerald-300',
+                  (loading || backgroundScanning) && 'animate-spin'
+                )}
+              />
+              {backgroundScanning ? 'Sincronizando...' : 'Atualizar'}
             </button>
           </div>
         </div>
 
+        {/* Barra de progresso não-bloqueante em 2º plano */}
+        {(backgroundScanning || scanPaused) && totalSum > 0 && (
+          <div className="mt-3.5 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-emerald-200">
+                {backgroundScanning ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-400" />
+                ) : (
+                  <Pause className="h-3.5 w-3.5 shrink-0 text-[#94A39F]" />
+                )}
+                <span>
+                  {backgroundScanning
+                    ? 'Vasculhando canais restantes em 2º plano'
+                    : 'Varredura complementar pausada'}
+                  {' — '}
+                  <span className="font-mono font-semibold tabular-nums text-white">
+                    {scannedSum}
+                  </span>{' '}
+                  de{' '}
+                  <span className="font-mono tabular-nums text-emerald-300">
+                    {totalSum}
+                  </span>{' '}
+                  canais verificados
+                </span>
+              </div>
+
+              {backgroundScanning ? (
+                <button
+                  type="button"
+                  onClick={handlePauseBackgroundScan}
+                  className="rounded-lg border border-white/10 bg-[#0C1211] px-2 py-0.5 text-[11px] font-medium text-[#94A39F] transition hover:text-white cursor-pointer"
+                >
+                  Pausar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleResumeBackgroundScan}
+                  className="rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/25 hover:text-white cursor-pointer"
+                >
+                  Continuar
+                </button>
+              )}
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+              <div
+                style={{ width: `${scanProgressPct}%` }}
+                className="h-full rounded-full bg-gradient-to-r from-violet-500 to-emerald-400 transition-all duration-300"
+              />
+            </div>
+          </div>
+        )}
+
         {/* Resumo rápido: Quantidade, Canais Clipados e Minutos Totais */}
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-md border border-white/[0.07] bg-[#0e0e10] px-3.5 py-2.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#adadb8]">
+          <div className="bento-tile px-3.5 py-2.5">
+            <span className="font-sans text-[11px] font-semibold uppercase tracking-wide text-[#94A39F]">
               Clipes feitos por você
             </span>
             <div className="mt-1 flex items-baseline justify-between gap-2">
-              <span className="font-mono text-2xl font-bold tabular-nums text-white">
+              <span className="font-mono text-2xl font-semibold tabular-nums text-[#F4F7F6]">
                 {visibleClips.length}
               </span>
-              <span className="font-mono text-[11px] text-[#adadb8]">
-                <span className="text-[#bf94ff]">Twitch: {stats.twitchCount}</span>
+              <span className="text-[11px] text-[#94A39F]">
+                <span className="text-purple-300">
+                  Twitch:{' '}
+                  <span className="font-mono tabular-nums">{stats.twitchCount}</span>
+                </span>
                 {' · '}
-                <span className="text-[#53fc18]">Kick: {stats.kickCount}</span>
+                <span className="text-emerald-300">
+                  Kick:{' '}
+                  <span className="font-mono tabular-nums">{stats.kickCount}</span>
+                </span>
               </span>
             </div>
           </div>
 
-          <div className="rounded-md border border-white/[0.07] bg-[#0e0e10] px-3.5 py-2.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#adadb8]">
+          <div className="bento-tile px-3.5 py-2.5">
+            <span className="font-sans text-[11px] font-semibold uppercase tracking-wide text-[#94A39F]">
               Canais que você clipou
             </span>
             <div className="mt-1 flex items-baseline justify-between gap-2">
-              <span className="font-mono text-2xl font-bold tabular-nums text-white">
+              <span className="font-mono text-2xl font-semibold tabular-nums text-[#F4F7F6]">
                 {stats.uniqueChannels}
               </span>
-              <span className="text-[11px] text-[#adadb8]">
-                {scannedChannels.twitch + scannedChannels.kick} canais verificados
+              <span className="text-[11px] text-[#94A39F]">
+                <span className="font-mono tabular-nums text-[#F4F7F6]">
+                  {scannedSum}
+                </span>
+                {totalSum > scannedSum ? (
+                  <>
+                    /<span className="font-mono tabular-nums">{totalSum}</span>
+                  </>
+                ) : null}{' '}
+                canais verificados
               </span>
             </div>
           </div>
 
-          <div className="rounded-md border border-white/[0.07] bg-[#0e0e10] px-3.5 py-2.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#adadb8]">
+          <div className="bento-tile px-3.5 py-2.5">
+            <span className="font-sans text-[11px] font-semibold uppercase tracking-wide text-[#94A39F]">
               Tempo total clipado
             </span>
             <div className="mt-1 flex items-baseline justify-between gap-2">
-              <span className="font-mono text-2xl font-bold tabular-nums text-[#53fc18]">
+              <span className="font-mono text-2xl font-semibold tabular-nums text-emerald-300">
                 {stats.totalMinutesLabel}
               </span>
-              <span className="text-[11px] text-[#adadb8]">soma de minutos</span>
+              <span className="text-[11px] text-[#94A39F]">soma de minutos</span>
             </div>
           </div>
         </div>
 
         {/* Filtros de plataforma, período, ordenação e busca em canal específico */}
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-4">
-          {/* Seletor Plataforma */}
-          <div className="inline-flex rounded-md bg-[#0e0e10] p-1">
+          <div className="inline-flex rounded-xl border border-white/[0.06] bg-[#070B0A] p-0.5">
             {(['all', 'twitch', 'kick'] as const).map((tab) => {
               const active = platformFilter === tab;
               return (
@@ -357,14 +681,14 @@ export function MyClipsPanel({
                   type="button"
                   onClick={() => setPlatformFilter(tab)}
                   className={cn(
-                    'inline-flex h-7 items-center gap-1.5 rounded px-2.5 text-xs font-bold transition cursor-pointer',
+                    'inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 font-sans text-xs font-medium transition cursor-pointer',
                     active
                       ? tab === 'kick'
-                        ? 'bg-[#53fc18] text-black'
+                        ? 'border border-emerald-500/25 bg-emerald-500/15 text-emerald-300'
                         : tab === 'twitch'
-                          ? 'bg-[#9146ff] text-white'
-                          : 'bg-[#2f2f35] text-white'
-                      : 'text-[#adadb8] hover:text-white'
+                          ? 'border border-purple-500/25 bg-purple-500/15 text-purple-300'
+                          : 'border border-white/15 bg-white/10 text-white'
+                      : 'text-[#94A39F] hover:text-[#F4F7F6]'
                   )}
                 >
                   {tab === 'twitch' && <SiTwitch className="h-3 w-3" />}
@@ -375,12 +699,11 @@ export function MyClipsPanel({
             })}
           </div>
 
-          {/* Período */}
           <select
             value={daysFilter}
             onChange={(e) => setDaysFilter(e.target.value as 'all' | '7' | '30' | '90')}
             aria-label="Período dos meus clipes"
-            className="h-9 rounded-md bg-[#2f2f35] px-2.5 text-xs font-semibold text-[#efeff1] outline-none transition hover:bg-[#3a3a3d] cursor-pointer"
+            className="h-8 rounded-xl border border-white/[0.06] bg-[#0F1715] px-2.5 font-sans text-xs font-medium text-[#F4F7F6] outline-none transition hover:border-emerald-400/25 cursor-pointer"
           >
             <option value="all">Todo o período</option>
             <option value="7">Últimos 7 dias</option>
@@ -388,12 +711,11 @@ export function MyClipsPanel({
             <option value="90">Últimos 90 dias</option>
           </select>
 
-          {/* Ordenação */}
           <select
             value={sortOrder}
             onChange={(e) => setSortOrder(e.target.value as 'date' | 'views' | 'velocity')}
             aria-label="Ordenar meus clipes"
-            className="h-9 rounded-md bg-[#2f2f35] px-2.5 text-xs font-semibold text-[#efeff1] outline-none transition hover:bg-[#3a3a3d] cursor-pointer"
+            className="h-8 rounded-xl border border-white/[0.06] bg-[#0F1715] px-2.5 font-sans text-xs font-medium text-[#F4F7F6] outline-none transition hover:border-emerald-400/25 cursor-pointer"
           >
             <option value="date">Mais recentes primeiro</option>
             <option value="views">Mais vistos</option>
@@ -406,13 +728,13 @@ export function MyClipsPanel({
             className="flex min-w-[230px] flex-1 items-stretch"
           >
             <div className="relative flex flex-1 items-center">
-              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#7a7a85]" />
+              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#647470]" />
               <input
                 type="text"
                 value={channelInput}
                 onChange={(e) => setChannelInput(e.target.value)}
                 placeholder="Filtrar ou buscar canal que você clipou (ex: gaules, coringa)..."
-                className="h-9 w-full rounded-l-md border border-white/15 bg-[#0e0e10] pr-7 pl-8 text-xs text-[#efeff1] placeholder:text-[#7a7a85] outline-none focus:border-[#9146ff]"
+                className="h-8 w-full rounded-l-xl border border-white/[0.08] bg-[#070B0A] pr-7 pl-8 font-sans text-xs text-[#F4F7F6] placeholder:text-[#647470] outline-none focus:border-violet-400/45"
               />
               {(channelInput || activeChannelQuery) && (
                 <button
@@ -422,7 +744,7 @@ export function MyClipsPanel({
                     setActiveChannelQuery('');
                   }}
                   aria-label="Limpar filtro de canal"
-                  className="absolute right-2 text-[#adadb8] hover:text-white cursor-pointer"
+                  className="absolute right-2 text-[#94A39F] hover:text-white cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -430,7 +752,7 @@ export function MyClipsPanel({
             </div>
             <button
               type="submit"
-              className="h-9 shrink-0 rounded-r-md bg-[#9146ff] px-3 text-xs font-semibold text-white transition hover:bg-[#772ce8] cursor-pointer"
+              className="h-8 shrink-0 rounded-r-xl bg-[#7C3AED] px-3 font-sans text-xs font-medium text-white transition hover:bg-[#6D28D9] cursor-pointer"
             >
               Buscar canal
             </button>
@@ -441,9 +763,9 @@ export function MyClipsPanel({
         {(!identities.twitch?.connected || !identities.kick?.connected) && (
           <form
             onSubmit={handleManualIdentitySubmit}
-            className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-white/[0.06] bg-[#0e0e10]/80 p-2.5 text-xs"
+            className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.05] bg-[#070B0A]/80 p-2.5 text-xs"
           >
-            <span className="text-[#adadb8]">
+            <span className="text-[#94A39F]">
               Buscar também pelo seu @nick de clipador:
             </span>
             {!identities.twitch?.connected && (
@@ -452,7 +774,7 @@ export function MyClipsPanel({
                 value={manualTwitchNick}
                 onChange={(e) => setManualTwitchNick(e.target.value)}
                 placeholder="Seu nick na Twitch"
-                className="h-7 rounded border border-white/10 bg-[#18181b] px-2.5 text-xs text-white placeholder:text-[#7a7a85] outline-none focus:border-[#9146ff]"
+                className="h-7 rounded-lg border border-white/[0.08] bg-[#0F1715] px-2.5 text-xs text-white placeholder:text-[#647470] outline-none focus:border-purple-400/45"
               />
             )}
             {!identities.kick?.connected && (
@@ -461,12 +783,12 @@ export function MyClipsPanel({
                 value={manualKickNick}
                 onChange={(e) => setManualKickNick(e.target.value)}
                 placeholder="Seu nick na Kick"
-                className="h-7 rounded border border-white/10 bg-[#18181b] px-2.5 text-xs text-white placeholder:text-[#7a7a85] outline-none focus:border-[#53fc18]"
+                className="h-7 rounded-lg border border-white/[0.08] bg-[#0F1715] px-2.5 text-xs text-white placeholder:text-[#647470] outline-none focus:border-emerald-400/45"
               />
             )}
             <button
               type="submit"
-              className="h-7 rounded bg-[#2f2f35] px-2.5 text-xs font-semibold text-white transition hover:bg-[#3a3a3d] cursor-pointer"
+              className="h-7 rounded-lg border border-white/[0.08] bg-[#141E1B] px-2.5 text-xs font-medium text-white transition hover:border-emerald-400/30 cursor-pointer"
             >
               Aplicar
             </button>
@@ -474,64 +796,74 @@ export function MyClipsPanel({
         )}
       </div>
 
-      {/* Estado de Carregamento / Erro / Vazio / Grid */}
       {error && (
-        <div className="rounded-md border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
           {error}
         </div>
       )}
 
-      {loading ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-white/10 bg-[#18181b] py-16 text-center">
-          <Loader2 className="h-7 w-7 animate-spin text-[#9146ff]" />
-          <p className="text-sm font-semibold text-[#efeff1]">
-            Buscando os clipes que você criou na Twitch e na Kick...
+      {loading && visibleClips.length === 0 ? (
+        <div className="bento-card flex flex-col items-center justify-center gap-3 py-14 text-center">
+          <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
+          <p className="text-sm font-semibold text-[#F4F7F6]">
+            Carregando seus clipes indexados e verificando canais prioritários...
           </p>
-          <p className="text-xs text-[#adadb8]">
-            Verificando autoria nos seus canais seguidos e no seu perfil.
+          <p className="text-xs text-[#94A39F]">
+            Os primeiros resultados aparecem em poucos segundos enquanto os demais canais rodam em 2º plano.
           </p>
         </div>
-      ) : !hasAnyIdentity ? (
-        <div className="rounded-lg border border-dashed border-white/15 bg-[#18181b] px-6 py-12 text-center">
-          <p className="text-sm font-semibold text-[#efeff1]">
+      ) : !hasAnyIdentity && visibleClips.length === 0 ? (
+        <div className="bento-card border-dashed px-6 py-12 text-center">
+          <p className="text-sm font-semibold text-[#F4F7F6]">
             Conecte sua conta da Twitch ou da Kick para listar automaticamente os clipes que você fez
           </p>
-          <p className="mx-auto mt-1.5 max-w-lg text-xs text-[#adadb8]">
+          <p className="mx-auto mt-1.5 max-w-lg text-xs text-[#94A39F]">
             Ou digite seu @nick no campo acima junto com o canal que você clipou para localizar seus cortes.
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
             <a
               href="/auth/twitch"
-              className="inline-flex h-9 items-center gap-2 rounded-md bg-[#9146ff] px-4 text-xs font-semibold text-white transition hover:bg-[#772ce8]"
+              className="inline-flex h-9 items-center gap-2 rounded-xl border border-purple-500/30 bg-purple-500/20 px-4 text-xs font-medium text-purple-200 transition hover:bg-purple-500/30 hover:text-white"
             >
               <SiTwitch className="h-3.5 w-3.5" />
               Conectar Twitch
             </a>
             <a
               href="/auth/kick"
-              className="inline-flex h-9 items-center gap-2 rounded-md bg-[#53fc18] px-4 text-xs font-bold text-black transition hover:bg-[#45e010]"
+              className="inline-flex h-9 items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/20 px-4 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/30 hover:text-white"
             >
               <SiKick className="h-3.5 w-3.5" />
               Conectar Kick
             </a>
           </div>
         </div>
+      ) : visibleClips.length === 0 && backgroundScanning ? (
+        <div className="bento-card flex flex-col items-center justify-center gap-3 py-14 text-center">
+          <Loader2 className="h-6 w-6 animate-spin text-emerald-400" />
+          <p className="text-sm font-semibold text-[#F4F7F6]">
+            Vasculhando seus canais seguidos em tempo real (
+            <span className="font-mono tabular-nums text-emerald-300">{scannedSum}</span> de{' '}
+            <span className="font-mono tabular-nums">{totalSum}</span>)...
+          </p>
+          <p className="mx-auto max-w-md text-xs text-[#94A39F]">
+            Assim que o primeiro clipe criado por você for encontrado, ele aparece na tela imediatamente e fica salvo para abertura instantânea nas próximas vezes.
+          </p>
+        </div>
       ) : visibleClips.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-white/15 bg-[#18181b] px-6 py-12 text-center">
-          <p className="text-sm font-semibold text-[#efeff1]">
+        <div className="bento-card border-dashed px-6 py-12 text-center">
+          <p className="text-sm font-semibold text-[#F4F7F6]">
             Nenhum clipe feito por você foi encontrado nos canais verificados
             {activeChannelQuery ? ` (canal "${activeChannelQuery}")` : ''}.
           </p>
-          <p className="mx-auto mt-1.5 max-w-xl text-xs text-[#adadb8]">
+          <p className="mx-auto mt-1.5 max-w-xl text-xs text-[#94A39F]">
             Dica: se você clipou um streamer que não está na sua lista de seguidos, digite o nome do canal no campo{' '}
             <strong className="text-white">&ldquo;Buscar canal&rdquo;</strong> acima para vasculhar até 500 clipes desse streamer.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-x-4 gap-y-8 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-7 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {visibleClips.map((clip) => {
             const accent = PLATFORM_ACCENT[clip.platform];
-            const isKick = clip.platform === 'kick';
             const isDownloading = Boolean(downloadingIds[clip.id]);
 
             return (
@@ -541,7 +873,7 @@ export function MyClipsPanel({
                     type="button"
                     onClick={() => onWatch(clip.id, clip.platform, clip.video_url)}
                     aria-label={`Assistir seu clipe: ${clip.title}`}
-                    className="relative block aspect-video w-full overflow-hidden bg-[#111114] text-left cursor-pointer"
+                    className="relative block aspect-video w-full overflow-hidden bg-[#0C1211] text-left cursor-pointer"
                   >
                     <ResilientThumbnail
                       src={clip.thumbnail_url}
@@ -555,7 +887,7 @@ export function MyClipsPanel({
                       className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 via-black/20 to-transparent"
                     />
 
-                    <span className="absolute right-2.5 bottom-2.5 rounded-md border border-white/10 bg-black/55 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-100 backdrop-blur-md">
+                    <span className="absolute right-2.5 bottom-2.5 rounded-md border border-white/10 bg-black/55 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[#F4F7F6] backdrop-blur-md">
                       {formatClipBadgeClock(clip.duration)}
                     </span>
 
@@ -573,29 +905,29 @@ export function MyClipsPanel({
                     src={clip.broadcaster_avatar}
                     name={clip.broadcaster_name}
                     platform={clip.platform}
-                    ringClassName="ring-[#09090B]"
+                    ringClassName="ring-[#070B0A]"
                   />
                   <div className="min-w-0 flex-1">
                     <h3
                       title={clip.title}
                       className={cn(
-                        'truncate text-[13px] font-medium text-zinc-100 transition-colors',
+                        'truncate font-sans text-[13px] font-medium text-[#F4F7F6] transition-colors',
                         accent.groupHoverText
                       )}
                     >
                       {clip.title}
                     </h3>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-zinc-400">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[#94A39F]">
                       <a
                         href={clip.channel_url || clip.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-medium text-zinc-300 hover:text-white transition-colors"
+                        className="font-medium text-[#F4F7F6]/90 transition-colors hover:text-white"
                       >
                         {clip.broadcaster_name}
                       </a>
                       <PlatformSemanticPill platform={clip.platform} compact />
-                      <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+                      <span className="font-mono text-[11px] tabular-nums text-[#647470]">
                         {formatClipCreatedDay(clip.created_at)}
                       </span>
                       <span>·</span>
@@ -604,9 +936,16 @@ export function MyClipsPanel({
                       </span>
                     </div>
                     {clip.vod_offset != null && clip.vod_offset > 0 && (
-                      <p className="mt-0.5 font-mono text-[11px] tabular-nums text-zinc-500">
-                        VOD {formatVodOffsetMinutesLabel(clip.vod_offset)} ·{' '}
-                        {formatCompactNumber(clip.view_count)} views
+                      <p className="mt-0.5 text-[11px] text-[#647470]">
+                        VOD{' '}
+                        <span className="font-mono tabular-nums">
+                          {formatVodOffsetMinutesLabel(clip.vod_offset)}
+                        </span>{' '}
+                        ·{' '}
+                        <span className="font-mono tabular-nums text-[#94A39F]">
+                          {formatCompactNumber(clip.view_count)}
+                        </span>{' '}
+                        views
                       </p>
                     )}
                   </div>
@@ -618,10 +957,10 @@ export function MyClipsPanel({
                     type="button"
                     onClick={() => onOpenEditor(clip)}
                     title="Abrir no Estúdio Vertical 9:16"
-                    className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-lg bg-white/[0.08] px-2.5 text-xs font-medium text-white transition hover:bg-white/[0.14] cursor-pointer"
+                    className="inline-flex h-7.5 flex-1 items-center justify-center gap-1.5 rounded-lg border border-violet-400/25 bg-[#7C3AED]/20 px-2.5 text-xs font-medium text-violet-100 transition hover:bg-[#7C3AED] hover:text-white cursor-pointer"
                   >
                     <Smartphone className="h-3.5 w-3.5 text-violet-300" />
-                    9:16
+                    <span className="font-mono tabular-nums">9:16</span>
                   </button>
 
                   {onSendToTikTok && (
@@ -629,9 +968,9 @@ export function MyClipsPanel({
                       type="button"
                       onClick={() => onSendToTikTok(clip)}
                       title="Publicar no TikTok"
-                      className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#141418] px-2.5 text-xs font-medium text-zinc-200 transition hover:border-white/15 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                      className="inline-flex h-7.5 items-center justify-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#0C1211] px-2.5 text-xs font-medium text-[#F4F7F6] transition hover:border-emerald-400/25 hover:bg-[#141E1B] hover:text-white cursor-pointer"
                     >
-                      <SiTiktok className="h-3 w-3 shrink-0 text-zinc-300" />
+                      <SiTiktok className="h-3 w-3 shrink-0 text-[#94A39F]" />
                       TikTok
                     </button>
                   )}
@@ -642,7 +981,7 @@ export function MyClipsPanel({
                     onClick={() => onDownload(clip)}
                     title="Baixar MP4"
                     aria-label="Baixar MP4"
-                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-[#141418] text-zinc-400 transition hover:border-white/15 hover:text-white disabled:opacity-50 cursor-pointer"
+                    className="inline-flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-[#0C1211] text-[#94A39F] transition hover:border-emerald-400/25 hover:text-white disabled:opacity-50 cursor-pointer"
                   >
                     <Download className={cn('h-3.5 w-3.5', isDownloading && 'animate-pulse')} />
                   </button>
@@ -650,7 +989,7 @@ export function MyClipsPanel({
                   {(onSendToInstagram || onSendToYouTube || onSendToTikTok) && (
                     <div
                       title="Instagram Reels e YouTube Shorts — Em breve"
-                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/[0.05] bg-[#121216] px-1.5 text-[10px] text-zinc-600 select-none"
+                      className="inline-flex h-7.5 shrink-0 items-center gap-1 rounded-lg border border-white/[0.05] bg-[#0C1211]/70 px-1.5 text-[10px] text-[#647470] select-none"
                     >
                       <button
                         type="button"

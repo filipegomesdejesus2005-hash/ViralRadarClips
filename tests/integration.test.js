@@ -2254,3 +2254,121 @@ test('Etapa 1 global foundation fixes Inter/JetBrains Mono @theme, T·K Kick fee
     'RadarWorkspaceShell must not push layout down with a full-width syncing banner'
   );
 });
+
+test('GET /api/my-clips supports fast throttled progressive batches (kk_offset), 0ms memory harvest, and instant indexed recall', async (t) => {
+  const { dir, file } = makeTempStorePath();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const mockFetch = async (url) => {
+    const u = String(url);
+    if (u.startsWith('https://kick.com/api/v2/channels/') && !u.includes('/clips')) {
+      const slug = u.split('/channels/')[1];
+      const idxNum = parseInt(slug.replace(/\D+/g, ''), 10) || 1;
+      return new Response(
+        JSON.stringify({
+          id: 5000 + idxNum,
+          user_id: 6000 + idxNum,
+          slug,
+          user: { username: slug, profile_pic: '' },
+          livestream: null
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.startsWith('https://web.kick.com/api/v1/channels/')) {
+      // Channel ch_09 (id 5009, scanned in batch 3 when maxColdPerBatch=4) has the user's clip!
+      if (u.includes('/channels/5009/clips')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              clips: [
+                {
+                  id: 'clip_LATE_BATCH_9',
+                  title: 'Clipe achado no lote progressivo',
+                  duration: 33,
+                  views_count: 420,
+                  created_at: new Date().toISOString(),
+                  playback_url: 'https://clips.kick.com/clips/late9/master.m3u8',
+                  thumbnail_url: 'https://clips.kick.com/clips/late9/thumbnail.webp',
+                  channel: { id: 5009, slug: 'ch_09', username: 'ch_09', profile_picture: '' },
+                  creator: { id: 77701, slug: 'gomes-abravanel', username: 'Gomes_Abravanel' }
+                }
+              ],
+              cursor: null
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({ data: { clips: [], cursor: null } }),
+        { status: 200 }
+      );
+    }
+    return new Response(JSON.stringify({ data: [] }), { status: 200 });
+  };
+
+  const sessionStore = new KickSessionStore({ storePath: file, secret: 'progressive-my-clips' });
+  const sid = 'sid_progressive_my_clips';
+  sessionStore.setSession(sid, {
+    accessToken: 'kk_tok_77701',
+    refreshToken: 'kk_ref_77701',
+    expiresAt: Date.now() + 3600_000,
+    refreshExpiresAt: Date.now() + 86400_000,
+    user: { user_id: 77701, name: 'Gomes_Abravanel', username: 'Gomes_Abravanel', profile_picture: '' }
+  });
+
+  // 10 followed channels -> with requestDelayMs: 15 (>0 = throttled mode, maxColdPerBatch=4)
+  for (let i = 10; i >= 1; i -= 1) {
+    sessionStore.addFollowedChannel('kick:77701', {
+      slug: `ch_${String(i).padStart(2, '0')}`,
+      name: `Channel ${i}`
+    });
+  }
+
+  const kickApi = new KickUnofficialApi({ fetchImpl: mockFetch, requestDelayMs: 15 });
+  const app = createApp({
+    kickSessionStore: sessionStore,
+    kickUnofficialApi: kickApi,
+    fetchImpl: mockFetch
+  });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const signedCookie = `radar_kick_sid=${encodeURIComponent(sessionStore.signSid(sid))}`;
+
+  // Walk progressive batches until scanProgress.complete === true
+  let kkOffset = 0;
+  let batchesRun = 0;
+  let finalPayload = null;
+
+  while (batchesRun < 10) {
+    const r = await fetch(
+      `${baseUrl}/api/my-clips?platform=kick&days=all&sort=date&kk_offset=${kkOffset}`,
+      { headers: { Cookie: signedCookie } }
+    );
+    assert.equal(r.status, 200);
+    finalPayload = await r.json();
+    batchesRun += 1;
+    if (finalPayload.scanProgress.complete || finalPayload.scanProgress.nextKickOffset === null) {
+      break;
+    }
+    kkOffset = finalPayload.scanProgress.nextKickOffset;
+  }
+
+  assert.ok(batchesRun >= 2, 'Throttled mode must split cold channels into fast progressive batches');
+  assert.equal(finalPayload.scanProgress.complete, true);
+  assert.equal(finalPayload.clips.length, 1);
+  assert.equal(finalPayload.clips[0].id, 'clip_LATE_BATCH_9');
+
+  // Repeat call at kk_offset=0 immediately returns the indexed clip in Batch 0!
+  const instantRes = await fetch(`${baseUrl}/api/my-clips?platform=kick&days=all&sort=date`, {
+    headers: { Cookie: signedCookie }
+  });
+  const instantBody = await instantRes.json();
+  assert.equal(instantBody.clips.length, 1);
+  assert.equal(instantBody.clips[0].id, 'clip_LATE_BATCH_9');
+});

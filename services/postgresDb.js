@@ -133,6 +133,21 @@ CREATE TABLE IF NOT EXISTS tiktok_analytics_snapshots (
 CREATE INDEX IF NOT EXISTS idx_tiktok_snapshots_user_date
   ON tiktok_analytics_snapshots (user_id, provider_account_id, snapshot_date DESC);
 
+CREATE TABLE IF NOT EXISTS user_authored_clips (
+  owner_key TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  clip_id TEXT NOT NULL,
+  broadcaster_slug TEXT NOT NULL DEFAULT '',
+  clip_created_at TIMESTAMPTZ,
+  view_count BIGINT NOT NULL DEFAULT 0,
+  clip_json JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (owner_key, platform, clip_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_authored_clips_owner_created
+  ON user_authored_clips (owner_key, clip_created_at DESC NULLS LAST);
+
 ALTER TABLE social_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE publish_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE kick_sessions ENABLE ROW LEVEL SECURITY;
@@ -140,6 +155,7 @@ ALTER TABLE kick_follows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE kick_web_tokens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE twitch_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tiktok_analytics_snapshots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_authored_clips ENABLE ROW LEVEL SECURITY;
 `;
 
 async function ensureSchema() {
@@ -150,13 +166,31 @@ async function ensureSchema() {
       const existing = await pool.query(
         `SELECT to_regclass('public.social_accounts') AS social_accounts,
                 to_regclass('public.twitch_sessions') AS twitch_sessions,
-                to_regclass('public.tiktok_analytics_snapshots') AS tiktok_snapshots`
+                to_regclass('public.tiktok_analytics_snapshots') AS tiktok_snapshots,
+                to_regclass('public.user_authored_clips') AS user_authored_clips`
       );
       const row = existing.rows?.[0];
-      if (row?.social_accounts && row?.twitch_sessions && row?.tiktok_snapshots) {
+      if (
+        row?.social_accounts &&
+        row?.twitch_sessions &&
+        row?.tiktok_snapshots &&
+        row?.user_authored_clips
+      ) {
         return true;
       }
-      await pool.query(SCHEMA_SQL);
+      try {
+        await pool.query(SCHEMA_SQL);
+      } catch (ddlErr) {
+        // Roles restritos (ex.: viralradar_app com least-privilege) não possuem CREATE em public.
+        // Não deve bloquear SELECT/INSERT/UPDATE nas tabelas já provisionadas via migration.
+        if (ddlErr && ddlErr.code === '42501') {
+          console.warn(
+            'Aviso: role PostgreSQL sem permissão DDL em public (42501); prosseguindo com tabelas existentes.'
+          );
+          return true;
+        }
+        throw ddlErr;
+      }
       return true;
     })().catch((err) => {
       schemaReadyPromise = null;

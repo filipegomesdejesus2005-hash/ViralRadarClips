@@ -298,12 +298,45 @@ class KickUnofficialApi {
   }
 
   /**
+   * Colhe em < 1ms (0 chamadas HTTP) todos os clipes da Kick já presentes no cache em memória,
+   * permitindo encontrar clipes criados pelo usuário instantaneamente antes de varrer canais frios.
+   */
+  harvestCachedClips() {
+    const now = Date.now();
+    const byId = new Map();
+    const store = this.cache?.staleStore;
+    if (!store || typeof store.entries !== 'function') return [];
+
+    for (const [key, entry] of store.entries()) {
+      if (!entry || now > entry.expiresAt || !entry.value) continue;
+      if (key.startsWith('norm-clip:')) {
+        const clip = entry.value;
+        if (clip?.id && !byId.has(clip.id)) {
+          byId.set(clip.id, clip);
+        }
+      } else if (key.startsWith('ch-clips-norm:') || key.startsWith('general-clips-norm:')) {
+        const list = entry.value?.clips;
+        if (Array.isArray(list)) {
+          for (const clip of list) {
+            if (clip?.id && !byId.has(clip.id)) {
+              byId.set(clip.id, clip);
+            }
+          }
+        }
+      }
+    }
+
+    return Array.from(byId.values());
+  }
+
+  /**
    * Metadados públicos de canal (v2). Retorna null em 404 e usa fallback em cache se houver 429.
    */
   async getPublicChannel(username) {
     const slug = String(username || '').trim().toLowerCase();
     if (!slug) return null;
     const normCacheKey = `norm-channel:${slug}`;
+    const immutableIdKey = `kick-immutable-ch:${slug}`;
 
     const cachedNorm = this.cache.get(normCacheKey);
     if (cachedNorm !== undefined) return cachedNorm;
@@ -347,6 +380,17 @@ class KickUnofficialApi {
         }
       };
       this.cache.set(normCacheKey, normalizedChannel, KICK_CHANNEL_META_TTL_MS);
+      this.cache.set(
+        immutableIdKey,
+        {
+          id: normalizedChannel.id,
+          broadcaster_user_id: normalizedChannel.broadcaster_user_id,
+          slug: normalizedChannel.slug,
+          name: normalizedChannel.name,
+          profile_picture: normalizedChannel.profile_picture
+        },
+        2 * 60 * 60 * 1000
+      );
       return normalizedChannel;
     } catch (err) {
       if (err instanceof HttpError && err.status === 404) {
@@ -390,7 +434,10 @@ class KickUnofficialApi {
     let channelInfo = null;
     try {
       return await this.cache.getOrCompute(resultCacheKey, this.clipsCacheTtlMs, async () => {
-        channelInfo = await this.getPublicChannel(slug);
+        channelInfo =
+          this.cache.get(`norm-channel:${slug}`) ||
+          this.cache.get(`kick-immutable-ch:${slug}`) ||
+          (await this.getPublicChannel(slug));
         if (!channelInfo) return null;
 
         const fetchPage = async (sortMode) => {
