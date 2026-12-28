@@ -2142,3 +2142,49 @@ test('TikTok Analytics Bento page integrates Display API v2, Postgres daily snap
     'DashboardSidebar must link to /analytics and proxy.ts must protect /analytics'
   );
 });
+
+test('Obsidian-Emerald Live Monitoring supports Multistream filter, 30s Auto-Sync, 3 persisted densities, collapsed Offline & 9:16 Slide-Over Drawer', () => {
+  const rootDir = path.join(__dirname, '..');
+
+  const topbarSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardTopbar.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    topbarSrc.includes('Multistream') &&
+      topbarSrc.includes('A–Z') &&
+      topbarSrc.includes('AUTO') &&
+      topbarSrc.includes('Escape'),
+    'DashboardTopbar must expose Multistream pill, A–Z sort, AUTO 30s toggle, and Escape clear/close'
+  );
+
+  const liveSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'LivestreamsGrid.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    liveSrc.includes('vr_live_density') &&
+      liveSrc.includes('StreamCardStandard') &&
+      liveSrc.includes('StreamCardCompact') &&
+      liveSrc.includes('StreamRowList') &&
+      liveSrc.includes('useState(false)'),
+    'LivestreamsGrid must persist 3 view densities in localStorage and collapse Offline section by default'
+  );
+
+  const drawerPath = path.join(
+    rootDir,
+    'src',
+    'components',
+    'dashboard',
+    'StreamClipsDrawer.tsx'
+  );
+  assert.ok(fs.existsSync(drawerPath), 'StreamClipsDrawer.tsx must exist');
+  const drawerSrc = fs.readFileSync(drawerPath, 'utf8');
+  assert.ok(
+    drawerSrc.includes('Copiado') &&
+      drawerSrc.includes('vr_favorite_clips_v1') &&
+      drawerSrc.includes('Abrir no Estúdio 9:16') &&
+      drawerSrc.includes('Tentar novamente'),
+    'StreamClipsDrawer must support copy link feedback, persisted favorites, retry on error, and 1-click 9:16 Studio opening'
+  );
+});

@@ -17,7 +17,16 @@ import { DashboardTopbar } from './DashboardTopbar';
 import { KpiBentoGrid } from './KpiBentoGrid';
 import { LivestreamsGrid } from './LivestreamsGrid';
 import { ClipsGrid } from './ClipsGrid';
-import { StreamerAvatar } from './PlatformVisuals';
+import {
+  StreamerAvatar,
+  groupFollowedChannelsForDisplay,
+  type GroupedFollowedChannel,
+  type GroupedLivestreamItem
+} from './PlatformVisuals';
+import {
+  StreamClipsDrawer,
+  type StreamClipsDrawerTarget
+} from './StreamClipsDrawer';
 import { MyClipsPanel } from './MyClipsPanel';
 import { PlayerModal } from './PlayerModal';
 import { VerticalEditorModal } from './VerticalEditorModal';
@@ -57,7 +66,14 @@ function parseChannelSearchInput(raw: string): { slug: string; forcedPlatform: P
 
 function sortClipsList(clips: ClipItem[], sortBy: SortMode): ClipItem[] {
   const copy = [...clips];
-  if (sortBy === 'date') {
+  if (sortBy === 'az') {
+    copy.sort((a, b) =>
+      (a.broadcaster_name || a.title || '').localeCompare(
+        b.broadcaster_name || b.title || '',
+        'pt-BR'
+      )
+    );
+  } else if (sortBy === 'date') {
     copy.sort(
       (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
     );
@@ -90,7 +106,10 @@ export function DashboardClient() {
   const [days, setDays] = useState('7');
   const [sortBy, setSortBy] = useState<SortMode>('velocity');
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [autoRefreshCountdown, setAutoRefreshCountdown] = useState(30);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState('');
+  const [drawerTarget, setDrawerTarget] = useState<StreamClipsDrawerTarget | null>(null);
 
   const [twitchToken, setTwitchToken] = useState<string | null>(null);
   const [twitchUser, setTwitchUser] = useState<{
@@ -309,7 +328,8 @@ export function DashboardClient() {
       targetDays = days,
       targetSort = sortBy
     ) => {
-      const params = new URLSearchParams({ days: targetDays, sort: targetSort, scope: 'followed' });
+      const apiSort = targetSort === 'az' ? 'velocity' : targetSort;
+      const params = new URLSearchParams({ days: targetDays, sort: apiSort, scope: 'followed' });
       if (cursor) params.set('cursor', cursor);
 
       const res = await fetch(`/api/kick/feed?${params.toString()}`);
@@ -364,7 +384,8 @@ export function DashboardClient() {
         if (activeToken && activeToken !== 'cookie') {
           headers.Authorization = `Bearer ${activeToken}`;
         }
-        const res = await fetch(`/api/followed-feed?days=${targetDays}&sort=${targetSort}`, {
+        const apiSort = targetSort === 'az' ? 'velocity' : targetSort;
+        const res = await fetch(`/api/followed-feed?days=${targetDays}&sort=${apiSort}`, {
           headers
         });
         if (res.status === 401) {
@@ -413,6 +434,7 @@ export function DashboardClient() {
       targetDays = days,
       targetSort = sortBy
     ) => {
+      setIsSyncing(true);
       if (!silent) {
         setStatusMessage('Sincronizando canais, transmissões ao vivo e clipes da Twitch & Kick...');
       }
@@ -426,10 +448,13 @@ export function DashboardClient() {
         ]);
         if (!silent) setStatusMessage(null);
         updateSyncTime();
+        setAutoRefreshCountdown(30);
       } catch (err) {
         if (!silent) {
           setStatusMessage(`❌ ${err instanceof Error ? err.message : 'Erro ao carregar feed'}`);
         }
+      } finally {
+        setIsSyncing(false);
       }
     },
     [
@@ -469,9 +494,10 @@ export function DashboardClient() {
       const effectiveMode: Platform | 'both' = parsed.forcedPlatform || platform;
 
       const fetchSinglePlatform = async (p: Platform) => {
+        const apiSort = targetSort === 'az' ? 'velocity' : targetSort;
         const params = new URLSearchParams({
           days: targetDays,
-          sort: targetSort,
+          sort: apiSort,
           platform: p
         });
         if (cursor) params.set('cursor', cursor);
@@ -653,17 +679,31 @@ export function DashboardClient() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-Refresh silencioso de 60 segundos
+  // Auto-Refresh silencioso de 30 segundos com contagem regressiva e limpeza no unmount
+  const drawerOpenRef = useRef(false);
   useEffect(() => {
-    const id = setInterval(() => {
-      if (!autoRefresh || editorOpenRef.current || document.hidden) return;
-      if (activeSearch) {
-        runChannelSearch(activeSearch.username, activeSearch.platform, { silent: true });
-      } else {
-        loadUnifiedFeed(true);
+    drawerOpenRef.current = Boolean(drawerTarget);
+  }, [drawerTarget]);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const tick = setInterval(() => {
+      if (editorOpenRef.current || drawerOpenRef.current || document.hidden) {
+        return;
       }
-    }, 60000);
-    return () => clearInterval(id);
+      setAutoRefreshCountdown((prev) => {
+        if (prev <= 1) {
+          if (activeSearch) {
+            void runChannelSearch(activeSearch.username, activeSearch.platform, { silent: true });
+          } else {
+            void loadUnifiedFeed(true);
+          }
+          return 30;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(tick);
   }, [autoRefresh, activeSearch, runChannelSearch, loadUnifiedFeed]);
 
   // Limpeza automática de cache de 5 em 5 minutos (Vercel Blob + /tmp), preservando uploads em andamento
@@ -771,7 +811,8 @@ export function DashboardClient() {
       loadUnifiedFeed();
       return;
     }
-    const targetMode: Platform | 'both' = platformFilter === 'all' ? 'both' : platformFilter;
+    const targetMode: Platform | 'both' =
+      platformFilter === 'all' || platformFilter === 'multistream' ? 'both' : platformFilter;
     runChannelSearch(trimmed, targetMode);
   }
 
@@ -802,12 +843,20 @@ export function DashboardClient() {
 
   const visibleFollowedChannels = useMemo(() => {
     const list: FollowedChannel[] = [];
-    if (platformFilter === 'all' || platformFilter === 'twitch') {
+    if (
+      platformFilter === 'all' ||
+      platformFilter === 'multistream' ||
+      platformFilter === 'twitch'
+    ) {
       for (const ch of twitchChannels) {
         list.push({ ...ch, platform: 'twitch', slug: ch.login || ch.slug });
       }
     }
-    if (platformFilter === 'all' || platformFilter === 'kick') {
+    if (
+      platformFilter === 'all' ||
+      platformFilter === 'multistream' ||
+      platformFilter === 'kick'
+    ) {
       for (const ch of kickChannels) {
         list.push({ ...ch, platform: 'kick', login: ch.slug });
       }
@@ -817,10 +866,18 @@ export function DashboardClient() {
 
   const visibleLivestreams = useMemo(() => {
     let streams: LivestreamItem[] = [];
-    if (platformFilter === 'all' || platformFilter === 'twitch') {
+    if (
+      platformFilter === 'all' ||
+      platformFilter === 'multistream' ||
+      platformFilter === 'twitch'
+    ) {
       streams = streams.concat(twitchLivestreams);
     }
-    if (platformFilter === 'all' || platformFilter === 'kick') {
+    if (
+      platformFilter === 'all' ||
+      platformFilter === 'multistream' ||
+      platformFilter === 'kick'
+    ) {
       streams = streams.concat(kickLivestreams);
     }
     return streams.sort((a, b) => {
@@ -834,17 +891,48 @@ export function DashboardClient() {
     });
   }, [platformFilter, twitchLivestreams, kickLivestreams]);
 
+  const multistreamSlugsSet = useMemo(() => {
+    const grouped = groupFollowedChannelsForDisplay([
+      ...twitchChannels.map((c) => ({ ...c, platform: 'twitch' as const, slug: c.login || c.slug })),
+      ...kickChannels.map((c) => ({ ...c, platform: 'kick' as const, login: c.slug }))
+    ]);
+    const slugs = new Set<string>();
+    for (const g of grouped) {
+      if (g.platforms.length > 1) {
+        const tw = g.byPlatform.twitch?.slug || g.byPlatform.twitch?.login;
+        const kk = g.byPlatform.kick?.slug || g.byPlatform.kick?.login;
+        if (tw) slugs.add(`twitch:${tw.toLowerCase()}`);
+        if (kk) slugs.add(`kick:${kk.toLowerCase()}`);
+      }
+    }
+    return slugs;
+  }, [twitchChannels, kickChannels]);
+
   const displayedClips = useMemo(() => {
     const sourceList = activeSearch
       ? activeSearch.clips
       : [
-          ...(platformFilter === 'all' || platformFilter === 'twitch' ? twitchClips : []),
-          ...(platformFilter === 'all' || platformFilter === 'kick' ? kickClips : [])
+          ...(platformFilter === 'all' ||
+          platformFilter === 'multistream' ||
+          platformFilter === 'twitch'
+            ? twitchClips
+            : []),
+          ...(platformFilter === 'all' ||
+          platformFilter === 'multistream' ||
+          platformFilter === 'kick'
+            ? kickClips
+            : [])
         ];
 
     const deduped: ClipItem[] = [];
     const seenKeys = new Set<string>();
     for (const clip of sourceList) {
+      if (!activeSearch && platformFilter === 'multistream') {
+        const bSlug = (clip.broadcaster_slug || clip.broadcaster_name || '').toLowerCase();
+        if (!multistreamSlugsSet.has(`${clip.platform}:${bSlug}`)) {
+          continue;
+        }
+      }
       const key = `${clip.platform}:${clip.id}`;
       if (!seenKeys.has(key)) {
         seenKeys.add(key);
@@ -852,7 +940,7 @@ export function DashboardClient() {
       }
     }
     return activeSearch ? deduped : sortClipsList(deduped, sortBy);
-  }, [activeSearch, platformFilter, twitchClips, kickClips, sortBy]);
+  }, [activeSearch, platformFilter, twitchClips, kickClips, sortBy, multistreamSlugsSet]);
 
   const monitoredChannelsTotal = useMemo(() => {
     if (platformFilter === 'twitch') return twitchMonitoredMeta.monitoredChannels;
@@ -872,12 +960,103 @@ export function DashboardClient() {
   const showIntegrationsSection = !activeSearch && activeTab === 'integrations';
   const showKpiBento = !showIntegrationsSection && !showMyClipsSection;
 
+  const openStreamDrawerFromLivestreamGroup = useCallback(
+    (
+      slug: string,
+      platformOrBoth: Platform | 'both',
+      groupKey?: string,
+      group?: GroupedLivestreamItem
+    ) => {
+      setActiveFollowedKey(groupKey || `${platformOrBoth}:${slug}`);
+      if (group) {
+        const tw = group.byPlatform.twitch;
+        const kk = group.byPlatform.kick;
+        setDrawerTarget({
+          key: group.key,
+          streamerName: group.primary.streamer_name,
+          avatar: group.primary.profile_picture,
+          primaryPlatform: group.primary.platform,
+          platforms: group.platforms,
+          twitchSlug: tw?.slug,
+          kickSlug: kk?.slug,
+          twitchUrl: tw?.stream_url,
+          kickUrl: kk?.stream_url,
+          isLive: group.is_live,
+          viewerCount: group.total_viewer_count,
+          category: group.primary.category || group.primary.title
+        });
+        return;
+      }
+
+      const plat: Platform = platformOrBoth === 'both' ? 'twitch' : platformOrBoth;
+      setDrawerTarget({
+        key: groupKey || `${platformOrBoth}:${slug}`,
+        streamerName: slug,
+        avatar: '',
+        primaryPlatform: plat,
+        platforms: platformOrBoth === 'both' ? ['twitch', 'kick'] : [plat],
+        twitchSlug: platformOrBoth !== 'kick' ? slug : undefined,
+        kickSlug: platformOrBoth !== 'twitch' ? slug : undefined,
+        twitchUrl: platformOrBoth !== 'kick' ? `https://twitch.tv/${slug}` : undefined,
+        kickUrl: platformOrBoth !== 'twitch' ? `https://kick.com/${slug}` : undefined,
+        isLive: false,
+        viewerCount: 0
+      });
+    },
+    []
+  );
+
+  const openStreamDrawerFromFollowedGroup = useCallback(
+    (
+      slug: string,
+      platformOrBoth: Platform | 'both',
+      groupKey?: string,
+      group?: GroupedFollowedChannel
+    ) => {
+      setActiveFollowedKey(groupKey || `${platformOrBoth}:${slug}`);
+      if (group) {
+        const tw = group.byPlatform.twitch;
+        const kk = group.byPlatform.kick;
+        const twSlug = tw?.slug || tw?.login;
+        const kkSlug = kk?.slug || kk?.login;
+        setDrawerTarget({
+          key: group.key,
+          streamerName: group.primary.name,
+          avatar: group.primary.avatar,
+          primaryPlatform: group.primary.platform,
+          platforms: group.platforms,
+          twitchSlug: twSlug,
+          kickSlug: kkSlug,
+          twitchUrl: twSlug ? tw?.profile_url || `https://twitch.tv/${twSlug}` : undefined,
+          kickUrl: kkSlug ? kk?.profile_url || `https://kick.com/${kkSlug}` : undefined,
+          isLive: group.is_live,
+          viewerCount: group.total_viewer_count
+        });
+        return;
+      }
+
+      const plat: Platform = platformOrBoth === 'both' ? 'twitch' : platformOrBoth;
+      setDrawerTarget({
+        key: groupKey || `${platformOrBoth}:${slug}`,
+        streamerName: slug,
+        avatar: '',
+        primaryPlatform: plat,
+        platforms: platformOrBoth === 'both' ? ['twitch', 'kick'] : [plat],
+        twitchSlug: platformOrBoth !== 'kick' ? slug : undefined,
+        kickSlug: platformOrBoth !== 'twitch' ? slug : undefined,
+        isLive: false,
+        viewerCount: 0
+      });
+    },
+    []
+  );
+
   return (
-    <div className="relative min-h-screen bg-[#09090B] text-zinc-100">
-      {/* Glow superior sutil sobre fundo #09090B */}
+    <div className="relative min-h-screen bg-[#070B0A] text-zinc-100">
+      {/* Glow superior sutil esmeralda/violeta sobre fundo #070B0A */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-0 h-72 lg:left-60 bg-[radial-gradient(ellipse_60%_50%_at_50%_-20%,rgba(168,85,247,0.05)_0%,transparent_70%)]"
+        className="pointer-events-none fixed inset-x-0 top-0 z-0 h-80 lg:left-60 bg-[radial-gradient(ellipse_62%_50%_at_50%_-15%,rgba(16,185,129,0.065)_0%,rgba(124,58,237,0.035)_48%,transparent_75%)]"
       />
 
       {/* Coluna 1: Sidebar Fixa (Desktop) / Drawer (Mobile) */}
@@ -889,23 +1068,22 @@ export function DashboardClient() {
           setActiveTab(tab);
           setActiveSearch(null);
           setActiveFollowedKey(null);
+          setDrawerTarget(null);
           setSearchInput('');
         }}
         platformFilter={platformFilter}
         onChangePlatformFilter={(next) => {
           setPlatformFilter(next);
           if (activeSearch && next !== 'all') {
-            runChannelSearch(activeSearch.username, next);
+            runChannelSearch(
+              activeSearch.username,
+              next === 'multistream' ? 'both' : next
+            );
           }
         }}
         followedChannels={visibleFollowedChannels}
         activeFollowedKey={activeFollowedKey}
-        onSelectChannel={(slug, platformOrBoth, groupKey) => {
-          setActiveFollowedKey(groupKey || `${platformOrBoth}:${slug}`);
-          setPlatformFilter(platformOrBoth === 'both' ? 'all' : platformOrBoth);
-          setSearchInput(slug);
-          runChannelSearch(slug, platformOrBoth);
-        }}
+        onSelectChannel={openStreamDrawerFromFollowedGroup}
         kickFollowInput={kickFollowInput}
         onChangeKickFollowInput={setKickFollowInput}
         kickFollowLoading={kickFollowLoading}
@@ -916,26 +1094,35 @@ export function DashboardClient() {
         onDisconnectTwitch={handleDisconnectTwitch}
         onDisconnectKick={handleDisconnectKick}
         onGlobalLogout={handleGlobalLogout}
+        onRefreshFollowed={() => void loadUnifiedFeed(true)}
+        isRefreshingFollowed={isSyncing}
         onOpenKickSync={() => setKickSyncModalOpen(true)}
         kickWebAutoSync={kickWebAutoSync}
       />
 
       {/* Coluna 2: Área Principal */}
       <div className="relative z-10 flex min-h-screen flex-col lg:pl-60">
-        {/* Topbar enxuta (NÃO sticky para liberar espaço vertical ao rolar) */}
+        {/* Topbar enxuta */}
         <DashboardTopbar
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           platformFilter={platformFilter}
           onChangePlatformFilter={(next) => {
             setPlatformFilter(next);
-            if (searchInput.trim() && next !== 'all') {
-              runChannelSearch(searchInput.trim(), next);
-            } else if (!searchInput.trim()) {
-              setActiveSearch(null);
+            if (activeSearch && searchInput.trim() && next !== 'all') {
+              runChannelSearch(
+                searchInput.trim(),
+                next === 'multistream' ? 'both' : next
+              );
             }
           }}
           searchInput={searchInput}
           onChangeSearchInput={setSearchInput}
+          onClearSearch={() => {
+            if (activeSearch) {
+              setActiveSearch(null);
+              setActiveFollowedKey(null);
+            }
+          }}
           days={days}
           onChangeDays={(nextDays) => {
             setDays(nextDays);
@@ -950,6 +1137,7 @@ export function DashboardClient() {
           sortBy={sortBy}
           onChangeSortBy={(nextSort) => {
             setSortBy(nextSort);
+            if (nextSort === 'az') return;
             if (activeSearch) {
               runChannelSearch(activeSearch.username, activeSearch.platform, {
                 targetSort: nextSort
@@ -959,19 +1147,31 @@ export function DashboardClient() {
             }
           }}
           autoRefresh={autoRefresh}
-          onChangeAutoRefresh={setAutoRefresh}
+          onChangeAutoRefresh={(next) => {
+            setAutoRefresh(next);
+            if (next) setAutoRefreshCountdown(30);
+          }}
+          autoRefreshCountdownSec={autoRefreshCountdown}
+          isSyncing={isSyncing}
+          onManualSync={() => {
+            if (activeSearch) {
+              void runChannelSearch(activeSearch.username, activeSearch.platform);
+            } else {
+              void loadUnifiedFeed(true);
+            }
+          }}
           lastUpdated={lastUpdated}
           onSubmitSearch={handleSearchSubmit}
         />
 
-        <main className="mx-auto w-full max-w-[1380px] flex-1 space-y-7 px-4 py-5 pb-16 lg:px-6">
+        <main className="mx-auto w-full max-w-[1400px] flex-1 space-y-5 px-4 py-4 pb-16 lg:px-6">
           {statusMessage && (
-            <div className="rounded-xl border border-white/[0.06] bg-[#111114] px-3.5 py-2.5 text-xs text-zinc-300">
+            <div className="rounded-xl border border-white/[0.06] bg-[#0E1312]/90 px-3.5 py-2 text-xs text-zinc-300 backdrop-blur-md">
               {statusMessage}
             </div>
           )}
 
-          {/* Faixa de KPIs (Bento Grid 3 colunas) */}
+          {/* Faixa Compacta de Resumo */}
           {showKpiBento && (
             <KpiBentoGrid
               livestreams={visibleLivestreams}
@@ -985,18 +1185,26 @@ export function DashboardClient() {
               onSelectTopClip={(clip) =>
                 setPlayerClip({ id: clip.id, platform: clip.platform, videoUrl: clip.video_url })
               }
+              onEditTopClip9x16={(clip) =>
+                setEditorClip({
+                  id: clip.id,
+                  platform: clip.platform,
+                  title: clip.title,
+                  videoUrl: clip.video_url
+                })
+              }
             />
           )}
 
-          {/* Header de canal buscado (quando houver busca ativa) */}
+          {/* Header de canal buscado (quando houver busca ativa por Enter) */}
           {activeSearch && (
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#111114] px-4 py-3">
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-[#0E1312]/90 px-4 py-3 backdrop-blur-md">
               <div className="flex items-center gap-2.5">
                 <StreamerAvatar
                   src={activeSearch.streamerAvatar}
                   name={activeSearch.streamerName}
                   platform={activeSearch.platform}
-                  ringClassName="ring-[#111114]"
+                  ringClassName="ring-[#0E1312]"
                 />
                 <div>
                   <h2 className="text-sm font-semibold text-white">{activeSearch.streamerName}</h2>
@@ -1015,7 +1223,7 @@ export function DashboardClient() {
                   setActiveFollowedKey(null);
                   setSearchInput('');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#18181B] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-white/[0.15] hover:text-white transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#141B19] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-emerald-400/25 hover:text-white transition cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Voltar
@@ -1023,18 +1231,15 @@ export function DashboardClient() {
             </section>
           )}
 
-          {/* Seção 1: Transmissões ao Vivo + Offline separado */}
+          {/* Seção 1: Monitoramento Ao Vivo (3 densidades) + Offline (N) recolhível */}
           {showLivestreamsSection && (
             <LivestreamsGrid
               streams={visibleLivestreams}
               followedChannels={visibleFollowedChannels}
-              defaultExpandOffline={activeTab === 'live'}
-              onSelectChannelClips={(slug, platformOrBoth, groupKey) => {
-                setActiveFollowedKey(groupKey || `${platformOrBoth}:${slug}`);
-                setPlatformFilter(platformOrBoth === 'both' ? 'all' : platformOrBoth);
-                setSearchInput(slug);
-                runChannelSearch(slug, platformOrBoth);
-              }}
+              platformFilter={platformFilter}
+              sortBy={sortBy}
+              filterQuery={!activeSearch ? searchInput : ''}
+              onSelectChannelClips={openStreamDrawerFromLivestreamGroup}
             />
           )}
 
@@ -1192,6 +1397,49 @@ export function DashboardClient() {
           )}
         </main>
       </div>
+
+      {/* Drawer Lateral de Clipes (Slide-over sem perder contexto da tela Ao Vivo) */}
+      <StreamClipsDrawer
+        target={drawerTarget}
+        days={days}
+        onChangeDays={(nextDays) => {
+          setDays(nextDays);
+          void loadUnifiedFeed(true, undefined, nextDays, sortBy);
+        }}
+        sortBy={sortBy}
+        downloadingIds={downloadingIds}
+        onClose={() => {
+          setDrawerTarget(null);
+          setActiveFollowedKey(null);
+        }}
+        onWatchClip={(id, platform, videoUrl) =>
+          setPlayerClip({ id, platform, videoUrl })
+        }
+        onOpenEditor9x16={(clip) =>
+          setEditorClip({
+            id: clip.id,
+            platform: clip.platform,
+            title: clip.title,
+            videoUrl: clip.video_url
+          })
+        }
+        onDownloadClip={handleDownloadMp4}
+        onSendToTikTok={(clip) => {
+          const mediaParam =
+            clip.platform === 'kick' && clip.video_url
+              ? `&media_url=${encodeURIComponent(clip.video_url)}`
+              : '';
+          const qs = `platform=${encodeURIComponent(clip.platform)}${mediaParam}`;
+          const encodedId = encodeURIComponent(clip.id);
+          setSocialPublishClip({
+            provider: 'tiktok',
+            title: clip.title,
+            videoUrl: `/api/download-mp4/${encodedId}?${qs}`,
+            previewUrl: `/api/stream-mp4/${encodedId}?${qs}`,
+            durationSeconds: clip.duration || null
+          });
+        }}
+      />
 
       {/* Modal Player */}
       <PlayerModal

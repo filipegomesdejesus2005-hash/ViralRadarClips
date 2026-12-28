@@ -1,9 +1,13 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Film, Info, Play } from 'lucide-react';
+import { Film, Info, Play, Smartphone, Zap } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { PlatformSemanticPill } from './PlatformVisuals';
+import { formatCompactNumber } from '@/lib/format';
+import {
+  PlatformSemanticPill,
+  groupLivestreamsForDisplay
+} from './PlatformVisuals';
 import type { ClipItem, LivestreamItem, PlatformFilter } from '@/types/radar';
 
 interface KpiBentoGridProps {
@@ -16,6 +20,7 @@ interface KpiBentoGridProps {
   followedChannelsCount?: number;
   isChannelSearch?: boolean;
   onSelectTopClip?: (clip: ClipItem) => void;
+  onEditTopClip9x16?: (clip: ClipItem) => void;
 }
 
 function formatViewsPerHourPtBr(value: number): string {
@@ -76,17 +81,20 @@ function PlatformSplitBar({
   const kickPct = total > 0 ? 100 - twitchPct : 0;
 
   return (
-    <div className="space-y-2">
+    <div className="inline-flex items-center gap-1.5 text-[11px]">
+      <span className="font-mono font-medium tabular-nums text-purple-300">
+        T {twitchCount.toLocaleString('pt-BR')}
+      </span>
       <div
         aria-hidden="true"
-        className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]"
+        className="flex h-1.5 w-14 overflow-hidden rounded-full bg-white/[0.08]"
       >
         {total > 0 && (
           <>
             {twitchCount > 0 && (
               <div
                 style={{ width: `${twitchPct}%` }}
-                className="h-full bg-purple-500 transition-all duration-300"
+                className="h-full bg-[#8B5CF6] transition-all duration-300"
               />
             )}
             {kickCount > 0 && (
@@ -98,23 +106,9 @@ function PlatformSplitBar({
           </>
         )}
       </div>
-
-      <div className="flex items-center justify-between text-[11px] text-zinc-400">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-purple-400" />
-          <span>Twitch</span>
-          <span className="font-mono font-medium tabular-nums text-zinc-200">
-            {twitchCount.toLocaleString('pt-BR')}
-          </span>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-          <span>Kick</span>
-          <span className="font-mono font-medium tabular-nums text-zinc-200">
-            {kickCount.toLocaleString('pt-BR')}
-          </span>
-        </span>
-      </div>
+      <span className="font-mono font-medium tabular-nums text-emerald-300">
+        K {kickCount.toLocaleString('pt-BR')}
+      </span>
     </div>
   );
 }
@@ -128,11 +122,49 @@ export function KpiBentoGrid({
   monitoredChannelsCount,
   followedChannelsCount,
   isChannelSearch = false,
-  onSelectTopClip
+  onSelectTopClip,
+  onEditTopClip9x16
 }: KpiBentoGridProps) {
-  const onlineStreams = livestreams.filter((s) => s.is_live);
-  const twitchOnline = onlineStreams.filter((s) => s.platform === 'twitch').length;
-  const kickOnline = onlineStreams.filter((s) => s.platform === 'kick').length;
+  const onlineStreams = useMemo(
+    () => livestreams.filter((s) => s.is_live),
+    [livestreams]
+  );
+  const groupedOnline = useMemo(
+    () => groupLivestreamsForDisplay(onlineStreams),
+    [onlineStreams]
+  );
+  const filteredOnlineGroups = useMemo(
+    () =>
+      platformFilter === 'multistream'
+        ? groupedOnline.filter((g) => g.platforms.length > 1)
+        : groupedOnline,
+    [groupedOnline, platformFilter]
+  );
+
+  const uniqueLiveStreamersCount = filteredOnlineGroups.length;
+  const activeStreamInstancesCount = useMemo(
+    () =>
+      filteredOnlineGroups.reduce((acc, g) => acc + g.platforms.length, 0),
+    [filteredOnlineGroups]
+  );
+  const totalViewersWatching = useMemo(
+    () =>
+      filteredOnlineGroups.reduce((acc, g) => acc + g.total_viewer_count, 0),
+    [filteredOnlineGroups]
+  );
+
+  const twitchOnline = useMemo(
+    () =>
+      filteredOnlineGroups.filter((g) => Boolean(g.byPlatform.twitch?.is_live))
+        .length,
+    [filteredOnlineGroups]
+  );
+  const kickOnline = useMemo(
+    () =>
+      filteredOnlineGroups.filter((g) => Boolean(g.byPlatform.kick?.is_live))
+        .length,
+    [filteredOnlineGroups]
+  );
 
   const topClip = pickMostExplosiveClip(clips);
   const topClipAge = formatRelativeClipAge(topClip?.created_at);
@@ -170,43 +202,59 @@ export function KpiBentoGrid({
   const channelsMetricTooltip = useMemo(() => {
     const verified = monitoredChannelsCount || channelsWithClipsCount;
     if (followedChannelsCount && followedChannelsCount > verified) {
-      return `Dos ${followedChannelsCount} canais seguidos na barra lateral, o radar varreu os ${verified} canais prioritários (ao vivo e mais ativos) no período — ${channelsWithClipsCount} com clipes retornados.`;
+      return `Dos ${followedChannelsCount} canais em SEGUINDO na barra lateral, o radar varreu os ${verified} canais prioritários (ao vivo e mais ativos) no período — ${channelsWithClipsCount} com clipes retornados.`;
     }
     return `${channelsWithClipsCount} canais com clipes ativos entre ${verified} canais verificados neste período.`;
   }, [monitoredChannelsCount, channelsWithClipsCount, followedChannelsCount]);
 
   return (
     <section
-      aria-label="Métricas do Radar"
-      className="grid grid-cols-1 gap-3.5 md:grid-cols-3"
+      aria-label="Resumo Compacto do Radar"
+      className="grid grid-cols-1 divide-y divide-white/[0.06] overflow-hidden rounded-2xl border border-white/[0.06] bg-[#0E1312]/90 backdrop-blur-md xl:grid-cols-[1.08fr_1.18fr_0.94fr] xl:divide-x xl:divide-y-0"
     >
-      {/* KPI 1: Canais ao vivo */}
-      <div className="flex flex-col justify-between rounded-xl border border-white/[0.06] bg-[#111114] p-4 transition-colors hover:border-white/[0.12]">
-        <div>
-          <div className="flex h-5 items-center justify-between">
-            <span className="text-xs font-medium text-zinc-400">Canais ao vivo</span>
-            {onlineStreams.length > 0 && (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/20 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                Live
-              </span>
-            )}
-          </div>
-
-          <div className="mt-2.5 flex items-baseline gap-2">
-            <span className="font-mono text-3xl font-semibold leading-none tracking-tight tabular-nums text-white">
-              {onlineStreams.length}
+      {/* Segmento 1: Canais ao vivo + Streams ativas + Total assistindo + Mini barra T/K */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center gap-2">
+            <span
+              className={cn(
+                'h-2 w-2 rounded-full',
+                uniqueLiveStreamersCount > 0
+                  ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.7)] animate-pulse'
+                  : 'bg-zinc-600'
+              )}
+            />
+            <span className="text-sm font-semibold tracking-tight text-white">
+              Ao vivo
             </span>
-            <span className="text-xs text-zinc-500">transmissões ativas</span>
+            <span className="rounded-md border border-white/[0.08] bg-[#141B19] px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-white">
+              {uniqueLiveStreamersCount}
+            </span>
+          </div>
+
+          <span className="hidden h-3.5 w-px bg-white/10 sm:inline-block" />
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
+            <span>
+              <span className="font-mono font-medium tabular-nums text-zinc-200">
+                {activeStreamInstancesCount}
+              </span>{' '}
+              streams ativas
+            </span>
+            <span className="text-zinc-600">·</span>
+            <span>
+              <span className="font-mono font-semibold tabular-nums text-emerald-300">
+                {totalViewersWatching.toLocaleString('pt-BR')}
+              </span>{' '}
+              assistindo
+            </span>
           </div>
         </div>
 
-        <div className="mt-4">
-          <PlatformSplitBar twitchCount={twitchOnline} kickCount={kickOnline} />
-        </div>
+        <PlatformSplitBar twitchCount={twitchOnline} kickCount={kickOnline} />
       </div>
 
-      {/* KPI 2: Clipe mais explosivo (com mini thumbnail clicável à direita) */}
+      {/* Segmento 2: Clipe mais explosivo (mini-chip compacto e clicável + atalho Estúdio 9:16) */}
       <div
         role={isTopClipClickable ? 'button' : undefined}
         tabIndex={isTopClipClickable ? 0 : undefined}
@@ -221,127 +269,118 @@ export function KpiBentoGrid({
         }}
         title={
           topClip
-            ? `Assistir: ${topClip.broadcaster_name} — ${topClip.title}`
+            ? `Clipe mais explosivo: ${topClip.broadcaster_name} — ${topClip.title}`
             : undefined
         }
         className={cn(
-          'group flex flex-col justify-between rounded-xl border border-white/[0.06] bg-[#111114] p-4 transition-colors hover:border-white/[0.12]',
+          'group flex items-center justify-between gap-3 px-4 py-2.5 transition-colors',
           isTopClipClickable &&
-            'cursor-pointer hover:bg-[#18181B]/65 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/25'
+            'cursor-pointer hover:bg-[#141B19]/80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-purple-400/40'
         )}
       >
-        <div className="flex h-5 items-center justify-between gap-2">
-          <span className="text-xs font-medium text-zinc-400">Clipe mais explosivo</span>
-          <div className="flex items-center gap-1.5">
-            {topClip && <PlatformSemanticPill platform={topClip.platform} compact />}
-            {isTopClipClickable && (
-              <ArrowUpRight className="h-3.5 w-3.5 text-zinc-500 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-white" />
-            )}
-          </div>
-        </div>
-
-        <div className="mt-2.5 flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-mono text-3xl font-semibold leading-none tracking-tight tabular-nums text-white">
-                {topClip ? formatViewsPerHourPtBr(topClip.views_per_hour) : '0'}
-              </span>
-              <span className="text-xs font-medium text-zinc-500">views/h</span>
-            </div>
-
-            <div className="mt-3 space-y-0.5">
-              <div className="truncate text-xs font-medium text-zinc-200 group-hover:text-white">
-                {topClip
-                  ? `${topClip.broadcaster_name} — ${topClip.title}`
-                  : 'Aguardando clipes no período'}
+        {topClip ? (
+          <>
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              {/* Mini-thumbnail 16:9 clicável */}
+              <div className="relative aspect-video h-9 w-16 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[#141B19]">
+                {topClip.thumbnail_url && !thumbFailed ? (
+                  <img
+                    src={topClip.thumbnail_url}
+                    alt={topClip.title}
+                    loading="lazy"
+                    onError={() => setThumbFailed(true)}
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-zinc-500">
+                    <Film className="h-3.5 w-3.5" />
+                  </div>
+                )}
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 transition-opacity group-hover:opacity-100">
+                  <Play className="h-3 w-3 fill-white text-white" />
+                </div>
               </div>
-              {topClip && (
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
-                  <span>
-                    <span className="font-mono tabular-nums text-zinc-300">
-                      {Number(topClip.view_count || 0).toLocaleString('pt-BR')}
-                    </span>{' '}
-                    views
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-emerald-300">
+                    <Zap className="h-2.5 w-2.5 fill-current" />
+                    {formatViewsPerHourPtBr(topClip.views_per_hour)}/h
+                  </span>
+                  <PlatformSemanticPill platform={topClip.platform} compact />
+                  <span className="truncate text-xs font-medium text-zinc-100 group-hover:text-white">
+                    {topClip.broadcaster_name}
+                  </span>
+                </div>
+                <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-zinc-400">
+                  <span className="truncate text-zinc-300">{topClip.title}</span>
+                  <span className="shrink-0 text-zinc-600">·</span>
+                  <span className="shrink-0 font-mono tabular-nums">
+                    {formatCompactNumber(topClip.view_count)} views
                   </span>
                   {topClipAge && (
                     <>
-                      <span>·</span>
-                      <span className="font-mono tabular-nums">{topClipAge}</span>
+                      <span className="shrink-0 text-zinc-600">·</span>
+                      <span className="shrink-0 font-mono tabular-nums text-zinc-500">
+                        {topClipAge}
+                      </span>
                     </>
                   )}
                 </div>
-              )}
-            </div>
-          </div>
-
-          {/* Mini thumbnail 16:9 clicável do clipe mais explosivo */}
-          {topClip && (
-            <div className="relative aspect-video w-24 shrink-0 self-end overflow-hidden rounded-lg border border-white/10 bg-[#18181B] sm:w-28">
-              {topClip.thumbnail_url && !thumbFailed ? (
-                <img
-                  src={topClip.thumbnail_url}
-                  alt={topClip.title}
-                  loading="lazy"
-                  onError={() => setThumbFailed(true)}
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center bg-[#18181B] text-zinc-500">
-                  <Film className="h-4 w-4" />
-                </div>
-              )}
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 transition-opacity group-hover:opacity-100">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/65 text-white backdrop-blur-md">
-                  <Play className="ml-0.5 h-3 w-3 fill-current" />
-                </span>
               </div>
             </div>
-          )}
-        </div>
+
+            {onEditTopClip9x16 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEditTopClip9x16(topClip);
+                }}
+                title="Abrir clipe mais explosivo direto no Estúdio 9:16"
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-purple-400/30 bg-[#7C3AED]/20 px-2 text-[11px] font-medium text-purple-200 transition hover:bg-[#7C3AED] hover:text-white cursor-pointer"
+              >
+                <Smartphone className="h-3 w-3" />
+                9:16
+              </button>
+            )}
+          </>
+        ) : (
+          <div className="flex items-center gap-2 py-1 text-xs text-zinc-500">
+            <Zap className="h-3.5 w-3.5 text-zinc-600" />
+            <span>Clipe mais explosivo: aguardando clipes no período</span>
+          </div>
+        )}
       </div>
 
-      {/* KPI 3: Clipes monitorados */}
-      <div className="flex flex-col justify-between rounded-xl border border-white/[0.06] bg-[#111114] p-4 transition-colors hover:border-white/[0.12]">
-        <div>
-          <div className="flex h-5 items-center justify-between gap-2">
-            <span className="text-xs font-medium text-zinc-400">Clipes monitorados</span>
-            {!isChannelSearch && (channelsWithClipsCount > 0 || (monitoredChannelsCount ?? 0) > 0) && (
+      {/* Segmento 3: Clipes monitorados (resumo compacto + tooltip + mini barra T/K) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-zinc-400">Monitorados</span>
+          <span className="font-mono text-sm font-semibold tabular-nums text-white">
+            {totalMonitoredClips.toLocaleString('pt-BR')}
+          </span>
+          {!isChannelSearch &&
+            (channelsWithClipsCount > 0 || (monitoredChannelsCount ?? 0) > 0) && (
               <span
                 title={channelsMetricTooltip}
-                className="inline-flex cursor-help items-center gap-1 rounded-md border border-white/[0.06] bg-[#18181B] px-1.5 py-0.5 text-[11px] text-zinc-400 transition hover:border-white/[0.14] hover:text-zinc-200"
+                className="inline-flex cursor-help items-center gap-1 rounded-md border border-white/[0.06] bg-[#141B19] px-1.5 py-0.5 text-[10px] text-zinc-400 transition hover:border-emerald-400/25 hover:text-zinc-200"
               >
-                <span className="font-mono tabular-nums text-zinc-300">
+                <span className="font-mono tabular-nums text-zinc-200">
                   {channelsWithClipsCount > 0
                     ? channelsWithClipsCount
                     : monitoredChannelsCount}
                 </span>
-                <span>
-                  {channelsWithClipsCount > 0
-                    ? 'canais com clipes'
-                    : 'canais verificados'}
-                </span>
-                <Info className="h-3 w-3 text-zinc-500" />
+                <span>canais com clipes</span>
+                <Info className="h-2.5 w-2.5 text-zinc-500" />
               </span>
             )}
-          </div>
-
-          <div className="mt-2.5 flex items-baseline gap-2">
-            <span className="font-mono text-3xl font-semibold leading-none tracking-tight tabular-nums text-white">
-              {totalMonitoredClips.toLocaleString('pt-BR')}
-            </span>
-            <span className="text-xs text-zinc-500">
-              {isChannelSearch ? 'no canal buscado' : 'no período selecionado'}
-            </span>
-          </div>
         </div>
 
-        <div className="mt-4">
-          <PlatformSplitBar
-            twitchCount={displayedTwitchCount}
-            kickCount={displayedKickCount}
-          />
-        </div>
+        <PlatformSplitBar
+          twitchCount={displayedTwitchCount}
+          kickCount={displayedKickCount}
+        />
       </div>
     </section>
   );

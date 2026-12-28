@@ -1,6 +1,7 @@
 export type Platform = 'twitch' | 'kick';
-export type PlatformFilter = 'all' | Platform;
-export type SortMode = 'velocity' | 'views' | 'date';
+export type PlatformFilter = 'all' | Platform | 'multistream';
+export type SortMode = 'velocity' | 'views' | 'date' | 'az';
+export type LiveViewDensity = 'cards' | 'compact' | 'list';
 
 export interface FollowedChannel {
   id?: string;

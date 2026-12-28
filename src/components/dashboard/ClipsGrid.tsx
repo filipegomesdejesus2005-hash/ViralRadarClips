@@ -83,13 +83,15 @@ export function ClipsGrid({
               ? 'Ordenado por recentes'
               : sortBy === 'views'
                 ? 'Ordenado por visualizações'
-                : 'Ordenado por velocidade'}
+                : sortBy === 'az'
+                  ? 'Ordenado de A–Z'
+                  : 'Ordenado por velocidade'}
           </span>
         </div>
       )}
 
       {clips.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/[0.08] bg-[#111114] px-6 py-12 text-center text-xs text-zinc-400">
+        <div className="rounded-2xl border border-dashed border-white/[0.08] bg-[#0E1312]/90 px-6 py-12 text-center text-xs text-zinc-400">
           Nenhum clipe encontrado para os filtros atuais.
         </div>
       ) : (
@@ -187,13 +189,13 @@ export function ClipsGrid({
                   </div>
                 </div>
 
-                {/* Ações em 1 linha Dark SaaS */}
+                {/* Ações em 1 linha Obsidian-Emerald + Electric Violet */}
                 <div className="mt-2.5 flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => onOpenEditor(clip.id, clip.platform, clip.video_url)}
                     title="Abrir no Estúdio Vertical 9:16"
-                    className="inline-flex h-7.5 flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#18181B] px-2.5 text-xs font-medium text-zinc-100 transition hover:border-white/[0.16] hover:bg-white/[0.10] hover:text-white cursor-pointer"
+                    className="inline-flex h-7.5 flex-1 items-center justify-center gap-1.5 rounded-lg border border-purple-400/25 bg-[#7C3AED]/20 px-2.5 text-xs font-medium text-purple-100 transition hover:bg-[#7C3AED] hover:text-white cursor-pointer"
                   >
                     <Smartphone className="h-3.5 w-3.5 text-purple-300" />
                     9:16
@@ -204,7 +206,7 @@ export function ClipsGrid({
                       type="button"
                       onClick={() => onSendToTikTok(clip)}
                       title="Publicar no TikTok"
-                      className="inline-flex h-7.5 items-center justify-center gap-1.5 rounded-lg border border-white/[0.06] bg-[#111114] px-2.5 text-xs font-medium text-zinc-200 transition hover:border-white/[0.12] hover:bg-[#18181B] hover:text-white cursor-pointer"
+                      className="inline-flex h-7.5 items-center justify-center gap-1.5 rounded-lg border border-white/[0.06] bg-[#0E1312] px-2.5 text-xs font-medium text-zinc-200 transition hover:border-emerald-400/25 hover:bg-[#141B19] hover:text-white cursor-pointer"
                     >
                       <SiTiktok className="h-3 w-3 shrink-0 text-zinc-300" />
                       TikTok
@@ -217,7 +219,7 @@ export function ClipsGrid({
                     onClick={() => onDownload(clip)}
                     title="Baixar MP4"
                     aria-label="Baixar MP4"
-                    className="inline-flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] bg-[#111114] text-zinc-400 transition hover:border-white/[0.12] hover:bg-[#18181B] hover:text-white disabled:opacity-50 cursor-pointer"
+                    className="inline-flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] bg-[#0E1312] text-zinc-400 transition hover:border-emerald-400/25 hover:bg-[#141B19] hover:text-white disabled:opacity-50 cursor-pointer"
                   >
                     <Download className={cn('h-3.5 w-3.5', isDownloading && 'animate-pulse')} />
                   </button>
@@ -225,7 +227,7 @@ export function ClipsGrid({
                   {(onSendToInstagram || onSendToYouTube || onSendToTikTok) && (
                     <div
                       title="Instagram Reels e YouTube Shorts — Em breve"
-                      className="inline-flex h-7.5 shrink-0 items-center gap-1 rounded-lg border border-white/[0.05] bg-[#111114]/70 px-1.5 text-[10px] text-zinc-500 select-none"
+                      className="inline-flex h-7.5 shrink-0 items-center gap-1 rounded-lg border border-white/[0.05] bg-[#0E1312]/70 px-1.5 text-[10px] text-zinc-500 select-none"
                     >
                       <button
                         type="button"

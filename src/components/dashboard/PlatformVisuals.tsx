@@ -19,17 +19,17 @@ export const PLATFORM_ACCENT: Record<
   }
 > = {
   twitch: {
-    frameBg: 'bg-[#111114]',
-    hoverRing: 'group-hover:border-white/[0.14]',
+    frameBg: 'bg-[#0E1312]',
+    hoverRing: 'group-hover:border-purple-400/25',
     text: 'text-purple-300',
     hoverText: 'hover:text-purple-300',
     groupHoverText: 'group-hover:text-white',
-    primaryBtn: 'bg-purple-500/20 text-purple-200 border border-purple-500/30 hover:bg-purple-500/30',
+    primaryBtn: 'bg-[#7C3AED] text-white border border-purple-400/30 hover:bg-[#6D28D9]',
     pill: 'bg-purple-500/15 text-purple-300 border border-purple-500/25'
   },
   kick: {
-    frameBg: 'bg-[#111114]',
-    hoverRing: 'group-hover:border-white/[0.14]',
+    frameBg: 'bg-[#0E1312]',
+    hoverRing: 'group-hover:border-emerald-400/25',
     text: 'text-emerald-300',
     hoverText: 'hover:text-emerald-300',
     groupHoverText: 'group-hover:text-white',
@@ -39,7 +39,7 @@ export const PLATFORM_ACCENT: Record<
 };
 
 /**
- * Moldura Dark SaaS com borda translúcida sutil e realce limpo no hover.
+ * Moldura Obsidian-Emerald com borda translúcida sutil e realce limpo no hover.
  */
 export function PlatformHoverFrame({
   platform,
@@ -54,7 +54,7 @@ export function PlatformHoverFrame({
   return (
     <div
       className={cn(
-        'relative overflow-hidden rounded-xl border border-white/[0.06] bg-[#111114] transition-colors duration-200 group-hover:border-white/[0.12]',
+        'relative overflow-hidden rounded-xl border border-white/[0.06] bg-[#0E1312] transition-colors duration-200 group-hover:border-emerald-400/20',
         PLATFORM_ACCENT[platform].hoverRing,
         className
       )}
@@ -246,7 +246,7 @@ export function ResilientThumbnail({
   }
 
   return (
-    <div className="relative flex aspect-video h-full w-full items-center justify-center overflow-hidden bg-[#111114]">
+    <div className="relative flex aspect-video h-full w-full items-center justify-center overflow-hidden bg-[#0B100F]">
       {hasValidAvatar && (
         <img
           src={fallbackAvatar!}
@@ -256,9 +256,9 @@ export function ResilientThumbnail({
           className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-20 blur-2xl saturate-50"
         />
       )}
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(255,255,255,0.03)_0%,rgba(9,9,11,0.75)_100%)]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(16,185,129,0.04)_0%,rgba(7,11,10,0.82)_100%)]" />
       <div className="relative z-10 flex flex-col items-center gap-1.5 text-zinc-500">
-        <span className="flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.07] bg-[#18181B]/90 text-zinc-400">
+        <span className="flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.07] bg-[#141B19]/90 text-zinc-400">
           {kind === 'clip' ? (
             <Film className="h-3.5 w-3.5" />
           ) : (

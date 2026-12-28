@@ -13,6 +13,7 @@ import {
   Radio,
   RefreshCw,
   Scissors,
+  Sparkles,
   X,
   Zap
 } from 'lucide-react';
@@ -21,7 +22,8 @@ import { cn } from '@/lib/utils';
 import { formatCompactNumber } from '@/lib/format';
 import {
   StreamerAvatar,
-  groupFollowedChannelsForDisplay
+  groupFollowedChannelsForDisplay,
+  type GroupedFollowedChannel
 } from './PlatformVisuals';
 import type {
   FollowedChannel,
@@ -41,7 +43,12 @@ interface DashboardSidebarProps {
   onChangePlatformFilter: (filter: PlatformFilter) => void;
   followedChannels: FollowedChannel[];
   activeFollowedKey: string | null;
-  onSelectChannel: (slug: string, platform: Platform | 'both', groupKey?: string) => void;
+  onSelectChannel: (
+    slug: string,
+    platform: Platform | 'both',
+    groupKey?: string,
+    group?: GroupedFollowedChannel
+  ) => void;
   kickFollowInput: string;
   onChangeKickFollowInput: (val: string) => void;
   kickFollowLoading: boolean;
@@ -52,6 +59,8 @@ interface DashboardSidebarProps {
   onDisconnectTwitch: () => void;
   onDisconnectKick: () => void;
   onGlobalLogout: () => void;
+  onRefreshFollowed?: () => void;
+  isRefreshingFollowed?: boolean;
   onOpenKickSync?: () => void;
   kickWebAutoSync?: boolean;
 }
@@ -75,19 +84,28 @@ export function DashboardSidebar({
   onDisconnectTwitch,
   onDisconnectKick,
   onGlobalLogout,
+  onRefreshFollowed,
+  isRefreshingFollowed = false,
   onOpenKickSync,
   kickWebAutoSync = false
 }: DashboardSidebarProps) {
   const [showAddKick, setShowAddKick] = useState(false);
 
-  const groupedChannels = useMemo(
+  const allGroupedChannels = useMemo(
     () => groupFollowedChannelsForDisplay(followedChannels),
     [followedChannels]
   );
 
+  const groupedChannels = useMemo(() => {
+    if (platformFilter === 'multistream') {
+      return allGroupedChannels.filter((g) => g.platforms.length > 1);
+    }
+    return allGroupedChannels;
+  }, [allGroupedChannels, platformFilter]);
+
   const liveCount = useMemo(
-    () => groupedChannels.filter((g) => g.is_live).length,
-    [groupedChannels]
+    () => allGroupedChannels.filter((g) => g.is_live).length,
+    [allGroupedChannels]
   );
 
   const navItems: Array<{
@@ -108,9 +126,9 @@ export function DashboardSidebar({
       : null;
 
   const sidebarContent = (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#111114] text-zinc-100">
-      {/* Marca Viral Radar com maior presença */}
-      <div className="flex h-[53px] shrink-0 items-center justify-between border-b border-white/[0.06] px-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#0E1312]/95 text-zinc-100 backdrop-blur-md">
+      {/* Marca Viral Radar com destaque sutil violeta/esmeralda */}
+      <div className="flex h-[54px] shrink-0 items-center justify-between border-b border-white/[0.06] px-4">
         <Link
           href="/dashboard"
           onClick={() => {
@@ -119,8 +137,8 @@ export function DashboardSidebar({
           }}
           className="group flex items-center gap-2.5"
         >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-purple-500/30 bg-purple-500/15 text-purple-300 shadow-[0_0_18px_rgba(168,85,247,0.18)] transition group-hover:border-purple-400/45 group-hover:bg-purple-500/25">
-            <Zap className="h-3.5 w-3.5 fill-purple-300/25" />
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-purple-400/30 bg-gradient-to-br from-purple-500/20 to-emerald-500/15 text-emerald-300 shadow-[0_0_18px_rgba(124,58,237,0.18)] transition group-hover:border-emerald-400/40">
+            <Zap className="h-3.5 w-3.5 fill-emerald-300/20" />
           </span>
           <span className="text-[15px] font-semibold tracking-tight text-white">
             Viral Radar
@@ -131,13 +149,13 @@ export function DashboardSidebar({
           type="button"
           onClick={onCloseMobile}
           aria-label="Fechar menu"
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-[#18181B] hover:text-white lg:hidden cursor-pointer"
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-[#141B19] hover:text-white lg:hidden cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Menu principal com alto contraste no estado ativo */}
+      {/* Menu principal */}
       <nav className="shrink-0 space-y-0.5 px-2.5 py-3">
         {navItems.map((item) => {
           const active = activeTab === item.id && !activeFollowedKey;
@@ -152,17 +170,17 @@ export function DashboardSidebar({
               className={cn(
                 'relative flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium transition cursor-pointer',
                 active
-                  ? 'bg-[#18181B] text-white ring-1 ring-white/[0.08] shadow-xs'
-                  : 'text-zinc-400 hover:bg-[#18181B]/70 hover:text-zinc-100'
+                  ? 'bg-[#141B19] text-white ring-1 ring-purple-500/30 shadow-[0_0_16px_rgba(124,58,237,0.12)]'
+                  : 'text-zinc-400 hover:bg-[#141B19]/75 hover:text-zinc-100'
               )}
             >
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r-full bg-purple-400"
+                  className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r-full bg-[#8B5CF6]"
                 />
               )}
-              <span className={active ? 'text-purple-300' : 'text-zinc-500'}>
+              <span className={active ? 'text-[#A78BFA]' : 'text-zinc-500'}>
                 {item.icon}
               </span>
               <span className="truncate">{item.label}</span>
@@ -179,19 +197,16 @@ export function DashboardSidebar({
         <Link
           href="/analytics"
           onClick={onCloseMobile}
-          className="relative flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-zinc-400 transition hover:bg-[#18181B]/70 hover:text-zinc-100"
+          className="relative flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-zinc-400 transition hover:bg-[#141B19]/75 hover:text-zinc-100"
         >
           <span className="text-emerald-400">
             <BarChart3 className="h-4 w-4" />
           </span>
           <span className="truncate">Analytics TikTok</span>
-          <span className="ml-auto rounded border border-emerald-400/25 bg-emerald-500/12 px-1.5 py-0.2 text-[9px] font-semibold uppercase tracking-wide text-emerald-300">
-            Novo
-          </span>
         </Link>
       </nav>
 
-      {/* Lista SEGUINDO (com agrupamento multistream e melhor contraste offline) */}
+      {/* Seção SEGUINDO (N) */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-white/[0.06] pt-3">
         <div className="flex items-center justify-between px-3.5 pb-2">
           <div className="flex items-center gap-1.5">
@@ -206,17 +221,69 @@ export function DashboardSidebar({
             <button
               type="button"
               onClick={() => setShowAddKick((v) => !v)}
-              title="Adicionar canal da Kick"
+              title="Adicionar streamer / sincronizar canais da Kick"
               aria-label="Adicionar canal da Kick"
               className={cn(
                 'flex h-7 w-7 items-center justify-center rounded-lg p-1.5 transition cursor-pointer',
                 showAddKick
-                  ? 'bg-[#18181B] text-white ring-1 ring-white/[0.10]'
-                  : 'text-zinc-400 hover:bg-[#18181B] hover:text-white'
+                  ? 'bg-[#141B19] text-white ring-1 ring-purple-400/30'
+                  : 'text-zinc-400 hover:bg-[#141B19] hover:text-white'
               )}
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (onRefreshFollowed) {
+                  onRefreshFollowed();
+                } else if (onOpenKickSync) {
+                  onOpenKickSync();
+                  onCloseMobile();
+                }
+              }}
+              title="Recarregar lista de canais seguidos"
+              aria-label="Recarregar canais seguidos"
+              className={cn(
+                'flex h-7 w-7 items-center justify-center rounded-lg p-1.5 transition cursor-pointer',
+                kickWebAutoSync
+                  ? 'text-emerald-400 hover:bg-emerald-500/15'
+                  : 'text-zinc-400 hover:bg-[#141B19] hover:text-white'
+              )}
+            >
+              <RefreshCw
+                className={cn('h-3.5 w-3.5', isRefreshingFollowed && 'animate-spin')}
+              />
+            </button>
+          </div>
+        </div>
+
+        {(showAddKick || followedChannels.length === 0) && (
+          <div className="space-y-1.5 px-3 pb-2.5">
+            <form
+              onSubmit={(e) => {
+                onSubmitKickFollow(e);
+                setShowAddKick(false);
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={kickFollowInput}
+                onChange={(e) => onChangeKickFollowInput(e.target.value)}
+                placeholder="Adicionar canal Kick..."
+                aria-label="Seguir canal da Kick"
+                className="h-7.5 min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#070B0A] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition focus:border-emerald-400/35"
+              />
+              <button
+                type="submit"
+                disabled={kickFollowLoading}
+                title="Adicionar"
+                className="flex h-7.5 items-center justify-center rounded-lg border border-purple-400/30 bg-[#7C3AED] px-2.5 text-xs font-medium text-white transition hover:bg-[#6D28D9] disabled:opacity-50 cursor-pointer"
+              >
+                OK
+              </button>
+            </form>
             {onOpenKickSync && (
               <button
                 type="button"
@@ -224,58 +291,25 @@ export function DashboardSidebar({
                   onOpenKickSync();
                   onCloseMobile();
                 }}
-                title={
-                  kickWebAutoSync
-                    ? 'Auto-Sync da Kick ativo (clique para gerenciar)'
-                    : 'Sincronizar canais seguidos na Kick'
-                }
-                aria-label="Sincronizar canais seguidos na Kick"
-                className={cn(
-                  'flex h-7 w-7 items-center justify-center rounded-lg p-1.5 transition cursor-pointer',
-                  kickWebAutoSync
-                    ? 'text-emerald-400 hover:bg-emerald-500/15'
-                    : 'text-zinc-400 hover:bg-[#18181B] hover:text-white'
-                )}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400/20 bg-emerald-500/10 py-1 text-[11px] font-medium text-emerald-300 transition hover:bg-emerald-500/20 cursor-pointer"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
+                <Sparkles className="h-3 w-3" />
+                {kickWebAutoSync
+                  ? 'Auto-Sync da Kick ativo (gerenciar)'
+                  : 'Importar / Auto-Sync canais da Kick'}
               </button>
             )}
           </div>
-        </div>
-
-        {(showAddKick || followedChannels.length === 0) && (
-          <form
-            onSubmit={(e) => {
-              onSubmitKickFollow(e);
-              setShowAddKick(false);
-            }}
-            className="flex items-center gap-1.5 px-3 pb-2.5"
-          >
-            <input
-              type="text"
-              value={kickFollowInput}
-              onChange={(e) => onChangeKickFollowInput(e.target.value)}
-              placeholder="Adicionar canal Kick..."
-              aria-label="Seguir canal da Kick"
-              className="h-7.5 min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#09090B] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition focus:border-white/20"
-            />
-            <button
-              type="submit"
-              disabled={kickFollowLoading}
-              title="Adicionar"
-              className="flex h-7.5 items-center justify-center rounded-lg border border-white/[0.08] bg-[#18181B] px-2.5 text-xs font-medium text-white transition hover:border-white/[0.15] hover:bg-white/10 disabled:opacity-50 cursor-pointer"
-            >
-              OK
-            </button>
-          </form>
         )}
 
         <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-3 [scrollbar-width:thin]">
           {groupedChannels.length === 0 ? (
             <p className="px-2.5 py-4 text-xs leading-relaxed text-zinc-400">
-              {platformFilter === 'twitch'
-                ? 'Conecte sua Twitch abaixo para listar seus canais.'
-                : 'Adicione streamers da Kick acima ou conecte sua conta.'}
+              {platformFilter === 'multistream'
+                ? 'Nenhum streamer seguido está vinculado simultaneamente na Twitch e Kick.'
+                : platformFilter === 'twitch'
+                  ? 'Conecte sua Twitch abaixo para listar seus canais.'
+                  : 'Adicione streamers da Kick acima ou conecte sua conta.'}
             </p>
           ) : (
             groupedChannels.map((group) => {
@@ -331,7 +365,8 @@ export function DashboardSidebar({
                     onSelectChannel(
                       primarySlug,
                       isMulti ? 'both' : ch.platform,
-                      group.key
+                      group.key,
+                      group
                     );
                     onCloseMobile();
                   }}
@@ -341,16 +376,17 @@ export function DashboardSidebar({
                       onSelectChannel(
                         primarySlug,
                         isMulti ? 'both' : ch.platform,
-                        group.key
+                        group.key,
+                        group
                       );
                       onCloseMobile();
                     }
                   }}
                   className={cn(
-                    'group relative flex h-8.5 items-center gap-2.5 rounded-lg px-2 transition cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-white/25',
+                    'group relative flex h-8.5 items-center gap-2.5 rounded-lg px-2 transition cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-purple-400/40',
                     isSelected
-                      ? 'bg-[#18181B] text-white ring-1 ring-white/[0.08]'
-                      : 'hover:bg-[#18181B]/80'
+                      ? 'bg-[#141B19] text-white ring-1 ring-purple-500/30'
+                      : 'hover:bg-[#141B19]/80'
                   )}
                 >
                   <StreamerAvatar
@@ -360,7 +396,7 @@ export function DashboardSidebar({
                     platforms={group.platforms}
                     size="sm"
                     offline={!group.is_live}
-                    ringClassName="ring-[#111114]"
+                    ringClassName="ring-[#0E1312]"
                   />
 
                   <span
@@ -368,7 +404,7 @@ export function DashboardSidebar({
                       'min-w-0 flex-1 truncate text-xs font-medium transition-colors',
                       group.is_live
                         ? 'text-zinc-100 group-hover:text-white'
-                        : 'text-zinc-400 group-hover:text-zinc-200'
+                        : 'text-zinc-300/70 group-hover:text-zinc-100'
                     )}
                   >
                     {ch.name}
@@ -409,8 +445,8 @@ export function DashboardSidebar({
         </div>
       </div>
 
-      {/* Rodapé limpo em lista vertical sem cortes feios nos nomes */}
-      <div className="shrink-0 border-t border-white/[0.06] bg-[#0e0e11] p-3">
+      {/* Rodapé: CONTAS CONECTADAS + Encerrar sessão */}
+      <div className="shrink-0 border-t border-white/[0.06] bg-[#0A0E0D] p-3">
         <div className="mb-2 flex items-center justify-between">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
             Contas conectadas
@@ -421,7 +457,7 @@ export function DashboardSidebar({
               onSelectTab('integrations');
               onCloseMobile();
             }}
-            className="inline-flex items-center gap-0.5 text-[11px] font-medium text-zinc-400 transition hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-300/90 transition hover:text-emerald-200 cursor-pointer"
           >
             Integrações
             <ChevronRight className="h-3 w-3" />
@@ -430,7 +466,7 @@ export function DashboardSidebar({
 
         <div className="space-y-1.5">
           {twitchUser ? (
-            <div className="group flex h-8 items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#111114] px-2.5 transition hover:border-white/[0.12]">
+            <div className="group flex h-8 items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#0E1312] px-2.5 transition hover:border-purple-400/25">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded bg-purple-500/15 text-purple-300">
                   <SiTwitch className="h-2.5 w-2.5" />
@@ -443,7 +479,7 @@ export function DashboardSidebar({
                 </span>
               </div>
               <div className="flex shrink-0 items-center">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 group-hover:hidden" />
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)] group-hover:hidden" />
                 <button
                   type="button"
                   onClick={onDisconnectTwitch}
@@ -469,7 +505,7 @@ export function DashboardSidebar({
           )}
 
           {kickDisplayName ? (
-            <div className="group flex h-8 items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#111114] px-2.5 transition hover:border-white/[0.12]">
+            <div className="group flex h-8 items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#0E1312] px-2.5 transition hover:border-emerald-400/25">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded bg-emerald-500/15 text-emerald-300">
                   <SiKick className="h-2.5 w-2.5" />
@@ -482,7 +518,7 @@ export function DashboardSidebar({
                 </span>
               </div>
               <div className="flex shrink-0 items-center">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 group-hover:hidden" />
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)] group-hover:hidden" />
                 <button
                   type="button"
                   onClick={onDisconnectKick}
@@ -512,7 +548,7 @@ export function DashboardSidebar({
           type="button"
           id="global-logout-btn"
           onClick={onGlobalLogout}
-          className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium text-zinc-500 transition hover:bg-[#18181B] hover:text-zinc-200 cursor-pointer"
+          className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium text-zinc-500 transition hover:bg-[#141B19] hover:text-zinc-200 cursor-pointer"
         >
           <LogOut className="h-3 w-3" />
           Encerrar sessão
