@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import {
   Flame,
@@ -51,16 +51,12 @@ interface DashboardSidebarProps {
   kickWebAutoSync?: boolean;
 }
 
-const SIDEBAR_BG = 'bg-[#18181b]';
-const SIDEBAR_RING = 'ring-[#18181b]';
-
 export function DashboardSidebar({
   mobileOpen,
   onCloseMobile,
   activeTab,
   onSelectTab,
   platformFilter,
-  onChangePlatformFilter,
   followedChannels,
   activeFollowedKey,
   onSelectChannel,
@@ -77,29 +73,26 @@ export function DashboardSidebar({
   onOpenKickSync,
   kickWebAutoSync = false
 }: DashboardSidebarProps) {
+  const [showAddKick, setShowAddKick] = useState(false);
+
   const navItems: Array<{
     id: DashboardSectionTab;
     label: string;
     icon: React.ReactNode;
   }> = [
-    { id: 'feed', label: 'Feed Geral', icon: <LayoutGrid className="h-[18px] w-[18px]" /> },
-    { id: 'live', label: 'Transmissões ao Vivo', icon: <Radio className="h-[18px] w-[18px]" /> },
-    { id: 'clips', label: 'Clipes Virais', icon: <Flame className="h-[18px] w-[18px]" /> },
-    { id: 'my-clips', label: 'Meus Clipes', icon: <Scissors className="h-[18px] w-[18px]" /> },
-    { id: 'integrations', label: 'Integrações', icon: <Link2 className="h-[18px] w-[18px]" /> }
+    { id: 'feed', label: 'Visão Geral', icon: <LayoutGrid className="h-4 w-4" /> },
+    { id: 'live', label: 'Ao Vivo', icon: <Radio className="h-4 w-4" /> },
+    { id: 'clips', label: 'Clipes', icon: <Flame className="h-4 w-4" /> },
+    { id: 'my-clips', label: 'Meus Clipes', icon: <Scissors className="h-4 w-4" /> },
+    { id: 'integrations', label: 'Integrações', icon: <Link2 className="h-4 w-4" /> }
   ];
 
   const liveCount = followedChannels.filter((c) => c.is_live).length;
 
   const sidebarContent = (
-    <div
-      className={cn(
-        'flex h-full min-h-0 flex-col overflow-hidden border-r border-black/60 text-[#efeff1] shadow-[1px_0_0_rgba(255,255,255,0.04)]',
-        SIDEBAR_BG
-      )}
-    >
-      {/* Logo */}
-      <div className="flex h-[50px] shrink-0 items-center justify-between px-3.5 shadow-[0_1px_0_rgba(0,0,0,0.6)]">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#0e0e11] text-zinc-100">
+      {/* Cabeçalho minimalista */}
+      <div className="flex h-[53px] shrink-0 items-center justify-between border-b border-white/[0.06] px-4">
         <Link
           href="/dashboard"
           onClick={() => {
@@ -108,35 +101,26 @@ export function DashboardSidebar({
           }}
           className="flex items-center gap-2.5"
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-[#9146ff] to-[#53fc18] text-black shadow-[0_0_18px_rgba(145,70,255,0.35)]">
-            <Zap className="h-4 w-4 fill-current" />
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-white/[0.08] text-white ring-1 ring-white/10">
+            <Zap className="h-3.5 w-3.5 text-violet-400" />
           </span>
-          <div className="leading-tight">
-            <div className="text-[15px] font-extrabold tracking-tight text-white">
-              Viral Radar
-            </div>
-            <div className="flex items-center gap-1 text-[11px] font-semibold text-[#adadb8]">
-              <SiTwitch className="h-2.5 w-2.5 text-[#9146ff]" />
-              Twitch
-              <span className="text-[#53535f]">×</span>
-              <SiKick className="h-2.5 w-2.5 text-[#53fc18]" />
-              Kick
-            </div>
-          </div>
+          <span className="text-sm font-semibold tracking-tight text-white">
+            Viral Radar
+          </span>
         </Link>
 
         <button
           type="button"
           onClick={onCloseMobile}
           aria-label="Fechar menu"
-          className="flex h-8 w-8 items-center justify-center rounded-md text-[#adadb8] hover:bg-white/10 hover:text-white lg:hidden cursor-pointer"
+          className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-white/10 hover:text-white lg:hidden cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Navegação */}
-      <nav className="shrink-0 space-y-0.5 px-2 pt-3 pb-2">
+      {/* Navegação enxuta */}
+      <nav className="shrink-0 space-y-0.5 px-2.5 py-3">
         {navItems.map((item) => {
           const active = activeTab === item.id && !activeFollowedKey;
           return (
@@ -148,121 +132,106 @@ export function DashboardSidebar({
                 onCloseMobile();
               }}
               className={cn(
-                'relative flex h-9 w-full items-center gap-3 rounded-md px-2.5 text-[13px] font-semibold transition cursor-pointer',
+                'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium transition cursor-pointer',
                 active
                   ? 'bg-white/[0.08] text-white'
-                  : 'text-[#adadb8] hover:bg-white/[0.05] hover:text-[#efeff1]'
+                  : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
               )}
             >
-              {active && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full bg-gradient-to-b from-[#9146ff] to-[#53fc18]"
-                />
-              )}
-              <span className={active ? 'text-white' : 'text-[#adadb8]'}>{item.icon}</span>
+              <span className={active ? 'text-white' : 'text-zinc-500'}>{item.icon}</span>
               <span className="truncate">{item.label}</span>
+              {item.id === 'live' && liveCount > 0 && (
+                <span className="ml-auto font-mono text-[11px] tabular-nums text-zinc-400">
+                  {liveCount}
+                </span>
+              )}
             </button>
           );
         })}
       </nav>
 
-      {/* Canais Seguidos (estilo Twitch) */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden pt-2">
-        <div className="flex items-center justify-between gap-2 px-3.5 pb-2">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[13px] font-bold uppercase tracking-wide text-[#efeff1]">
-              Canais Seguidos
-            </span>
-            {liveCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#eb0400]/15 px-1.5 text-[10px] font-bold tabular-nums text-[#ff6b6b]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#eb0400] animate-pulse" />
-                {liveCount}
-              </span>
-            )}
-          </div>
-          {onOpenKickSync && (
+      {/* Lista minimalista de canais seguidos */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-white/[0.05] pt-3">
+        <div className="flex items-center justify-between px-4 pb-2">
+          <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+            Seguindo ({followedChannels.length})
+          </span>
+          <div className="flex items-center gap-0.5">
             <button
               type="button"
-              onClick={() => {
-                onOpenKickSync();
-                onCloseMobile();
-              }}
-              title={
-                kickWebAutoSync
-                  ? 'Auto-Sync da Kick ativo (clique para gerenciar)'
-                  : 'Sincronizar canais que você segue na Kick'
-              }
-              aria-label="Sincronizar canais seguidos na Kick"
+              onClick={() => setShowAddKick((v) => !v)}
+              title="Adicionar canal da Kick"
+              aria-label="Adicionar canal da Kick"
               className={cn(
-                'flex h-7 w-7 items-center justify-center rounded-md transition cursor-pointer',
-                kickWebAutoSync
-                  ? 'text-[#53fc18] hover:bg-[#53fc18]/10'
-                  : 'text-[#adadb8] hover:bg-white/10 hover:text-white'
+                'flex h-6 w-6 items-center justify-center rounded-md transition cursor-pointer',
+                showAddKick
+                  ? 'bg-white/10 text-white'
+                  : 'text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'
               )}
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" />
             </button>
-          )}
-        </div>
-
-        {/* Filtro de plataforma segmentado */}
-        <div className="px-3.5 pb-2.5">
-          <div className="grid grid-cols-3 gap-1 rounded-md bg-[#0e0e10] p-1">
-            {(['all', 'twitch', 'kick'] as const).map((tab) => {
-              const active = platformFilter === tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => onChangePlatformFilter(tab)}
-                  className={cn(
-                    'flex h-6 items-center justify-center gap-1 rounded text-[11px] font-bold transition cursor-pointer',
-                    active
-                      ? tab === 'kick'
-                        ? 'bg-[#53fc18] text-black'
-                        : tab === 'twitch'
-                          ? 'bg-[#9146ff] text-white'
-                          : 'bg-[#2f2f35] text-white'
-                      : 'text-[#adadb8] hover:text-white'
-                  )}
-                >
-                  {tab === 'twitch' && <SiTwitch className="h-2.5 w-2.5" />}
-                  {tab === 'kick' && <SiKick className="h-2.5 w-2.5" />}
-                  {tab === 'all' ? 'Todas' : tab === 'twitch' ? 'Twitch' : 'Kick'}
-                </button>
-              );
-            })}
+            {onOpenKickSync && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenKickSync();
+                  onCloseMobile();
+                }}
+                title={
+                  kickWebAutoSync
+                    ? 'Auto-Sync da Kick ativo'
+                    : 'Sincronizar canais seguidos na Kick'
+                }
+                aria-label="Sincronizar canais seguidos na Kick"
+                className={cn(
+                  'flex h-6 w-6 items-center justify-center rounded-md transition cursor-pointer',
+                  kickWebAutoSync
+                    ? 'text-emerald-400 hover:bg-emerald-500/10'
+                    : 'text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'
+                )}
+              >
+                <RefreshCw className="h-3 w-3" />
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Seguir canal da Kick */}
-        <form onSubmit={onSubmitKickFollow} className="flex items-center gap-1.5 px-3.5 pb-2.5">
-          <input
-            type="text"
-            value={kickFollowInput}
-            onChange={(e) => onChangeKickFollowInput(e.target.value)}
-            placeholder="Seguir canal da Kick"
-            aria-label="Seguir canal da Kick"
-            className="h-8 min-w-0 flex-1 rounded-md border border-white/10 bg-[#0e0e10] px-2.5 text-[13px] text-[#efeff1] placeholder:text-[#7a7a85] outline-none transition hover:border-white/20 focus:border-[#53fc18]"
-          />
-          <button
-            type="submit"
-            disabled={kickFollowLoading}
-            title="Seguir canal na Kick"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#53fc18] text-black transition hover:bg-[#45e010] disabled:opacity-50 cursor-pointer"
+        {/* Input sob demanda para adicionar canal da Kick */}
+        {(showAddKick || followedChannels.length === 0) && (
+          <form
+            onSubmit={(e) => {
+              onSubmitKickFollow(e);
+              setShowAddKick(false);
+            }}
+            className="flex items-center gap-1.5 px-3 pb-2"
           >
-            <Plus className="h-4 w-4" />
-          </button>
-        </form>
+            <input
+              type="text"
+              value={kickFollowInput}
+              onChange={(e) => onChangeKickFollowInput(e.target.value)}
+              placeholder="Adicionar canal Kick..."
+              aria-label="Seguir canal da Kick"
+              className="h-7 min-w-0 flex-1 rounded-md border border-white/[0.08] bg-[#141418] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-white/25"
+            />
+            <button
+              type="submit"
+              disabled={kickFollowLoading}
+              title="Adicionar"
+              className="flex h-7 items-center justify-center rounded-md bg-white/10 px-2 text-xs font-medium text-white transition hover:bg-white/15 disabled:opacity-50 cursor-pointer"
+            >
+              OK
+            </button>
+          </form>
+        )}
 
-        {/* Lista de canais */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-3 [scrollbar-width:thin]">
+        {/* Lista de canais em linha única */}
+        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-3 [scrollbar-width:thin]">
           {followedChannels.length === 0 ? (
-            <p className="px-3 py-4 text-center text-[13px] leading-relaxed text-[#adadb8]">
+            <p className="px-2.5 py-4 text-xs leading-relaxed text-zinc-500">
               {platformFilter === 'twitch'
-                ? 'Conecte sua Twitch abaixo para listar seus canais seguidos.'
-                : 'Siga streamers da Kick acima para acompanhar lives e clipes.'}
+                ? 'Conecte sua Twitch abaixo para listar seus canais.'
+                : 'Adicione streamers da Kick acima ou conecte sua conta.'}
             </p>
           ) : (
             followedChannels.map((ch) => {
@@ -288,42 +257,27 @@ export function DashboardSidebar({
                     }
                   }}
                   className={cn(
-                    'group relative flex h-[42px] items-center gap-2.5 rounded-md px-2 transition cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/30',
-                    isSelected ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'
+                    'group relative flex h-8 items-center gap-2.5 rounded-lg px-2 transition cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-white/25',
+                    isSelected ? 'bg-white/[0.08] text-white' : 'hover:bg-white/[0.04]'
                   )}
                 >
-                  {isSelected && (
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'absolute top-2 bottom-2 left-0 w-[3px] rounded-r-full',
-                        isKick ? 'bg-[#53fc18]' : 'bg-[#9146ff]'
-                      )}
-                    />
-                  )}
-
                   <StreamerAvatar
                     src={ch.avatar}
                     name={ch.name}
                     platform={ch.platform}
                     size="sm"
                     offline={!ch.is_live}
-                    ringClassName={SIDEBAR_RING}
+                    ringClassName="ring-[#0e0e11]"
                   />
 
-                  <div className="min-w-0 flex-1 leading-tight">
-                    <div
-                      className={cn(
-                        'truncate text-[13px] font-semibold',
-                        ch.is_live ? 'text-[#efeff1]' : 'text-[#adadb8]'
-                      )}
-                    >
-                      {ch.name}
-                    </div>
-                    <div className="truncate text-[12px] text-[#adadb8]">
-                      {isKick ? 'Kick' : 'Twitch'}
-                    </div>
-                  </div>
+                  <span
+                    className={cn(
+                      'min-w-0 flex-1 truncate text-xs font-medium',
+                      ch.is_live ? 'text-zinc-200' : 'text-zinc-500'
+                    )}
+                  >
+                    {ch.name}
+                  </span>
 
                   <div
                     className={cn(
@@ -331,13 +285,11 @@ export function DashboardSidebar({
                       isKick && 'group-hover:opacity-0 group-focus-within:opacity-0'
                     )}
                   >
-                    {ch.is_live ? (
-                      <span className="inline-flex items-center gap-1.5 text-[13px] tabular-nums text-[#efeff1]">
-                        <span className="h-2 w-2 rounded-full bg-[#eb0400]" />
+                    {ch.is_live && (
+                      <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-zinc-300">
+                        <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
                         {formatCompactNumber(ch.viewer_count)}
                       </span>
-                    ) : (
-                      <span className="text-[12px] text-[#7a7a85]">Offline</span>
                     )}
                   </div>
 
@@ -348,11 +300,11 @@ export function DashboardSidebar({
                         e.stopPropagation();
                         onUnfollowKick(slug);
                       }}
-                      title="Deixar de seguir"
+                      title="Remover canal"
                       aria-label={`Deixar de seguir ${ch.name}`}
-                      className="absolute right-1.5 flex h-7 w-7 items-center justify-center rounded-md text-[#adadb8] opacity-0 transition hover:bg-[#eb0400]/15 hover:text-[#ff6b6b] group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+                      className="absolute right-1.5 flex h-6 w-6 items-center justify-center rounded-md text-zinc-500 opacity-0 transition hover:bg-white/10 hover:text-zinc-200 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-3 w-3" />
                     </button>
                   )}
                 </div>
@@ -362,84 +314,74 @@ export function DashboardSidebar({
         </div>
       </div>
 
-      {/* Rodapé: contas conectadas + sair */}
-      <div className="relative z-10 shrink-0 space-y-1.5 border-t border-black/60 bg-[#141416] p-2.5">
-        {twitchUser ? (
-          <div className="flex h-10 items-center justify-between gap-2 rounded-md bg-white/[0.04] px-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <StreamerAvatar
-                src={twitchUser.profile_image_url}
-                name={twitchUser.display_name}
-                platform="twitch"
-                size="sm"
-                ringClassName="ring-[#1c1c1f]"
-              />
-              <span className="truncate text-[13px] font-semibold text-white">
-                {twitchUser.display_name}
-              </span>
+      {/* Rodapé discreto de contas */}
+      <div className="shrink-0 space-y-1.5 border-t border-white/[0.06] p-2.5">
+        <div className="grid grid-cols-2 gap-1.5">
+          {twitchUser ? (
+            <div className="flex h-8 items-center justify-between gap-1 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <SiTwitch className="h-3 w-3 shrink-0 text-[#9146ff]" />
+                <span className="truncate text-[11px] font-medium text-zinc-200">
+                  {twitchUser.display_name}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onDisconnectTwitch}
+                title="Desconectar Twitch"
+                aria-label="Desconectar Twitch"
+                className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onDisconnectTwitch}
-              title="Desconectar Twitch"
-              aria-label="Desconectar Twitch"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#adadb8] transition hover:bg-[#eb0400]/15 hover:text-[#ff6b6b] cursor-pointer"
+          ) : (
+            <a
+              href="/auth/twitch"
+              className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.07] hover:text-white"
             >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ) : (
-          <a
-            href="/auth/twitch"
-            className="flex h-9 w-full items-center justify-center gap-2 rounded-md bg-[#9146ff] px-3 text-[13px] font-semibold text-white transition hover:bg-[#772ce8]"
-          >
-            <SiTwitch className="h-3.5 w-3.5" />
-            Conectar Twitch
-          </a>
-        )}
+              <SiTwitch className="h-3 w-3 text-[#9146ff]" />
+              Twitch
+            </a>
+          )}
 
-        {kickSession.authenticated && kickSession.user ? (
-          <div className="flex h-10 items-center justify-between gap-2 rounded-md bg-white/[0.04] px-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <StreamerAvatar
-                src={kickSession.user.profile_picture}
-                name={kickSession.user.name || kickSession.user.username || 'Kick'}
-                platform="kick"
-                size="sm"
-                ringClassName="ring-[#1c1c1f]"
-              />
-              <span className="truncate text-[13px] font-semibold text-white">
-                {kickSession.user.name || kickSession.user.username}
-              </span>
+          {kickSession.authenticated && kickSession.user ? (
+            <div className="flex h-8 items-center justify-between gap-1 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <SiKick className="h-3 w-3 shrink-0 text-[#53fc18]" />
+                <span className="truncate text-[11px] font-medium text-zinc-200">
+                  {kickSession.user.name || kickSession.user.username}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onDisconnectKick}
+                title="Desconectar Kick"
+                aria-label="Desconectar Kick"
+                className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onDisconnectKick}
-              title="Desconectar Kick"
-              aria-label="Desconectar Kick"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#adadb8] transition hover:bg-[#eb0400]/15 hover:text-[#ff6b6b] cursor-pointer"
+          ) : (
+            <a
+              href="/auth/kick"
+              className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 text-[11px] font-medium text-zinc-300 transition hover:bg-white/[0.07] hover:text-white"
             >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ) : (
-          <a
-            href="/auth/kick"
-            className="flex h-9 w-full items-center justify-center gap-2 rounded-md bg-[#53fc18] px-3 text-[13px] font-bold text-black transition hover:bg-[#45e010]"
-          >
-            <SiKick className="h-3.5 w-3.5" />
-            Conectar Kick
-          </a>
-        )}
+              <SiKick className="h-3 w-3 text-[#53fc18]" />
+              Kick
+            </a>
+          )}
+        </div>
 
         <button
           type="button"
           id="global-logout-btn"
           onClick={onGlobalLogout}
-          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md px-3 text-[12px] font-semibold text-[#adadb8] transition hover:bg-white/[0.06] hover:text-white cursor-pointer"
+          className="flex h-7 w-full items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium text-zinc-500 transition hover:bg-white/[0.04] hover:text-zinc-300 cursor-pointer"
         >
-          <LogOut className="h-3.5 w-3.5" />
-          Sair da conta
+          <LogOut className="h-3 w-3" />
+          Sair
         </button>
       </div>
     </div>
@@ -447,14 +389,14 @@ export function DashboardSidebar({
 
   return (
     <>
-      <aside className="hidden overflow-hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:h-dvh lg:w-64 lg:flex-col">
+      <aside className="hidden overflow-hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:h-dvh lg:w-56 lg:flex-col">
         {sidebarContent}
       </aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true">
           <div className="fixed inset-0 bg-black/75 backdrop-blur-sm" onClick={onCloseMobile} />
-          <aside className="relative z-10 flex h-dvh w-64 max-w-[82vw] flex-col overflow-hidden shadow-2xl">
+          <aside className="relative z-10 flex h-dvh w-60 max-w-[82vw] flex-col overflow-hidden shadow-2xl">
             {sidebarContent}
           </aside>
         </div>

@@ -21,8 +21,8 @@ interface DashboardTopbarProps {
   onSubmitSearch: (e: React.FormEvent) => void;
 }
 
-const PILL_SELECT =
-  'h-[30px] rounded-md bg-[#2f2f35] px-2.5 text-[13px] font-semibold text-[#efeff1] outline-none transition hover:bg-[#3a3a3d] focus-visible:ring-2 focus-visible:ring-[#9146ff] cursor-pointer';
+const MINIMAL_SELECT =
+  'h-8 rounded-lg border border-white/[0.07] bg-[#141418] px-2.5 text-xs font-medium text-zinc-300 outline-none transition hover:border-white/15 hover:text-white focus-visible:border-white/25 cursor-pointer';
 
 export function DashboardTopbar({
   onOpenMobileMenu,
@@ -40,10 +40,10 @@ export function DashboardTopbar({
   onSubmitSearch
 }: DashboardTopbarProps) {
   return (
-    <header className="relative z-20 bg-[#18181b] px-3 py-2 shadow-[0_1px_2px_rgba(0,0,0,0.9),0_0_2px_rgba(0,0,0,0.9)] lg:px-5">
+    <header className="relative z-20 border-b border-white/[0.06] bg-[#0b0b0e]/90 px-4 py-2.5 backdrop-blur-md lg:px-6">
       <form
         onSubmit={onSubmitSearch}
-        className="mx-auto flex min-h-[38px] max-w-[1440px] flex-wrap items-center gap-2 lg:flex-nowrap"
+        className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2.5 lg:flex-nowrap"
       >
         {/* Mobile: menu + logo */}
         <div className="flex items-center gap-2 lg:hidden">
@@ -51,59 +51,70 @@ export function DashboardTopbar({
             type="button"
             onClick={onOpenMobileMenu}
             aria-label="Abrir menu lateral"
-            className="flex h-9 w-9 items-center justify-center rounded-md text-[#efeff1] hover:bg-white/10 cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-300 hover:bg-white/[0.06] hover:text-white cursor-pointer"
           >
-            <Menu className="h-5 w-5" />
+            <Menu className="h-4 w-4" />
           </button>
-          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-gradient-to-br from-[#9146ff] to-[#53fc18] text-black">
-            <Zap className="h-3.5 w-3.5 fill-current" />
+          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-white/10 text-white">
+            <Zap className="h-3.5 w-3.5" />
           </span>
         </div>
 
-        {/* Busca no estilo Twitch: input + botão quadrado acoplado */}
-        <div className="flex min-w-[240px] flex-[2_1_360px] items-stretch">
-          <select
-            value={platformFilter}
-            onChange={(e) => onChangePlatformFilter(e.target.value as PlatformFilter)}
-            aria-label="Plataforma"
-            className="h-9 shrink-0 rounded-l-md border border-r-0 border-white/15 bg-[#2f2f35] px-2.5 text-[13px] font-semibold text-[#efeff1] outline-none transition hover:bg-[#3a3a3d] cursor-pointer"
-          >
-            <option value="all">Todas</option>
-            <option value="twitch">Twitch</option>
-            <option value="kick">Kick</option>
-          </select>
-
+        {/* Busca minimalista unificada */}
+        <div className="relative flex min-w-[220px] max-w-md flex-1 items-center">
+          <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-zinc-500" />
           <input
             type="text"
             value={searchInput}
             onChange={(e) => onChangeSearchInput(e.target.value)}
             placeholder={
               platformFilter === 'kick'
-                ? 'Buscar canal na Kick (ex: xqc, adinross)'
+                ? 'Buscar canal na Kick...'
                 : platformFilter === 'twitch'
-                  ? 'Buscar canal na Twitch (ex: gaules, casimito)'
-                  : 'Buscar streamer na Twitch ou Kick'
+                  ? 'Buscar canal na Twitch...'
+                  : 'Buscar streamer...'
             }
-            className="h-9 min-w-0 flex-1 border border-white/15 bg-[#0e0e10] px-3 text-[14px] text-[#efeff1] placeholder:text-[#7a7a85] outline-none transition hover:border-white/25 focus:border-[#9146ff] focus:shadow-[inset_0_0_0_1px_#9146ff]"
+            className="h-8 w-full rounded-lg border border-white/[0.07] bg-[#141418] pr-16 pl-8 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition hover:border-white/15 focus:border-white/25"
           />
-
-          <button
-            type="submit"
-            aria-label="Buscar"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-r-md bg-[#9146ff] px-3.5 text-[13px] font-semibold text-white transition hover:bg-[#772ce8] cursor-pointer"
-          >
-            <Search className="h-4 w-4" />
-            <span className="hidden sm:inline">Buscar</span>
-          </button>
+          {searchInput.trim() && (
+            <button
+              type="submit"
+              className="absolute right-1.5 rounded-md bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white cursor-pointer"
+            >
+              Ir
+            </button>
+          )}
         </div>
 
-        {/* Filtros compactos em "pills" cinzas (Twitch) + toggle verde (Kick) */}
+        {/* Controles discretos alinhados à direita */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Filtro de plataforma enxuto */}
+          <div className="inline-flex h-8 items-center rounded-lg border border-white/[0.07] bg-[#141418] p-0.5">
+            {(['all', 'twitch', 'kick'] as const).map((tab) => {
+              const active = platformFilter === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => onChangePlatformFilter(tab)}
+                  className={cn(
+                    'h-7 rounded-md px-2.5 text-xs font-medium transition cursor-pointer',
+                    active
+                      ? 'bg-white/[0.10] text-white'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  )}
+                >
+                  {tab === 'all' ? 'Todas' : tab === 'twitch' ? 'Twitch' : 'Kick'}
+                </button>
+              );
+            })}
+          </div>
+
           <select
             value={days}
             onChange={(e) => onChangeDays(e.target.value)}
             aria-label="Período"
-            className={PILL_SELECT}
+            className={MINIMAL_SELECT}
           >
             <option value="1">24h</option>
             <option value="7">7 dias</option>
@@ -114,46 +125,41 @@ export function DashboardTopbar({
             value={sortBy}
             onChange={(e) => onChangeSortBy(e.target.value as SortMode)}
             aria-label="Ordenação"
-            className={PILL_SELECT}
+            className={MINIMAL_SELECT}
           >
-            <option value="velocity">Mais Virais</option>
-            <option value="date">Mais Recentes</option>
-            <option value="views">Mais Vistos</option>
+            <option value="velocity">Mais virais</option>
+            <option value="date">Recentes</option>
+            <option value="views">Mais vistos</option>
           </select>
 
-          <label
-            title="Atualiza o radar silenciosamente a cada 60 segundos"
-            className="inline-flex h-[30px] shrink-0 cursor-pointer select-none items-center gap-2 rounded-md bg-[#2f2f35] px-2.5 text-[13px] font-semibold text-[#efeff1] transition hover:bg-[#3a3a3d]"
+          <button
+            type="button"
+            onClick={() => onChangeAutoRefresh(!autoRefresh)}
+            title={
+              autoRefresh
+                ? `Atualização automática ativa${lastUpdated ? ` (${lastUpdated})` : ''}`
+                : 'Atualização automática pausada'
+            }
+            className={cn(
+              'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer',
+              autoRefresh
+                ? 'border-white/[0.08] bg-[#141418] text-zinc-200 hover:border-white/15'
+                : 'border-white/[0.05] bg-transparent text-zinc-500 hover:text-zinc-300'
+            )}
           >
-            <input
-              type="checkbox"
-              checked={autoRefresh}
-              onChange={(e) => onChangeAutoRefresh(e.target.checked)}
-              className="sr-only"
-            />
             <span
               className={cn(
-                'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors',
-                autoRefresh ? 'bg-[#53fc18]' : 'bg-[#53535f]'
+                'h-1.5 w-1.5 rounded-full',
+                autoRefresh ? 'bg-emerald-400' : 'bg-zinc-600'
               )}
-            >
-              <span
-                className={cn(
-                  'inline-block h-3 w-3 rounded-full transition-transform',
-                  autoRefresh ? 'translate-x-3.5 bg-black' : 'translate-x-0.5 bg-white'
-                )}
-              />
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              {autoRefresh && <span className="h-1.5 w-1.5 rounded-full bg-[#eb0400] animate-pulse" />}
-              Ao Vivo
-            </span>
+            />
+            <span>Sync</span>
             {lastUpdated && (
-              <span className="font-mono text-[11px] tabular-nums text-[#adadb8]">
+              <span className="hidden font-mono text-[11px] tabular-nums text-zinc-500 sm:inline">
                 {lastUpdated}
               </span>
             )}
-          </label>
+          </button>
         </div>
       </form>
     </header>

@@ -545,43 +545,22 @@ export function MyClipsPanel({
                       src={clip.thumbnail_url}
                       alt={clip.title}
                       loading="lazy"
-                      className="h-full w-full object-cover"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                     />
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/75 to-transparent" />
 
-                    {/* Selo Plataforma + Duração */}
-                    <span
-                      className={cn(
-                        'absolute top-2 left-2 inline-flex items-center gap-1 rounded-[4px] px-1.5 py-[1px] text-[11px] font-bold uppercase',
-                        isKick ? 'bg-[#53fc18] text-black' : 'bg-[#9146ff] text-white'
-                      )}
-                    >
-                      {isKick ? <SiKick className="h-2.5 w-2.5" /> : <SiTwitch className="h-2.5 w-2.5" />}
-                      {isKick ? 'Kick' : 'Twitch'}
-                    </span>
-
-                    <span className="absolute top-2 right-2 rounded-[4px] bg-black/75 px-1.5 py-[1px] font-mono text-[12px] font-semibold tabular-nums text-white backdrop-blur-sm">
+                    <span className="absolute right-2 bottom-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-100 backdrop-blur-sm">
                       {formatClipBadgeClock(clip.duration)}
                     </span>
 
-                    <span className="absolute bottom-2 left-2 rounded-[4px] bg-black/75 px-1.5 py-[1px] text-[12px] font-semibold tabular-nums text-white">
-                      {formatCompactNumber(clip.view_count)} visualizações
-                    </span>
-
-                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
-                      <span
-                        className={cn(
-                          'flex h-11 w-11 items-center justify-center rounded-full shadow-lg',
-                          isKick ? 'bg-[#53fc18] text-black' : 'bg-[#9146ff] text-white'
-                        )}
-                      >
-                        <Play className="ml-0.5 h-5 w-5 fill-current" />
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition-opacity group-hover:opacity-100">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-black shadow-md">
+                        <Play className="ml-0.5 h-4 w-4 fill-current" />
                       </span>
                     </span>
                   </button>
                 </PlatformHoverFrame>
 
-                {/* Título do clipe */}
+                {/* Metadados enxutos com Canal clipado, Dia e Minutos */}
                 <div className="mt-2.5 flex items-start gap-2.5">
                   <StreamerAvatar
                     src={clip.broadcaster_avatar}
@@ -592,137 +571,101 @@ export function MyClipsPanel({
                     <h3
                       title={clip.title}
                       className={cn(
-                        'line-clamp-2 text-[14px] font-semibold leading-snug text-[#efeff1] transition-colors',
+                        'truncate text-[13px] font-medium text-zinc-100 transition-colors',
                         accent.groupHoverText
                       )}
                     >
                       {clip.title}
                     </h3>
-                    <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#53fc18]">
-                      ✂️ Clipado por você ({clip.creator_name})
-                    </span>
-                  </div>
-                </div>
-
-                {/* Bloco explícito com os 3 dados pedidos: Canal clipado, Que dia e Quantos minutos */}
-                <div className="mt-2.5 space-y-1.5 rounded-md border border-white/[0.08] bg-[#18181b] p-2.5 text-[12px]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[#adadb8]">
-                      <Tv className="h-3.5 w-3.5 shrink-0 text-[#bf94ff]" />
-                      Canal clipado:
-                    </span>
-                    <a
-                      href={clip.channel_url || clip.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={cn(
-                        'inline-flex max-w-[170px] items-center gap-1 truncate font-semibold text-[#efeff1] transition-colors',
-                        accent.hoverText
-                      )}
-                    >
-                      <span className="truncate">{clip.broadcaster_name}</span>
-                      <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />
-                    </a>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[#adadb8]">
-                      <Calendar className="h-3.5 w-3.5 shrink-0 text-[#bf94ff]" />
-                      Dia do clipe:
-                    </span>
-                    <span className="font-mono text-[11px] font-semibold tabular-nums text-[#efeff1]">
-                      {formatClipCreatedDay(clip.created_at)}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[#adadb8]">
-                      <Clock className="h-3.5 w-3.5 shrink-0 text-[#53fc18]" />
-                      Duração:
-                    </span>
-                    <span className="font-mono text-[11px] font-bold tabular-nums text-[#53fc18]">
-                      {formatDurationInMinutesLabel(clip.duration)}
-                    </span>
-                  </div>
-
-                  {clip.vod_offset != null && clip.vod_offset > 0 && (
-                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-1.5">
-                      <span className="inline-flex items-center gap-1.5 text-[#adadb8]">
-                        <Film className="h-3.5 w-3.5 shrink-0 text-[#adadb8]" />
-                        Momento:
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-zinc-500">
+                      <a
+                        href={clip.channel_url || clip.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-zinc-300 hover:text-white transition-colors"
+                      >
+                        {clip.broadcaster_name}
+                      </a>
+                      <span>·</span>
+                      <span className="font-mono text-[11px] tabular-nums">
+                        {formatClipCreatedDay(clip.created_at)}
                       </span>
-                      <span className="font-mono text-[11px] tabular-nums text-[#efeff1]">
-                        {formatVodOffsetMinutesLabel(clip.vod_offset)}
+                      <span>·</span>
+                      <span className="font-mono text-[11px] tabular-nums text-emerald-400">
+                        {formatDurationInMinutesLabel(clip.duration)}
                       </span>
                     </div>
-                  )}
+                    {clip.vod_offset != null && clip.vod_offset > 0 && (
+                      <p className="mt-0.5 font-mono text-[11px] tabular-nums text-zinc-500">
+                        VOD {formatVodOffsetMinutesLabel(clip.vod_offset)} ·{' '}
+                        {formatCompactNumber(clip.view_count)} views
+                      </p>
+                    )}
+                  </div>
                 </div>
 
-                {/* Botões de ação (Assistir, MP4, 9:16 e envio para TikTok/Reels/Shorts) */}
-                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                {/* Barra de ações minimalista em 1 única linha */}
+                <div className="mt-2.5 flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => onWatch(clip.id, clip.platform, clip.video_url)}
-                    className={SECONDARY_BTN}
+                    onClick={() => onOpenEditor(clip)}
+                    title="Abrir no Estúdio Vertical 9:16"
+                    className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-lg bg-white/[0.08] px-2.5 text-xs font-medium text-white transition hover:bg-white/[0.14] cursor-pointer"
                   >
-                    <Play className="h-3 w-3 fill-current" />
-                    Assistir
+                    <Smartphone className="h-3.5 w-3.5 text-violet-300" />
+                    9:16
                   </button>
+
+                  {onSendToTikTok && (
+                    <button
+                      type="button"
+                      onClick={() => onSendToTikTok(clip)}
+                      title="Publicar no TikTok"
+                      className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#141418] px-2.5 text-xs font-medium text-zinc-200 transition hover:border-white/15 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                    >
+                      <SiTiktok className="h-3 w-3 shrink-0 text-zinc-300" />
+                      TikTok
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     disabled={isDownloading}
                     onClick={() => onDownload(clip)}
-                    className={SECONDARY_BTN}
+                    title="Baixar MP4"
+                    aria-label="Baixar MP4"
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-[#141418] text-zinc-400 transition hover:border-white/15 hover:text-white disabled:opacity-50 cursor-pointer"
                   >
-                    <Download className="h-3.5 w-3.5 text-[#53fc18]" />
-                    {isDownloading ? '...' : 'MP4'}
+                    <Download className={cn('h-3.5 w-3.5', isDownloading && 'animate-pulse')} />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenEditor(clip)}
-                    title="Abrir no Editor Vertical 9:16"
-                    className="inline-flex h-[30px] items-center justify-center gap-1.5 rounded-md bg-[#9146ff] text-[12px] font-bold text-white transition hover:bg-[#772ce8] cursor-pointer"
-                  >
-                    <Smartphone className="h-3.5 w-3.5" />
-                    9:16
-                  </button>
-                </div>
 
-                {(onSendToTikTok || onSendToInstagram || onSendToYouTube) && (
-                  <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                    {onSendToTikTok && (
+                  {(onSendToInstagram || onSendToYouTube || onSendToTikTok) && (
+                    <div
+                      title="Instagram Reels e YouTube Shorts — Em breve"
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/[0.05] bg-[#121216] px-1.5 text-[10px] text-zinc-600 select-none"
+                    >
                       <button
                         type="button"
-                        onClick={() => onSendToTikTok(clip)}
-                        title="Publicar apenas no TikTok"
-                        className={SECONDARY_BTN}
+                        disabled
+                        aria-disabled="true"
+                        title="Instagram Reels — Em breve"
+                        className="inline-flex items-center cursor-not-allowed"
                       >
-                        <SiTiktok className="h-3 w-3 shrink-0 text-[#25f4ee]" />
-                        TikTok
+                        <SiInstagram className="h-2.5 w-2.5" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                      title="Publicação direta no Instagram Reels — Em breve"
-                      className="inline-flex h-[30px] items-center justify-center gap-1 rounded-md border border-white/[0.06] bg-[#1f1f24]/60 px-1.5 text-[10px] font-semibold text-zinc-500 opacity-75 cursor-not-allowed select-none"
-                    >
-                      <SiInstagram className="h-2.5 w-2.5 shrink-0 text-zinc-500" />
-                      <span className="truncate">Em breve</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                      title="Publicação direta no YouTube Shorts — Em breve"
-                      className="inline-flex h-[30px] items-center justify-center gap-1 rounded-md border border-white/[0.06] bg-[#1f1f24]/60 px-1.5 text-[10px] font-semibold text-zinc-500 opacity-75 cursor-not-allowed select-none"
-                    >
-                      <SiYoutube className="h-2.5 w-2.5 shrink-0 text-zinc-500" />
-                      <span className="truncate">Em breve</span>
-                    </button>
-                  </div>
-                )}
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        title="YouTube Shorts — Em breve"
+                        className="inline-flex items-center gap-1 cursor-not-allowed"
+                      >
+                        <SiYoutube className="h-2.5 w-2.5" />
+                        <span>Em breve</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </article>
             );
           })}
