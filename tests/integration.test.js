@@ -2076,3 +2076,69 @@ test('Dark SaaS dashboard refactor enforces resilient media fallbacks, Live/Offl
     'VerticalEditorModal must lock modal height and isolate scrolling to settings so the 9:16 phone preview never scrolls away'
   );
 });
+
+test('TikTok Analytics Bento page integrates Display API v2, Postgres daily snapshots with RLS, Recharts charts & safe OAuth scopes', () => {
+  const rootDir = path.join(__dirname, '..');
+
+  const pgSrc = fs.readFileSync(path.join(rootDir, 'services', 'postgresDb.js'), 'utf8');
+  assert.ok(
+    pgSrc.includes('CREATE TABLE IF NOT EXISTS tiktok_analytics_snapshots') &&
+      pgSrc.includes('ALTER TABLE tiktok_analytics_snapshots ENABLE ROW LEVEL SECURITY'),
+    'postgresDb.js must create tiktok_analytics_snapshots with Row Level Security enabled'
+  );
+
+  const tiktokProviderSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'lib', 'integrations', 'providers', 'tiktok.ts'),
+    'utf8'
+  );
+  assert.ok(
+    tiktokProviderSrc.includes("'user.info.basic', 'video.publish'") &&
+      tiktokProviderSrc.includes("'user.info.stats', 'video.list'"),
+    'tiktok.ts must preserve base login/publish scopes and support Display API v2 analytics scopes'
+  );
+
+  const analyticsServiceSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'lib', 'integrations', 'tiktokAnalytics.ts'),
+    'utf8'
+  );
+  assert.ok(
+    analyticsServiceSrc.includes('open.tiktokapis.com/v2/video/list/') &&
+      analyticsServiceSrc.includes('follower_count,following_count,likes_count,video_count') &&
+      analyticsServiceSrc.includes('computeEngagementRate'),
+    'tiktokAnalytics.ts must query Display API v2 user.info.stats + video.list and compute engagement rate'
+  );
+
+  const analyticsRoutePath = path.join(
+    rootDir,
+    'src',
+    'app',
+    'api',
+    'analytics',
+    'tiktok',
+    'route.ts'
+  );
+  assert.ok(fs.existsSync(analyticsRoutePath), '/api/analytics/tiktok route must exist');
+
+  const analyticsClientSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'analytics', 'TikTokAnalyticsClient.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    analyticsClientSrc.includes('ComposedChart') &&
+      analyticsClientSrc.includes('BarChart') &&
+      analyticsClientSrc.includes('PieChart') &&
+      analyticsClientSrc.includes('ResponsiveContainer') &&
+      analyticsClientSrc.includes('onError'),
+    'TikTokAnalyticsClient.tsx must render Recharts area/line, purple bar, and semicircular gauge charts with resilient image onError fallbacks'
+  );
+
+  const sidebarSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardSidebar.tsx'),
+    'utf8'
+  );
+  const proxySrc = fs.readFileSync(path.join(rootDir, 'src', 'proxy.ts'), 'utf8');
+  assert.ok(
+    sidebarSrc.includes('href="/analytics"') && proxySrc.includes("'/analytics'"),
+    'DashboardSidebar must link to /analytics and proxy.ts must protect /analytics'
+  );
+});

@@ -206,6 +206,7 @@ export interface SocialProviderAdapter {
     state: string;
     codeChallenge?: string;
     redirectUri: string;
+    extraScopes?: string[];
   }): string;
   exchangeCode(params: {
     code: string;

@@ -30,9 +30,19 @@ function formatFriendlyOAuthError(provider: SocialProvider, rawError: string, ra
     if (lower.includes('access_denied') || lower.includes('auth_ denied')) {
       return 'Autorização cancelada no TikTok. Clique em "Conectar TikTok" e aprove as permissões para continuar.';
     }
+    if (lower.includes('scope') || lower.includes('invalid_scope')) {
+      return 'As permissões de Analytics (user.info.stats e video.list) ainda não estão ativas no seu app no TikTok for Developers. Adicione o produto "Display API" e habilite esses scopes no painel da TikTok.';
+    }
   }
 
   return rawDesc || rawError;
+}
+
+function resolveSafeReturnPath(rawReturnTo?: string | null): string {
+  if (rawReturnTo && rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//')) {
+    return rawReturnTo;
+  }
+  return '/dashboard?tab=integrations';
 }
 
 export async function handleSocialOAuthCallback(
@@ -40,10 +50,15 @@ export async function handleSocialOAuthCallback(
   provider: string
 ): Promise<NextResponse> {
   const baseUrl = getAppBaseUrl(req);
+  const statePayload = isSocialProvider(provider)
+    ? readAndVerifyOAuthStateCookie(req, provider)
+    : null;
+  const returnPath = resolveSafeReturnPath(statePayload?.returnTo);
 
   const redirectWithError = (message: string) => {
+    const sep = returnPath.includes('?') ? '&' : '?';
     const res = NextResponse.redirect(
-      `${baseUrl}/dashboard?tab=integrations&integration_error=${encodeURIComponent(message)}`
+      `${baseUrl}${returnPath}${sep}integration_error=${encodeURIComponent(message)}`
     );
     if (isSocialProvider(provider)) {
       clearOAuthStateCookie(res, provider, req);
@@ -69,7 +84,6 @@ export async function handleSocialOAuthCallback(
     return redirectWithError('Parâmetros OAuth ausentes no callback.');
   }
 
-  const statePayload = readAndVerifyOAuthStateCookie(req, provider);
   if (!statePayload || statePayload.state !== returnedState) {
     return redirectWithError('Falha de validação CSRF (state inválido ou expirado). Tente conectar novamente.');
   }
@@ -108,8 +122,9 @@ export async function handleSocialOAuthCallback(
       meta: { ...(tokenBundle.meta || {}), ...(profile.meta || {}) }
     });
 
+    const sep = returnPath.includes('?') ? '&' : '?';
     const res = NextResponse.redirect(
-      `${baseUrl}/dashboard?tab=integrations&connected=${encodeURIComponent(provider)}`
+      `${baseUrl}${returnPath}${sep}connected=${encodeURIComponent(provider)}`
     );
     if (!currentUser) {
       restoreBrowserSessionCookieIfWebUser(res, targetUserId, req);

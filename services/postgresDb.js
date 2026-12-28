@@ -113,12 +113,33 @@ CREATE TABLE IF NOT EXISTS twitch_sessions (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS tiktok_analytics_snapshots (
+  user_id TEXT NOT NULL,
+  provider_account_id TEXT NOT NULL,
+  snapshot_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  follower_count BIGINT NOT NULL DEFAULT 0,
+  following_count BIGINT NOT NULL DEFAULT 0,
+  likes_count BIGINT NOT NULL DEFAULT 0,
+  video_count BIGINT NOT NULL DEFAULT 0,
+  sampled_views BIGINT NOT NULL DEFAULT 0,
+  sampled_likes BIGINT NOT NULL DEFAULT 0,
+  sampled_comments BIGINT NOT NULL DEFAULT 0,
+  sampled_shares BIGINT NOT NULL DEFAULT 0,
+  engagement_rate NUMERIC(8,3) NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, provider_account_id, snapshot_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tiktok_snapshots_user_date
+  ON tiktok_analytics_snapshots (user_id, provider_account_id, snapshot_date DESC);
+
 ALTER TABLE social_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE publish_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE kick_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE kick_follows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE kick_web_tokens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE twitch_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tiktok_analytics_snapshots ENABLE ROW LEVEL SECURITY;
 `;
 
 async function ensureSchema() {
@@ -128,10 +149,11 @@ async function ensureSchema() {
     schemaReadyPromise = (async () => {
       const existing = await pool.query(
         `SELECT to_regclass('public.social_accounts') AS social_accounts,
-                to_regclass('public.twitch_sessions') AS twitch_sessions`
+                to_regclass('public.twitch_sessions') AS twitch_sessions,
+                to_regclass('public.tiktok_analytics_snapshots') AS tiktok_snapshots`
       );
       const row = existing.rows?.[0];
-      if (row?.social_accounts && row?.twitch_sessions) {
+      if (row?.social_accounts && row?.twitch_sessions && row?.tiktok_snapshots) {
         return true;
       }
       await pool.query(SCHEMA_SQL);

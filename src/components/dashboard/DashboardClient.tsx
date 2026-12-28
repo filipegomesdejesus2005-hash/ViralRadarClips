@@ -223,7 +223,15 @@ export function DashboardClient() {
     const connected = params.get('connected');
     const integrationError = params.get('integration_error');
 
-    if (tab === 'integrations' || connected || integrationError) {
+    if (
+      tab === 'feed' ||
+      tab === 'live' ||
+      tab === 'clips' ||
+      tab === 'my-clips' ||
+      tab === 'integrations'
+    ) {
+      setActiveTab(tab);
+    } else if (connected || integrationError) {
       setActiveTab('integrations');
     }
     if (connected) {

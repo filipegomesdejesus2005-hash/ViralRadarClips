@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getProviderAdapter } from '@/lib/integrations/providers';
+import { TIKTOK_ANALYTICS_SCOPES } from '@/lib/integrations/providers/tiktok';
 import {
   createBrowserSessionUser,
   generateOAuthState,
@@ -12,6 +13,15 @@ import { isSocialProvider } from '@/lib/integrations/types';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+function sanitizeReturnTo(raw: string | null): string {
+  if (!raw) return '/dashboard?tab=integrations';
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  return '/dashboard?tab=integrations';
+}
 
 export async function GET(
   req: NextRequest,
@@ -27,15 +37,21 @@ export async function GET(
     return NextResponse.redirect(`${baseUrl}/api/auth/instagram`);
   }
 
+  const returnTo = sanitizeReturnTo(req.nextUrl.searchParams.get('returnTo'));
+  const scopePreset = req.nextUrl.searchParams.get('scopes');
+  const extraScopes =
+    provider === 'tiktok' && scopePreset === 'analytics'
+      ? [...TIKTOK_ANALYTICS_SCOPES]
+      : undefined;
+
   const adapter = getProviderAdapter(provider);
   const cfg = adapter.isConfigured();
   if (!cfg.configured) {
     const msg = encodeURIComponent(
       `Credenciais de ${adapter.label} não configuradas no servidor (${cfg.missingEnvVars.join(', ')}).`
     );
-    return NextResponse.redirect(
-      `${baseUrl}/dashboard?tab=integrations&integration_error=${msg}`
-    );
+    const sep = returnTo.includes('?') ? '&' : '?';
+    return NextResponse.redirect(`${baseUrl}${returnTo}${sep}integration_error=${msg}`);
   }
 
   const state = generateOAuthState();
@@ -45,7 +61,8 @@ export async function GET(
   const authUrl = adapter.getAuthUrl({
     state,
     codeChallenge: pkce?.codeChallenge,
-    redirectUri
+    redirectUri,
+    extraScopes
   });
 
   const res = NextResponse.redirect(authUrl);
@@ -58,7 +75,7 @@ export async function GET(
       provider,
       userId: user.userId,
       codeVerifier: pkce?.codeVerifier,
-      returnTo: '/dashboard?tab=integrations',
+      returnTo,
       iat: Date.now()
     },
     req

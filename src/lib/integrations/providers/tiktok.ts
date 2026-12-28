@@ -31,7 +31,27 @@ const TIKTOK_PUBLISH_INIT_URL = 'https://open.tiktokapis.com/v2/post/publish/vid
 const TIKTOK_PUBLISH_STATUS_URL = 'https://open.tiktokapis.com/v2/post/publish/status/fetch/';
 
 const TIKTOK_SCOPES = ['user.info.basic', 'video.publish'];
+export const TIKTOK_ANALYTICS_SCOPES = ['user.info.stats', 'video.list'] as const;
 const TIKTOK_MAX_DURATION_SEC = 600; // 10 min
+
+function buildRequestedTikTokScopes(extraScopes?: string[]): string[] {
+  const scopeSet = new Set<string>(TIKTOK_SCOPES);
+  if (process.env.TIKTOK_ENABLE_DISPLAY_SCOPES?.trim().toLowerCase() === 'true') {
+    for (const s of TIKTOK_ANALYTICS_SCOPES) scopeSet.add(s);
+  }
+  const envExtra = process.env.TIKTOK_EXTRA_SCOPES?.trim();
+  if (envExtra) {
+    for (const s of envExtra.split(/[,\s]+/).filter(Boolean)) {
+      scopeSet.add(s);
+    }
+  }
+  if (Array.isArray(extraScopes)) {
+    for (const s of extraScopes) {
+      if (s && typeof s === 'string') scopeSet.add(s.trim());
+    }
+  }
+  return Array.from(scopeSet);
+}
 
 export {
   computeTikTokChunkPlan,
@@ -138,10 +158,11 @@ export const tiktokAdapter: SocialProviderAdapter = {
     return `${baseUrl.replace(/\/+$/, '')}/api/auth/tiktok/callback`;
   },
 
-  getAuthUrl({ state, codeChallenge, redirectUri }) {
+  getAuthUrl({ state, codeChallenge, redirectUri, extraScopes }) {
+    const requestedScopes = buildRequestedTikTokScopes(extraScopes);
     const url = new URL(TIKTOK_AUTH_URL);
     url.searchParams.set('client_key', getClientKey());
-    url.searchParams.set('scope', TIKTOK_SCOPES.join(','));
+    url.searchParams.set('scope', requestedScopes.join(','));
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('redirect_uri', redirectUri);
     url.searchParams.set('state', state);

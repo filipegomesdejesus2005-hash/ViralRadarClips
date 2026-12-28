@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  BarChart3,
   ChevronRight,
   Flame,
   LayoutGrid,
@@ -174,6 +175,20 @@ export function DashboardSidebar({
             </button>
           );
         })}
+
+        <Link
+          href="/analytics"
+          onClick={onCloseMobile}
+          className="relative flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-zinc-400 transition hover:bg-[#18181B]/70 hover:text-zinc-100"
+        >
+          <span className="text-emerald-400">
+            <BarChart3 className="h-4 w-4" />
+          </span>
+          <span className="truncate">Analytics TikTok</span>
+          <span className="ml-auto rounded border border-emerald-400/25 bg-emerald-500/12 px-1.5 py-0.2 text-[9px] font-semibold uppercase tracking-wide text-emerald-300">
+            Novo
+          </span>
+        </Link>
       </nav>
 
       {/* Lista SEGUINDO (com agrupamento multistream e melhor contraste offline) */}
