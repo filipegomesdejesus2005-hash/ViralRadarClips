@@ -17,6 +17,7 @@ import { DashboardTopbar } from './DashboardTopbar';
 import { KpiBentoGrid } from './KpiBentoGrid';
 import { LivestreamsGrid } from './LivestreamsGrid';
 import { ClipsGrid } from './ClipsGrid';
+import { StreamerAvatar } from './PlatformVisuals';
 import { MyClipsPanel } from './MyClipsPanel';
 import { PlayerModal } from './PlayerModal';
 import { VerticalEditorModal } from './VerticalEditorModal';
@@ -814,17 +815,15 @@ export function DashboardClient() {
     if (platformFilter === 'all' || platformFilter === 'kick') {
       streams = streams.concat(kickLivestreams);
     }
-    return streams
-      .sort((a, b) => {
-        if (Boolean(a.is_followed) !== Boolean(b.is_followed)) {
-          return a.is_followed ? -1 : 1;
-        }
-        if (Boolean(a.is_live) !== Boolean(b.is_live)) {
-          return a.is_live ? -1 : 1;
-        }
-        return (b.viewer_count || 0) - (a.viewer_count || 0);
-      })
-      .slice(0, 12);
+    return streams.sort((a, b) => {
+      if (Boolean(a.is_followed) !== Boolean(b.is_followed)) {
+        return a.is_followed ? -1 : 1;
+      }
+      if (Boolean(a.is_live) !== Boolean(b.is_live)) {
+        return a.is_live ? -1 : 1;
+      }
+      return (b.viewer_count || 0) - (a.viewer_count || 0);
+    });
   }, [platformFilter, twitchLivestreams, kickLivestreams]);
 
   const displayedClips = useMemo(() => {
@@ -866,11 +865,11 @@ export function DashboardClient() {
   const showKpiBento = !showIntegrationsSection && !showMyClipsSection;
 
   return (
-    <div className="relative min-h-screen bg-[#0b0b0e] text-zinc-100">
-      {/* Glow superior ultra-sutil e minimalista */}
+    <div className="relative min-h-screen bg-[#09090B] text-zinc-100">
+      {/* Glow superior sutil sobre fundo #09090B */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-0 h-72 lg:left-56 bg-[radial-gradient(ellipse_60%_50%_at_50%_-20%,rgba(145,70,255,0.06)_0%,transparent_70%)]"
+        className="pointer-events-none fixed inset-x-0 top-0 z-0 h-72 lg:left-60 bg-[radial-gradient(ellipse_60%_50%_at_50%_-20%,rgba(168,85,247,0.05)_0%,transparent_70%)]"
       />
 
       {/* Coluna 1: Sidebar Fixa (Desktop) / Drawer (Mobile) */}
@@ -893,11 +892,11 @@ export function DashboardClient() {
         }}
         followedChannels={visibleFollowedChannels}
         activeFollowedKey={activeFollowedKey}
-        onSelectChannel={(slug, platform) => {
-          setActiveFollowedKey(`${platform}:${slug}`);
-          setPlatformFilter(platform);
+        onSelectChannel={(slug, platformOrBoth, groupKey) => {
+          setActiveFollowedKey(groupKey || `${platformOrBoth}:${slug}`);
+          setPlatformFilter(platformOrBoth === 'both' ? 'all' : platformOrBoth);
           setSearchInput(slug);
-          runChannelSearch(slug, platform);
+          runChannelSearch(slug, platformOrBoth);
         }}
         kickFollowInput={kickFollowInput}
         onChangeKickFollowInput={setKickFollowInput}
@@ -914,7 +913,7 @@ export function DashboardClient() {
       />
 
       {/* Coluna 2: Área Principal */}
-      <div className="relative z-10 flex min-h-screen flex-col lg:pl-56">
+      <div className="relative z-10 flex min-h-screen flex-col lg:pl-60">
         {/* Topbar enxuta (NÃO sticky para liberar espaço vertical ao rolar) */}
         <DashboardTopbar
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -959,7 +958,7 @@ export function DashboardClient() {
 
         <main className="mx-auto w-full max-w-[1380px] flex-1 space-y-7 px-4 py-5 pb-16 lg:px-6">
           {statusMessage && (
-            <div className="rounded-lg border border-white/[0.06] bg-[#121216] px-3.5 py-2 text-xs text-zinc-400">
+            <div className="rounded-xl border border-white/[0.06] bg-[#111114] px-3.5 py-2.5 text-xs text-zinc-300">
               {statusMessage}
             </div>
           )}
@@ -973,6 +972,7 @@ export function DashboardClient() {
               totalTwitchClips={twitchMonitoredMeta.totalClips}
               totalKickClips={kickMonitoredMeta.totalClips}
               monitoredChannelsCount={monitoredChannelsTotal}
+              followedChannelsCount={visibleFollowedChannels.length}
               isChannelSearch={Boolean(activeSearch)}
               onSelectTopClip={(clip) =>
                 setPlayerClip({ id: clip.id, platform: clip.platform, videoUrl: clip.video_url })
@@ -982,23 +982,21 @@ export function DashboardClient() {
 
           {/* Header de canal buscado (quando houver busca ativa) */}
           {activeSearch && (
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#121216] px-4 py-3">
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#111114] px-4 py-3">
               <div className="flex items-center gap-2.5">
-                {activeSearch.streamerAvatar ? (
-                  <img
-                    src={activeSearch.streamerAvatar}
-                    alt={activeSearch.streamerName}
-                    className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-white/15"
-                  />
-                ) : (
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-xs font-semibold text-zinc-300">
-                    {activeSearch.streamerName.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
+                <StreamerAvatar
+                  src={activeSearch.streamerAvatar}
+                  name={activeSearch.streamerName}
+                  platform={activeSearch.platform}
+                  ringClassName="ring-[#111114]"
+                />
                 <div>
                   <h2 className="text-sm font-semibold text-white">{activeSearch.streamerName}</h2>
-                  <p className="font-mono text-[11px] tabular-nums text-zinc-500">
-                    {activeSearch.clips.length} clipes no período
+                  <p className="text-xs text-zinc-400">
+                    <span className="font-mono font-medium tabular-nums text-zinc-200">
+                      {activeSearch.clips.length}
+                    </span>{' '}
+                    clipes no período
                   </p>
                 </div>
               </div>
@@ -1009,7 +1007,7 @@ export function DashboardClient() {
                   setActiveFollowedKey(null);
                   setSearchInput('');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-xs font-medium text-zinc-300 hover:bg-white/[0.07] hover:text-white transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#18181B] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-white/[0.15] hover:text-white transition cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Voltar
@@ -1017,15 +1015,17 @@ export function DashboardClient() {
             </section>
           )}
 
-          {/* Seção 1: Transmissões ao Vivo */}
+          {/* Seção 1: Transmissões ao Vivo + Offline separado */}
           {showLivestreamsSection && (
             <LivestreamsGrid
               streams={visibleLivestreams}
-              onSelectChannelClips={(slug, platform) => {
-                setActiveFollowedKey(`${platform}:${slug}`);
-                setPlatformFilter(platform);
+              followedChannels={visibleFollowedChannels}
+              defaultExpandOffline={activeTab === 'live'}
+              onSelectChannelClips={(slug, platformOrBoth, groupKey) => {
+                setActiveFollowedKey(groupKey || `${platformOrBoth}:${slug}`);
+                setPlatformFilter(platformOrBoth === 'both' ? 'all' : platformOrBoth);
                 setSearchInput(slug);
-                runChannelSearch(slug, platform);
+                runChannelSearch(slug, platformOrBoth);
               }}
             />
           )}

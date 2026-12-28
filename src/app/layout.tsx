@@ -68,7 +68,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="antialiased min-h-screen">
+      <body className="min-h-screen font-sans antialiased">
         {children}
       </body>
     </html>

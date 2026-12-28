@@ -23,6 +23,8 @@ import {
   BrandGradientText,
   PLATFORM_ACCENT,
   PlatformHoverFrame,
+  PlatformSemanticPill,
+  ResilientThumbnail,
   StreamerAvatar
 } from './PlatformVisuals';
 import type { ClipItem, Platform, PlatformFilter } from '@/types/radar';
@@ -539,21 +541,26 @@ export function MyClipsPanel({
                     type="button"
                     onClick={() => onWatch(clip.id, clip.platform, clip.video_url)}
                     aria-label={`Assistir seu clipe: ${clip.title}`}
-                    className="relative block aspect-video w-full overflow-hidden rounded-md bg-black text-left cursor-pointer"
+                    className="relative block aspect-video w-full overflow-hidden bg-[#111114] text-left cursor-pointer"
                   >
-                    <img
+                    <ResilientThumbnail
                       src={clip.thumbnail_url}
                       alt={clip.title}
-                      loading="lazy"
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                      fallbackAvatar={clip.broadcaster_avatar}
+                      kind="clip"
                     />
 
-                    <span className="absolute right-2 bottom-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-100 backdrop-blur-sm">
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 via-black/20 to-transparent"
+                    />
+
+                    <span className="absolute right-2.5 bottom-2.5 rounded-md border border-white/10 bg-black/55 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-100 backdrop-blur-md">
                       {formatClipBadgeClock(clip.duration)}
                     </span>
 
                     <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition-opacity group-hover:opacity-100">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-black shadow-md">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/65 text-white shadow-md backdrop-blur-md">
                         <Play className="ml-0.5 h-4 w-4 fill-current" />
                       </span>
                     </span>
@@ -566,6 +573,7 @@ export function MyClipsPanel({
                     src={clip.broadcaster_avatar}
                     name={clip.broadcaster_name}
                     platform={clip.platform}
+                    ringClassName="ring-[#09090B]"
                   />
                   <div className="min-w-0 flex-1">
                     <h3
@@ -577,7 +585,7 @@ export function MyClipsPanel({
                     >
                       {clip.title}
                     </h3>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-zinc-500">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-zinc-400">
                       <a
                         href={clip.channel_url || clip.url}
                         target="_blank"
@@ -586,12 +594,12 @@ export function MyClipsPanel({
                       >
                         {clip.broadcaster_name}
                       </a>
-                      <span>·</span>
-                      <span className="font-mono text-[11px] tabular-nums">
+                      <PlatformSemanticPill platform={clip.platform} compact />
+                      <span className="font-mono text-[11px] tabular-nums text-zinc-500">
                         {formatClipCreatedDay(clip.created_at)}
                       </span>
                       <span>·</span>
-                      <span className="font-mono text-[11px] tabular-nums text-emerald-400">
+                      <span className="font-mono text-[11px] tabular-nums text-emerald-300">
                         {formatDurationInMinutesLabel(clip.duration)}
                       </span>
                     </div>

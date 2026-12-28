@@ -2006,3 +2006,59 @@ test('Reels & Shorts UI Em breve lock (preserving backend routes), 9:16 smartpho
   assert.equal(payload.totalClipsCount, 88);
   assert.equal(payload.clips.length, 80);
 });
+
+test('Dark SaaS dashboard refactor enforces resilient media fallbacks, Live/Offline split, multistream grouping, ⌘K shortcut & proportional KPI bars', () => {
+  const rootDir = path.join(__dirname, '..');
+  const visualsSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'PlatformVisuals.tsx'),
+    'utf8'
+  );
+  const livestreamsSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'LivestreamsGrid.tsx'),
+    'utf8'
+  );
+  const kpiSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'KpiBentoGrid.tsx'),
+    'utf8'
+  );
+  const topbarSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardTopbar.tsx'),
+    'utf8'
+  );
+  const sidebarSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardSidebar.tsx'),
+    'utf8'
+  );
+
+  // 1. Resilient thumbnail & avatar fallbacks with onError
+  assert.ok(
+    visualsSrc.includes('ResilientThumbnail') && visualsSrc.includes('onError'),
+    'PlatformVisuals must implement ResilientThumbnail with onError fallback'
+  );
+  // 2. Multistream grouping & Live vs Offline separation
+  assert.ok(
+    visualsSrc.includes('groupLivestreamsForDisplay') &&
+      visualsSrc.includes('groupFollowedChannelsForDisplay'),
+    'PlatformVisuals must implement multistream grouping for livestreams and sidebar channels'
+  );
+  assert.ok(
+    livestreamsSrc.includes('liveGroups') && livestreamsSrc.includes('offlineGroups'),
+    'LivestreamsGrid must strictly separate live channels from collapsible offline channels'
+  );
+  // 3. Proportional split bar + clickable mini-thumbnail + clarified channels metric in KPIs
+  assert.ok(
+    kpiSrc.includes('PlatformSplitBar') &&
+      kpiSrc.includes('canais com clipes') &&
+      kpiSrc.includes('topClip.thumbnail_url'),
+    'KpiBentoGrid must render proportional split bar, clarified channels metric, and clickable mini thumbnail'
+  );
+  // 4. ⌘K / '/' shortcut in Topbar & clean vertical accounts summary in Sidebar
+  assert.ok(
+    topbarSrc.includes('⌘K') && topbarSrc.includes("e.key === '/'"),
+    'DashboardTopbar must support ⌘K and / focus shortcuts'
+  );
+  assert.ok(
+    sidebarSrc.includes('Contas conectadas') && sidebarSrc.includes('Integrações'),
+    'DashboardSidebar must display clean vertical connected accounts summary linking to Integrações'
+  );
+});

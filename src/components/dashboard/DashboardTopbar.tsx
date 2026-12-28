@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Menu, Search, Zap } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { PlatformFilter, SortMode } from '@/types/radar';
@@ -21,8 +21,8 @@ interface DashboardTopbarProps {
   onSubmitSearch: (e: React.FormEvent) => void;
 }
 
-const MINIMAL_SELECT =
-  'h-8 rounded-lg border border-white/[0.07] bg-[#141418] px-2.5 text-xs font-medium text-zinc-300 outline-none transition hover:border-white/15 hover:text-white focus-visible:border-white/25 cursor-pointer';
+const CONTROL_SELECT =
+  'h-8 rounded-lg border border-white/[0.06] bg-[#111114] px-2.5 text-xs font-medium text-zinc-300 outline-none transition hover:border-white/[0.12] hover:bg-[#18181B] hover:text-white focus-visible:border-white/20 cursor-pointer';
 
 export function DashboardTopbar({
   onOpenMobileMenu,
@@ -39,8 +39,39 @@ export function DashboardTopbar({
   lastUpdated,
   onSubmitSearch
 }: DashboardTopbarProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        inputRef.current?.focus();
+        inputRef.current?.select();
+        return;
+      }
+
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        const isEditable =
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          Boolean(target?.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   return (
-    <header className="relative z-20 border-b border-white/[0.06] bg-[#0b0b0e]/90 px-4 py-2.5 backdrop-blur-md lg:px-6">
+    <header className="relative z-20 border-b border-white/[0.06] bg-[#09090B]/85 px-4 py-2.5 backdrop-blur-md lg:px-6">
       <form
         onSubmit={onSubmitSearch}
         className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2.5 lg:flex-nowrap"
@@ -51,22 +82,28 @@ export function DashboardTopbar({
             type="button"
             onClick={onOpenMobileMenu}
             aria-label="Abrir menu lateral"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-300 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.06] bg-[#111114] text-zinc-300 transition hover:border-white/[0.12] hover:bg-[#18181B] hover:text-white cursor-pointer"
           >
             <Menu className="h-4 w-4" />
           </button>
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-white/10 text-white">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-purple-500/25 bg-purple-500/15 text-purple-300">
             <Zap className="h-3.5 w-3.5" />
           </span>
         </div>
 
-        {/* Busca minimalista unificada */}
-        <div className="relative flex min-w-[220px] max-w-md flex-1 items-center">
+        {/* Busca com atalho ⌘K / / */}
+        <div className="relative flex min-w-[230px] max-w-md flex-1 items-center">
           <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-zinc-500" />
           <input
+            ref={inputRef}
             type="text"
             value={searchInput}
             onChange={(e) => onChangeSearchInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                inputRef.current?.blur();
+              }
+            }}
             placeholder={
               platformFilter === 'kick'
                 ? 'Buscar canal na Kick...'
@@ -74,22 +111,31 @@ export function DashboardTopbar({
                   ? 'Buscar canal na Twitch...'
                   : 'Buscar streamer...'
             }
-            className="h-8 w-full rounded-lg border border-white/[0.07] bg-[#141418] pr-16 pl-8 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition hover:border-white/15 focus:border-white/25"
+            className="h-8 w-full rounded-lg border border-white/[0.06] bg-[#111114] pr-16 pl-8 text-xs text-zinc-100 placeholder:text-zinc-500 outline-none transition hover:border-white/[0.12] focus:border-white/20 focus:bg-[#141418]"
           />
-          {searchInput.trim() && (
+          {searchInput.trim() ? (
             <button
               type="submit"
-              className="absolute right-1.5 rounded-md bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white cursor-pointer"
+              className="absolute right-1.5 rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white shadow-sm transition hover:bg-white/15 cursor-pointer"
             >
-              Ir
+              Buscar
             </button>
+          ) : (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute right-2 hidden items-center gap-1 sm:flex"
+            >
+              <kbd className="rounded border border-white/[0.08] bg-[#18181B] px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-400">
+                ⌘K
+              </kbd>
+            </div>
           )}
         </div>
 
-        {/* Controles discretos alinhados à direita */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Filtro de plataforma enxuto */}
-          <div className="inline-flex h-8 items-center rounded-lg border border-white/[0.07] bg-[#141418] p-0.5">
+        {/* Filtros padronizados em altura (h-8), espaçamento e bordas suaves */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Seletor de plataforma com pill elevado no estado ativo */}
+          <div className="inline-flex h-8 items-center rounded-lg border border-white/[0.06] bg-[#111114] p-0.5">
             {(['all', 'twitch', 'kick'] as const).map((tab) => {
               const active = platformFilter === tab;
               return (
@@ -100,8 +146,8 @@ export function DashboardTopbar({
                   className={cn(
                     'h-7 rounded-md px-2.5 text-xs font-medium transition cursor-pointer',
                     active
-                      ? 'bg-white/[0.10] text-white'
-                      : 'text-zinc-500 hover:text-zinc-300'
+                      ? 'bg-white/10 text-white shadow-sm'
+                      : 'text-zinc-400 hover:text-zinc-200'
                   )}
                 >
                   {tab === 'all' ? 'Todas' : tab === 'twitch' ? 'Twitch' : 'Kick'}
@@ -114,7 +160,7 @@ export function DashboardTopbar({
             value={days}
             onChange={(e) => onChangeDays(e.target.value)}
             aria-label="Período"
-            className={MINIMAL_SELECT}
+            className={CONTROL_SELECT}
           >
             <option value="1">24h</option>
             <option value="7">7 dias</option>
@@ -125,7 +171,7 @@ export function DashboardTopbar({
             value={sortBy}
             onChange={(e) => onChangeSortBy(e.target.value as SortMode)}
             aria-label="Ordenação"
-            className={MINIMAL_SELECT}
+            className={CONTROL_SELECT}
           >
             <option value="velocity">Mais virais</option>
             <option value="date">Recentes</option>
@@ -137,25 +183,27 @@ export function DashboardTopbar({
             onClick={() => onChangeAutoRefresh(!autoRefresh)}
             title={
               autoRefresh
-                ? `Atualização automática ativa${lastUpdated ? ` (${lastUpdated})` : ''}`
-                : 'Atualização automática pausada'
+                ? `Sincronização automática ativa a cada 60s${lastUpdated ? ` (última às ${lastUpdated})` : ''}`
+                : 'Sincronização automática pausada — clique para ativar'
             }
             className={cn(
               'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition cursor-pointer',
               autoRefresh
-                ? 'border-white/[0.08] bg-[#141418] text-zinc-200 hover:border-white/15'
-                : 'border-white/[0.05] bg-transparent text-zinc-500 hover:text-zinc-300'
+                ? 'border-white/[0.06] bg-[#111114] text-zinc-200 hover:border-white/[0.12] hover:bg-[#18181B]'
+                : 'border-white/[0.05] bg-[#111114]/60 text-zinc-500 hover:border-white/[0.10] hover:text-zinc-300'
             )}
           >
             <span
               className={cn(
                 'h-1.5 w-1.5 rounded-full',
-                autoRefresh ? 'bg-emerald-400' : 'bg-zinc-600'
+                autoRefresh
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]'
+                  : 'bg-zinc-600'
               )}
             />
             <span>Sync</span>
             {lastUpdated && (
-              <span className="hidden font-mono text-[11px] tabular-nums text-zinc-500 sm:inline">
+              <span className="hidden font-mono text-[11px] tabular-nums text-zinc-400 sm:inline">
                 {lastUpdated}
               </span>
             )}

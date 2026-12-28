@@ -5,7 +5,12 @@ import { ChevronDown, Download, Play, Smartphone } from 'lucide-react';
 import { SiInstagram, SiTiktok, SiYoutube } from 'react-icons/si';
 import { cn } from '@/lib/utils';
 import { formatCompactNumber } from '@/lib/format';
-import { PlatformHoverFrame, StreamerAvatar } from './PlatformVisuals';
+import {
+  PlatformHoverFrame,
+  PlatformSemanticPill,
+  ResilientThumbnail,
+  StreamerAvatar
+} from './PlatformVisuals';
 import type { ClipItem, Platform, SortMode } from '@/types/radar';
 
 interface ClipsGridProps {
@@ -69,22 +74,22 @@ export function ClipsGrid({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold tracking-tight text-white">Clipes</h2>
-            <span className="font-mono text-xs tabular-nums text-zinc-500">
+            <span className="rounded-md border border-white/[0.06] bg-[#111114] px-2 py-0.5 font-mono text-xs font-medium tabular-nums text-zinc-300">
               {clips.length}
             </span>
           </div>
           <span className="text-xs text-zinc-500">
             {sortBy === 'date'
-              ? 'Recentes'
+              ? 'Ordenado por recentes'
               : sortBy === 'views'
-                ? 'Mais vistos'
-                : 'Por velocidade'}
+                ? 'Ordenado por visualizações'
+                : 'Ordenado por velocidade'}
           </span>
         </div>
       )}
 
       {clips.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/[0.08] bg-[#121216] px-6 py-12 text-center text-xs text-zinc-500">
+        <div className="rounded-xl border border-dashed border-white/[0.08] bg-[#111114] px-6 py-12 text-center text-xs text-zinc-400">
           Nenhum clipe encontrado para os filtros atuais.
         </div>
       ) : (
@@ -100,40 +105,54 @@ export function ClipsGrid({
                     type="button"
                     onClick={() => onWatch(clip.id, clip.platform, clip.video_url)}
                     aria-label={`Assistir clipe: ${clip.title}`}
-                    className="relative block aspect-video w-full overflow-hidden bg-black text-left cursor-pointer"
+                    className="relative block aspect-video w-full overflow-hidden bg-[#111114] text-left cursor-pointer"
                   >
-                    <img
+                    <ResilientThumbnail
                       src={clip.thumbnail_url}
                       alt={clip.title}
-                      loading="lazy"
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                      fallbackAvatar={clip.broadcaster_avatar}
+                      kind="clip"
                     />
 
-                    {/* Apenas 2 indicadores limpos na thumbnail: velocidade e duração */}
+                    {/* Gradiente sutil de contraste no rodapé da thumbnail */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 via-black/20 to-transparent"
+                    />
+
+                    {/* Badges com efeito vidro (glassmorphism) e tabular-nums */}
                     {clip.views_per_hour > 0 && (
-                      <span className="absolute top-2 right-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-emerald-400 backdrop-blur-sm">
+                      <span className="absolute top-2.5 right-2.5 rounded-md border border-white/10 bg-black/55 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-emerald-300 backdrop-blur-md">
                         {formatCompactNumber(clip.views_per_hour)}/h
                       </span>
                     )}
-                    <span className="absolute right-2 bottom-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-100 backdrop-blur-sm">
+
+                    <span className="absolute bottom-2.5 left-2.5 rounded-md border border-white/10 bg-black/55 px-1.5 py-0.5 text-[11px] text-zinc-100 backdrop-blur-md">
+                      <span className="font-mono font-medium tabular-nums">
+                        {formatCompactNumber(clip.view_count)}
+                      </span>{' '}
+                      <span className="text-[10px] text-zinc-300">views</span>
+                    </span>
+
+                    <span className="absolute right-2.5 bottom-2.5 rounded-md border border-white/10 bg-black/55 px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-zinc-100 backdrop-blur-md">
                       {formatClipDuration(clip.duration)}
                     </span>
 
-                    {/* Ícone de play discreto apenas no hover */}
                     <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 transition-opacity group-hover:opacity-100">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-black shadow-md">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/65 text-white shadow-md backdrop-blur-md">
                         <Play className="ml-0.5 h-4 w-4 fill-current" />
                       </span>
                     </span>
                   </button>
                 </PlatformHoverFrame>
 
-                {/* Metadados enxutos em 2 linhas */}
+                {/* Metadados limpos com pill semântico da plataforma */}
                 <div className="mt-2.5 flex items-start gap-2.5">
                   <StreamerAvatar
                     src={clip.broadcaster_avatar}
                     name={clip.broadcaster_name}
                     platform={clip.platform}
+                    ringClassName="ring-[#09090B]"
                   />
                   <div className="min-w-0 flex-1">
                     <h3
@@ -142,42 +161,41 @@ export function ClipsGrid({
                     >
                       {clip.title}
                     </h3>
-                    <p
+                    <div
                       title={
                         createdInfo.fullLabel
                           ? `${clip.broadcaster_name} • Clipado por ${clip.creator_name} • ${createdInfo.fullLabel}`
                           : `${clip.broadcaster_name} • Clipado por ${clip.creator_name}`
                       }
-                      className="mt-0.5 truncate text-xs text-zinc-500"
+                      className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-zinc-400"
                     >
                       <a
                         href={clip.channel_url || clip.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="hover:text-zinc-300 transition-colors"
+                        className="truncate font-medium text-zinc-300 transition-colors hover:text-white"
                       >
                         {clip.broadcaster_name}
                       </a>
-                      <span> · {formatCompactNumber(clip.view_count)} views</span>
+                      <PlatformSemanticPill platform={clip.platform} compact />
                       {createdInfo.shortLabel && (
-                        <span className="font-mono text-[11px] tabular-nums">
-                          {' '}
-                          · {createdInfo.shortLabel}
+                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-500">
+                          {createdInfo.shortLabel}
                         </span>
                       )}
-                    </p>
+                    </div>
                   </div>
                 </div>
 
-                {/* Barra de ações minimalista em 1 única linha */}
+                {/* Ações em 1 linha Dark SaaS */}
                 <div className="mt-2.5 flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => onOpenEditor(clip.id, clip.platform, clip.video_url)}
                     title="Abrir no Estúdio Vertical 9:16"
-                    className="inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-lg bg-white/[0.08] px-2.5 text-xs font-medium text-white transition hover:bg-white/[0.14] cursor-pointer"
+                    className="inline-flex h-7.5 flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#18181B] px-2.5 text-xs font-medium text-zinc-100 transition hover:border-white/[0.16] hover:bg-white/[0.10] hover:text-white cursor-pointer"
                   >
-                    <Smartphone className="h-3.5 w-3.5 text-violet-300" />
+                    <Smartphone className="h-3.5 w-3.5 text-purple-300" />
                     9:16
                   </button>
 
@@ -186,7 +204,7 @@ export function ClipsGrid({
                       type="button"
                       onClick={() => onSendToTikTok(clip)}
                       title="Publicar no TikTok"
-                      className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#141418] px-2.5 text-xs font-medium text-zinc-200 transition hover:border-white/15 hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                      className="inline-flex h-7.5 items-center justify-center gap-1.5 rounded-lg border border-white/[0.06] bg-[#111114] px-2.5 text-xs font-medium text-zinc-200 transition hover:border-white/[0.12] hover:bg-[#18181B] hover:text-white cursor-pointer"
                     >
                       <SiTiktok className="h-3 w-3 shrink-0 text-zinc-300" />
                       TikTok
@@ -199,7 +217,7 @@ export function ClipsGrid({
                     onClick={() => onDownload(clip)}
                     title="Baixar MP4"
                     aria-label="Baixar MP4"
-                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-[#141418] text-zinc-400 transition hover:border-white/15 hover:text-white disabled:opacity-50 cursor-pointer"
+                    className="inline-flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-lg border border-white/[0.06] bg-[#111114] text-zinc-400 transition hover:border-white/[0.12] hover:bg-[#18181B] hover:text-white disabled:opacity-50 cursor-pointer"
                   >
                     <Download className={cn('h-3.5 w-3.5', isDownloading && 'animate-pulse')} />
                   </button>
@@ -207,7 +225,7 @@ export function ClipsGrid({
                   {(onSendToInstagram || onSendToYouTube || onSendToTikTok) && (
                     <div
                       title="Instagram Reels e YouTube Shorts — Em breve"
-                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-white/[0.05] bg-[#121216] px-1.5 text-[10px] text-zinc-600 select-none"
+                      className="inline-flex h-7.5 shrink-0 items-center gap-1 rounded-lg border border-white/[0.05] bg-[#111114]/70 px-1.5 text-[10px] text-zinc-500 select-none"
                     >
                       <button
                         type="button"
@@ -243,7 +261,7 @@ export function ClipsGrid({
             type="button"
             disabled={loadingMore}
             onClick={onLoadMore}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#141418] px-3.5 text-xs font-medium text-zinc-300 transition hover:border-white/15 hover:text-white disabled:opacity-50 cursor-pointer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.06] bg-[#111114] px-3.5 text-xs font-medium text-zinc-300 transition hover:border-white/[0.12] hover:bg-[#18181B] hover:text-white disabled:opacity-50 cursor-pointer"
           >
             {loadingMore ? 'Carregando...' : 'Mostrar mais'}
             {!loadingMore && <ChevronDown className="h-3.5 w-3.5" />}
