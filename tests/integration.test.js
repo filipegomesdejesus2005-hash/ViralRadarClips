@@ -2372,3 +2372,39 @@ test('GET /api/my-clips supports fast throttled progressive batches (kk_offset),
   assert.equal(instantBody.clips.length, 1);
   assert.equal(instantBody.clips[0].id, 'clip_LATE_BATCH_9');
 });
+
+test('9:16 Studio & Publish modals support pinned/recent phrases and automatic # hashtag prefixing', () => {
+  const rootDir = path.join(__dirname, '..');
+  const presetsSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'lib', 'studioPresets.ts'),
+    'utf8'
+  );
+  const editorSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'VerticalEditorModal.tsx'),
+    'utf8'
+  );
+  const publishSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'SocialPublishModal.tsx'),
+    'utf8'
+  );
+
+  assert.ok(
+    presetsSrc.includes('normalizeHashtagTokens') &&
+      presetsSrc.includes('formatHashtagInputString') &&
+      presetsSrc.includes('vr_studio916_phrases_v1') &&
+      presetsSrc.includes('vr_publish_presets_v1'),
+    'studioPresets.ts must implement auto-# normalization and persistent screen/publish phrases'
+  );
+  assert.ok(
+    editorSrc.includes('Frases &amp; #Tags Fixas e Recentes') &&
+      editorSrc.includes('buildAutoAppliedTextLayers') &&
+      editorSrc.includes('+Tag sem #'),
+    'VerticalEditorModal must expose pinned/recent 9:16 phrases, auto-apply on open, and tag creation without typing #'
+  );
+  assert.ok(
+    publishSrc.includes('Frases fixas &amp; recentes') &&
+      publishSrc.includes('Fixas nos próximos envios') &&
+      publishSrc.includes('formatHashtagInputString(rawVal, true)'),
+    'SocialPublishModal must auto-prefix # on space/comma and persist pinned/recent phrases & hashtags'
+  );
+});

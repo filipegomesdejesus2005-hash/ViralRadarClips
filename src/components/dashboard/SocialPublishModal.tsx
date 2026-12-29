@@ -7,8 +7,11 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Hash,
   Link2,
   Loader2,
+  Pin,
+  Plus,
   RotateCcw,
   Send,
   Unlink,
@@ -17,6 +20,17 @@ import {
 } from 'lucide-react';
 import { SiInstagram, SiTiktok, SiYoutube } from 'react-icons/si';
 import { cn } from '@/lib/utils';
+import {
+  ensureHashtagPrefix,
+  formatHashtagInputString,
+  loadPublishPresets,
+  normalizeHashtagTokens,
+  type PublishPresetsState,
+  recordUsedPublishCaptionAndTags,
+  savePublishPresets,
+  upsertSavedCaptionPhrase,
+  upsertSavedHashtagChip
+} from '@/lib/studioPresets';
 import type { BackgroundUploadItem } from './PublishQueueDock';
 import type {
   ProviderConfigStatus,
@@ -164,6 +178,11 @@ export function SocialPublishModal({
   const [title, setTitle] = useState(defaultTitle);
   const [caption, setCaption] = useState(defaultTitle);
   const [hashtags, setHashtags] = useState('#clips #gaming #viral');
+  const [publishPresets, setPublishPresets] = useState<PublishPresetsState>(() =>
+    loadPublishPresets()
+  );
+  const [newPhraseDraft, setNewPhraseDraft] = useState('');
+  const [newTagDraft, setNewTagDraft] = useState('');
   // TikTok Direct Post UX Compliance: sem valor pré-selecionado, interações desmarcadas por padrão e divulgação comercial
   const [tiktokCreatorInfo, setTiktokCreatorInfo] = useState<TikTokCreatorInfo | null>(null);
   const [tiktokCreatorLoading, setTiktokCreatorLoading] = useState(false);
@@ -197,12 +216,25 @@ export function SocialPublishModal({
   useEffect(() => {
     sessionRunRef.current += 1;
     if (!isOpen) return;
+    const loadedPresets = loadPublishPresets();
+    setPublishPresets(loadedPresets);
+
+    const pinnedChipsFallback = loadedPresets.hashtags
+      .filter((h) => h.pinned)
+      .map((h) => h.tag)
+      .join(' ');
+    const effectivePinnedBlock =
+      loadedPresets.keepPinnedHashtagsActive &&
+      (loadedPresets.pinnedHashtagsBlock || pinnedChipsFallback)
+        ? loadedPresets.pinnedHashtagsBlock || pinnedChipsFallback
+        : '';
+
     if (targetProvider) {
       setSelected([targetProvider]);
-      setHashtags(PROVIDER_THEME[targetProvider].defaultTags);
+      setHashtags(effectivePinnedBlock || PROVIDER_THEME[targetProvider].defaultTags);
     } else {
       setSelected(connectedProviders.length > 0 ? [connectedProviders[0].provider] : []);
-      setHashtags('#clips #gaming #viral');
+      setHashtags(effectivePinnedBlock || '#clips #gaming #viral');
     }
     const cleanDefault = defaultTitle.trim();
     if (targetProvider === 'youtube') {
@@ -214,7 +246,15 @@ export function SocialPublishModal({
     } else {
       setTitle(cleanDefault.slice(0, 100));
     }
-    setCaption(cleanDefault);
+
+    const autoPhrases = loadedPresets.captionPhrases
+      .filter((p) => p.autoAppend && p.text.trim())
+      .map((p) => p.text.trim());
+    const initialCaption =
+      autoPhrases.length > 0
+        ? [cleanDefault, ...autoPhrases].filter(Boolean).join('\n')
+        : cleanDefault;
+    setCaption(initialCaption);
     setTiktokPrivacy('');
     setTiktokAllowComment(false);
     setTiktokAllowDuet(false);
@@ -334,11 +374,35 @@ export function SocialPublishModal({
     );
   }
 
-  function toggleTag(tag: string) {
+  function toggleTag(rawTag: string) {
+    const tag = ensureHashtagPrefix(rawTag);
+    if (!tag) return;
     setHashtags((prev) => {
-      const list = prev.split(/\s+/).filter(Boolean);
-      const next = list.includes(tag) ? list.filter((t) => t !== tag) : [...list, tag];
-      return next.join(' ');
+      const list = normalizeHashtagTokens(prev);
+      const exists = list.some((t) => t.toLowerCase() === tag.toLowerCase());
+      const next = exists
+        ? list.filter((t) => t.toLowerCase() !== tag.toLowerCase())
+        : [...list, tag];
+      const formatted = next.join(' ');
+      if (publishPresets.keepPinnedHashtagsActive) {
+        setPublishPresets((curr) =>
+          savePublishPresets({ ...curr, pinnedHashtagsBlock: formatted })
+        );
+      }
+      return formatted;
+    });
+  }
+
+  function applyCaptionPhrase(phraseText: string) {
+    const clean = phraseText.trim();
+    if (!clean) return;
+    setCaption((prev) => {
+      const trimmedPrev = prev.trim();
+      if (!trimmedPrev) return clean;
+      if (trimmedPrev.includes(clean)) {
+        return trimmedPrev.replace(clean, '').replace(/\n{3,}/g, '\n\n').trim();
+      }
+      return `${trimmedPrev}\n${clean}`;
     });
   }
 
@@ -368,6 +432,17 @@ export function SocialPublishModal({
   async function handlePublish(isRetry = false) {
     if (!canSubmit && !isRetry) return;
     const currentRun = sessionRunRef.current;
+    const normalizedTagString = formatHashtagInputString(hashtags);
+    if (normalizedTagString !== hashtags) {
+      setHashtags(normalizedTagString);
+    }
+    setPublishPresets((curr) =>
+      recordUsedPublishCaptionAndTags(curr, {
+        caption,
+        defaultClipTitle: defaultTitle,
+        hashtagsRaw: normalizedTagString
+      })
+    );
     const clipLabel = title.trim() || caption.trim() || defaultTitle.trim() || 'Clipe Viral';
     const queueIdsByProvider: Partial<Record<SocialProvider, string>> = {};
 
@@ -450,7 +525,7 @@ export function SocialPublishModal({
         throw new Error(stageJson.error || 'Não foi possível preparar o vídeo para publicação.');
       }
 
-      const tagArray = hashtags.split(/\s+/).filter(Boolean);
+      const tagArray = normalizeHashtagTokens(hashtags);
       const metadata: PublishMetadataByProvider = {};
 
       if (activeProviders.includes('tiktok')) {
@@ -537,7 +612,28 @@ export function SocialPublishModal({
     }
   }
 
-  const tagTokens = hashtags.split(/\s+/).filter(Boolean);
+  const tagTokens = normalizeHashtagTokens(hashtags);
+  const tagTokensLower = new Set(tagTokens.map((t) => t.toLowerCase()));
+
+  const mergedTagChips = (() => {
+    const map = new Map<string, { tag: string; pinned: boolean; isCustom: boolean }>();
+    for (const item of publishPresets.hashtags) {
+      map.set(item.tag.toLowerCase(), {
+        tag: item.tag,
+        pinned: item.pinned,
+        isCustom: true
+      });
+    }
+    if (singleTheme) {
+      for (const qt of singleTheme.quickTags) {
+        const norm = ensureHashtagPrefix(qt);
+        if (norm && !map.has(norm.toLowerCase())) {
+          map.set(norm.toLowerCase(), { tag: norm, pinned: false, isCustom: false });
+        }
+      }
+    }
+    return Array.from(map.values());
+  })();
 
   return (
     <div
@@ -872,16 +968,33 @@ export function SocialPublishModal({
                   </div>
                 )}
 
-                {/* Caption / Description */}
-                <div>
-                  <label className="mb-1 flex items-center justify-between text-xs font-medium text-zinc-300">
-                    <span>
+                {/* Caption / Description + Frases Fixas e Recentes */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-zinc-300">
                       {targetProvider === 'youtube' ? 'Descrição do Short' : 'Legenda'}
-                    </span>
-                    <span className="font-mono text-[10px] text-zinc-500">
-                      {caption.length}/2200
-                    </span>
-                  </label>
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {caption.trim() && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPublishPresets((curr) =>
+                              upsertSavedCaptionPhrase(curr, caption, { pin: true })
+                            )
+                          }
+                          title="Salvar texto atual da legenda como frase fixa para 1 clique"
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300 transition hover:bg-emerald-500/20 hover:text-white cursor-pointer"
+                        >
+                          <Pin className="h-2.5 w-2.5" />
+                          Fixar frase
+                        </button>
+                      )}
+                      <span className="font-mono text-[10px] tabular-nums text-zinc-500">
+                        {caption.length}/2200
+                      </span>
+                    </div>
+                  </div>
                   <textarea
                     rows={3}
                     maxLength={2200}
@@ -890,42 +1003,330 @@ export function SocialPublishModal({
                     placeholder="Escreva a legenda do clipe..."
                     className="w-full resize-none rounded-xl border border-white/[0.08] bg-[#0b0b0f] px-3 py-2 text-xs text-zinc-100 outline-none focus:border-purple-500/60"
                   />
+
+                  {/* Frases Fixas e Recentes para inserir com 1 clique */}
+                  <div className="rounded-xl border border-white/[0.06] bg-[#090D0C]/90 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-300">
+                        <Pin className="h-3 w-3 text-emerald-400" />
+                        Frases fixas &amp; recentes
+                      </span>
+                      <span className="text-[10px] text-zinc-500">
+                        1 clique insere · <strong className="text-emerald-300">Auto</strong> entra em todo clipe
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        maxLength={160}
+                        value={newPhraseDraft}
+                        onChange={(e) => setNewPhraseDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            if (!newPhraseDraft.trim()) return;
+                            const text = newPhraseDraft.trim();
+                            setPublishPresets((curr) =>
+                              upsertSavedCaptionPhrase(curr, text, { pin: true })
+                            );
+                            applyCaptionPhrase(text);
+                            setNewPhraseDraft('');
+                          }
+                        }}
+                        placeholder="Salvar frase fixa (ex: Segue pra mais cortes! 🔥)..."
+                        className="h-7 min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#0b0b0f] px-2.5 text-[11px] text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-emerald-400/45"
+                      />
+                      <button
+                        type="button"
+                        disabled={!newPhraseDraft.trim()}
+                        onClick={() => {
+                          const text = newPhraseDraft.trim();
+                          if (!text) return;
+                          setPublishPresets((curr) =>
+                            upsertSavedCaptionPhrase(curr, text, { pin: true })
+                          );
+                          applyCaptionPhrase(text);
+                          setNewPhraseDraft('');
+                        }}
+                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/25 hover:text-white disabled:opacity-40 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Fixar
+                      </button>
+                    </div>
+
+                    {publishPresets.captionPhrases.length > 0 && (
+                      <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto [scrollbar-width:thin]">
+                        {publishPresets.captionPhrases.map((phr) => {
+                          const isApplied = caption.includes(phr.text);
+                          return (
+                            <div
+                              key={phr.id}
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] transition',
+                                isApplied
+                                  ? 'border-violet-400/45 bg-violet-500/18 text-violet-100'
+                                  : phr.pinned
+                                    ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-100'
+                                    : 'border-white/[0.08] bg-zinc-900/90 text-zinc-300'
+                              )}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => applyCaptionPhrase(phr.text)}
+                                title="Clique para inserir/remover da legenda"
+                                className="max-w-[190px] truncate font-medium hover:text-white cursor-pointer"
+                              >
+                                {phr.text}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPublishPresets((curr) =>
+                                    savePublishPresets({
+                                      ...curr,
+                                      captionPhrases: curr.captionPhrases.map((item) =>
+                                        item.id === phr.id
+                                          ? {
+                                              ...item,
+                                              pinned: true,
+                                              autoAppend: !item.autoAppend
+                                            }
+                                          : item
+                                      )
+                                    })
+                                  )
+                                }
+                                title="Incluir automaticamente na legenda dos próximos clipes"
+                                className={cn(
+                                  'rounded px-1 text-[9px] font-semibold transition cursor-pointer',
+                                  phr.autoAppend
+                                    ? 'bg-emerald-400/25 text-emerald-200'
+                                    : 'bg-white/[0.05] text-zinc-400 hover:text-emerald-300'
+                                )}
+                              >
+                                Auto
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPublishPresets((curr) =>
+                                    savePublishPresets({
+                                      ...curr,
+                                      captionPhrases: curr.captionPhrases.filter(
+                                        (item) => item.id !== phr.id
+                                      )
+                                    })
+                                  )
+                                }
+                                title="Excluir frase"
+                                className="text-zinc-500 hover:text-rose-300 cursor-pointer"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                {/* Hashtags */}
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-zinc-300">
-                    Hashtags
-                  </label>
+                {/* Hashtags Inteligentes (Auto-# sem precisar digitar '#' + Fixas e Recentes) */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                      <Hash className="h-3.5 w-3.5 text-violet-400" />
+                      <span>Hashtags</span>
+                      <span className="text-[10px] font-normal text-zinc-500">
+                        (não precisa digitar #)
+                      </span>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const formatted = formatHashtagInputString(hashtags);
+                        setHashtags(formatted);
+                        setPublishPresets((curr) => {
+                          const nextActive = !curr.keepPinnedHashtagsActive;
+                          return savePublishPresets({
+                            ...curr,
+                            keepPinnedHashtagsActive: nextActive,
+                            pinnedHashtagsBlock: nextActive ? formatted : curr.pinnedHashtagsBlock
+                          });
+                        });
+                      }}
+                      title="Quando ativo, mantém suas hashtags atuais já preenchidas em todos os próximos clipes"
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer',
+                        publishPresets.keepPinnedHashtagsActive
+                          ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                          : 'border-white/10 bg-zinc-900 text-zinc-400 hover:text-white'
+                      )}
+                    >
+                      <Pin className="h-2.5 w-2.5" />
+                      {publishPresets.keepPinnedHashtagsActive
+                        ? 'Fixas nos próximos envios'
+                        : 'Fixar estas hashtags'}
+                    </button>
+                  </div>
+
                   <input
                     type="text"
                     value={hashtags}
-                    onChange={(e) => setHashtags(e.target.value)}
-                    placeholder="#clips #gaming #viral"
+                    onChange={(e) => {
+                      const rawVal = e.target.value;
+                      // Quando o usuário digita espaço ou vírgula, adiciona '#' automaticamente em todas as palavras!
+                      const nextVal = /[\s,;]$/.test(rawVal)
+                        ? formatHashtagInputString(rawVal, true)
+                        : rawVal;
+                      setHashtags(nextVal);
+                      if (publishPresets.keepPinnedHashtagsActive) {
+                        setPublishPresets((curr) =>
+                          savePublishPresets({
+                            ...curr,
+                            pinnedHashtagsBlock: formatHashtagInputString(nextVal)
+                          })
+                        );
+                      }
+                    }}
+                    onBlur={() => {
+                      const formatted = formatHashtagInputString(hashtags);
+                      setHashtags(formatted);
+                      if (publishPresets.keepPinnedHashtagsActive) {
+                        setPublishPresets((curr) =>
+                          savePublishPresets({
+                            ...curr,
+                            pinnedHashtagsBlock: formatted
+                          })
+                        );
+                      }
+                    }}
+                    placeholder="Digite só as palavras: gaules cortes viral (o # entra sozinho)"
                     className="w-full rounded-xl border border-white/[0.08] bg-[#0b0b0f] px-3 py-2 font-mono text-xs text-zinc-200 outline-none focus:border-purple-500/60"
                   />
-                  {singleTheme && (
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {singleTheme.quickTags.map((tag) => {
-                        const active = tagTokens.includes(tag);
-                        return (
-                          <button
-                            key={tag}
-                            type="button"
-                            onClick={() => toggleTag(tag)}
-                            className={cn(
-                              'rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition cursor-pointer',
-                              active
-                                ? 'border-purple-400/50 bg-purple-500/15 text-purple-200'
+
+                  {/* Adicionar nova tag fixa em 1 clique sem '#' */}
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      maxLength={45}
+                      value={newTagDraft}
+                      onChange={(e) => setNewTagDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const tokens = normalizeHashtagTokens(newTagDraft);
+                          if (tokens.length === 0) return;
+                          let nextPresets = publishPresets;
+                          for (const tk of tokens) {
+                            nextPresets = upsertSavedHashtagChip(nextPresets, tk, true);
+                          }
+                          setPublishPresets(nextPresets);
+                          const merged = normalizeHashtagTokens(`${hashtags} ${tokens.join(' ')}`).join(' ');
+                          setHashtags(merged);
+                          if (nextPresets.keepPinnedHashtagsActive) {
+                            setPublishPresets(
+                              savePublishPresets({ ...nextPresets, pinnedHashtagsBlock: merged })
+                            );
+                          }
+                          setNewTagDraft('');
+                        }
+                      }}
+                      placeholder="Criar botão de tag fixa sem # (ex: kickbrasil gaules)..."
+                      className="h-7 min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#0b0b0f] px-2.5 text-[11px] text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-violet-400/50"
+                    />
+                    <button
+                      type="button"
+                      disabled={!newTagDraft.trim()}
+                      onClick={() => {
+                        const tokens = normalizeHashtagTokens(newTagDraft);
+                        if (tokens.length === 0) return;
+                        let nextPresets = publishPresets;
+                        for (const tk of tokens) {
+                          nextPresets = upsertSavedHashtagChip(nextPresets, tk, true);
+                        }
+                        const merged = normalizeHashtagTokens(`${hashtags} ${tokens.join(' ')}`).join(' ');
+                        setHashtags(merged);
+                        setPublishPresets(
+                          nextPresets.keepPinnedHashtagsActive
+                            ? savePublishPresets({ ...nextPresets, pinnedHashtagsBlock: merged })
+                            : nextPresets
+                        );
+                        setNewTagDraft('');
+                      }}
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-violet-400/35 bg-violet-500/20 px-2.5 text-[11px] font-medium text-violet-200 transition hover:bg-[#7C3AED] hover:text-white disabled:opacity-40 cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Fixar tag
+                    </button>
+                  </div>
+
+                  {/* Chips de Hashtags Fixas + Recentes (1 clique ativa/desativa) */}
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {mergedTagChips.map((item) => {
+                      const active = tagTokensLower.has(item.tag.toLowerCase());
+                      return (
+                        <div
+                          key={item.tag}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition',
+                            active
+                              ? 'border-purple-400/50 bg-purple-500/20 text-purple-100'
+                              : item.pinned
+                                ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200/90 hover:border-emerald-400/45'
                                 : 'border-white/[0.08] bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => toggleTag(item.tag)}
+                            className="cursor-pointer"
+                          >
+                            {item.tag}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPublishPresets((curr) =>
+                                upsertSavedHashtagChip(curr, item.tag, !item.pinned)
+                              )
+                            }
+                            title={item.pinned ? 'Tag fixa (clique p/ desafixar)' : 'Fixar esta tag'}
+                            className={cn(
+                              'cursor-pointer transition',
+                              item.pinned
+                                ? 'text-emerald-300 hover:text-white'
+                                : 'text-zinc-500 hover:text-emerald-300'
                             )}
                           >
-                            {tag}
+                            <Pin className="h-2.5 w-2.5" />
                           </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                          {item.isCustom && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPublishPresets((curr) =>
+                                  savePublishPresets({
+                                    ...curr,
+                                    hashtags: curr.hashtags.filter(
+                                      (h) => h.tag.toLowerCase() !== item.tag.toLowerCase()
+                                    )
+                                  })
+                                )
+                              }
+                              title="Remover tag salva"
+                              className="text-zinc-500 hover:text-rose-300 cursor-pointer"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Platform Specific Options */}

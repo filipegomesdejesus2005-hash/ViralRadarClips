@@ -13,9 +13,11 @@ import {
   Eye,
   EyeOff,
   Gamepad2,
+  Hash,
   Lock,
   Maximize2,
   Pause,
+  Pin,
   Play,
   Plus,
   RotateCcw,
@@ -60,6 +62,14 @@ import {
 import { InstagramPublishModal } from './InstagramPublishModal';
 import type { BackgroundUploadItem } from './PublishQueueDock';
 import { SocialPublishModal } from './SocialPublishModal';
+import {
+  buildAutoAppliedTextLayers,
+  ensureHashtagPrefix,
+  loadSavedScreenPhrases,
+  type SavedScreenPhrase,
+  saveScreenPhrasesList,
+  upsertScreenPhraseFromItem
+} from '@/lib/studioPresets';
 
 interface CropRect {
   x: number;
@@ -282,8 +292,10 @@ export function VerticalEditorModal({
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [browserAutoplayMuted, setBrowserAutoplayMuted] = useState<boolean>(false);
 
-  // Camadas de Texto Livre na Tela 9:16
+  // Camadas de Texto Livre na Tela 9:16 + Frases Fixas/Recentes
   const [textItems, setTextItems] = useState<StudioTextItem[]>([]);
+  const [savedPhrases, setSavedPhrases] = useState<SavedScreenPhrase[]>([]);
+  const [quickPhraseDraft, setQuickPhraseDraft] = useState<string>('');
   const [selectedTarget, setSelectedTarget] = useState<{
     kind: 'text' | 'logo';
     id: string;
@@ -652,8 +664,13 @@ export function VerticalEditorModal({
     setPreparedCropConfig(null);
     setInstagramModalOpen(false);
     setSocialTargetProvider(null);
-    setTextItems([]);
-    setSelectedTarget(null);
+    const storedPhrases = loadSavedScreenPhrases();
+    setSavedPhrases(storedPhrases);
+    const autoLayers = buildAutoAppliedTextLayers(storedPhrases);
+    setTextItems(autoLayers);
+    setSelectedTarget(
+      autoLayers.length > 0 ? { kind: 'text', id: autoLayers[0].id } : null
+    );
     setStudioTab('framing');
 
     const video = videoRef.current;
@@ -1229,6 +1246,104 @@ export function VerticalEditorModal({
     setStudioTab('text');
   }
 
+  function applySavedPhraseToCanvas(phrase: SavedScreenPhrase) {
+    const clean = phrase.text.trim();
+    if (!clean) return;
+
+    setSavedPhrases((prev) =>
+      upsertScreenPhraseFromItem(prev, clean, { sourceItem: phrase.presetStyle })
+    );
+
+    const active =
+      selectedTarget?.kind === 'text'
+        ? textItems.find((it) => it.id === selectedTarget.id) || null
+        : null;
+
+    const isPlaceholder =
+      active &&
+      ['ESCREVA SEU TEXTO', 'OLHA ESSE MOMENTO 🔥', '@SEUCANALDECORTES', ''].includes(
+        active.text.trim().toUpperCase()
+      );
+
+    if (active && isPlaceholder) {
+      setTextItems((prev) =>
+        prev.map((it) => (it.id === active.id ? { ...it, text: clean } : it))
+      );
+      setSelectedTarget({ kind: 'text', id: active.id });
+      setStudioTab('text');
+      return;
+    }
+
+    if (textItems.length >= 6 && active) {
+      setTextItems((prev) =>
+        prev.map((it) => (it.id === active.id ? { ...it, text: clean } : it))
+      );
+      setStudioTab('text');
+      return;
+    }
+
+    if (textItems.length >= 6) return;
+
+    const id = `txt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const isTagOrHandle = clean.startsWith('#') || clean.startsWith('@');
+    const nextItem: StudioTextItem = {
+      id,
+      text: clean,
+      x: phrase.presetStyle?.x ?? 0.5,
+      y:
+        phrase.presetStyle?.y ??
+        (isTagOrHandle ? (layoutMode === 'split' ? 0.35 : 0.76) : 0.14 + textItems.length * 0.08),
+      fontSize: phrase.presetStyle?.fontSize ?? (isTagOrHandle ? 30 : 40),
+      style: phrase.presetStyle?.style ?? (isTagOrHandle ? 'watermark' : 'pill'),
+      textColor: phrase.presetStyle?.textColor ?? (isTagOrHandle ? '#ffffff' : '#09090b'),
+      bgColor: phrase.presetStyle?.bgColor ?? (isTagOrHandle ? '#18181b' : '#ffffff'),
+      uppercase: phrase.presetStyle?.uppercase ?? !isTagOrHandle,
+      align: phrase.presetStyle?.align ?? 'center'
+    };
+
+    setTextItems((prev) => [...prev, nextItem]);
+    setSelectedTarget({ kind: 'text', id });
+    setStudioTab('text');
+  }
+
+  function handleSaveQuickPhrase(asHashtag: boolean) {
+    const raw = quickPhraseDraft.trim();
+    if (!raw) return;
+    const finalPhrase = asHashtag
+      ? raw
+          .split(/\s+/)
+          .map((w) => ensureHashtagPrefix(w) || w)
+          .join(' ')
+      : raw;
+    if (!finalPhrase) return;
+
+    const updatedList = upsertScreenPhraseFromItem(savedPhrases, finalPhrase, {
+      pin: true
+    });
+    setSavedPhrases(updatedList);
+    setQuickPhraseDraft('');
+
+    const found = updatedList.find(
+      (p) => p.text.trim().toLowerCase() === finalPhrase.trim().toLowerCase()
+    );
+    if (found) {
+      applySavedPhraseToCanvas(found);
+    }
+  }
+
+  function persistCurrentLayersToRecent() {
+    if (textItems.length === 0) return;
+    setSavedPhrases((prev) => {
+      let list = prev;
+      for (const item of textItems) {
+        if (item.text.trim()) {
+          list = upsertScreenPhraseFromItem(list, item.text, { sourceItem: item });
+        }
+      }
+      return list;
+    });
+  }
+
   function updateSelectedText(patch: Partial<StudioTextItem>) {
     if (selectedTarget?.kind !== 'text') return;
     setTextItems((prev) =>
@@ -1441,6 +1556,7 @@ export function VerticalEditorModal({
 
   async function handleExport() {
     if (!clipId || isExporting) return;
+    persistCurrentLayersToRecent();
     setIsExporting(true);
     setExportStatus('⚡ Renderizando MP4 9:16 com o trecho selecionado, textos, logo e áudio...');
 
@@ -1484,6 +1600,7 @@ export function VerticalEditorModal({
 
   function prepareAndOpenPublish(target: 'tiktok' | 'instagram' | 'youtube') {
     videoRef.current?.pause();
+    persistCurrentLayersToRecent();
     setPreparedCropConfig(buildFinalCropConfig());
     setPosterSnapshot(captureCleanPosterSnapshot());
     if (target === 'instagram') {
@@ -2345,12 +2462,177 @@ export function VerticalEditorModal({
                   </div>
 
                   {textItems.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-white/12 bg-[#121216] px-4 py-5 text-center text-xs text-zinc-400">
+                    <div className="rounded-lg border border-dashed border-white/12 bg-[#121216] px-4 py-4 text-center text-xs text-zinc-400">
                       Clique em <strong className="text-white">Gancho no Topo</strong>,{' '}
-                      <strong className="text-white">@Arroba do Canal</strong> ou{' '}
-                      <strong className="text-white">Texto Livre</strong> para escrever na tela 9:16 e arraste para onde quiser no celular.
+                      <strong className="text-white">@Arroba do Canal</strong>,{' '}
+                      <strong className="text-white">Texto Livre</strong> ou em uma{' '}
+                      <strong className="text-emerald-300">Frase Fixa / Recente</strong> abaixo para jogar na tela 9:16 em 1 clique.
                     </div>
-                  ) : (
+                  ) : null}
+
+                  {/* Banco de Frases & #Tags Fixas / Recentes (1 clique, sem precisar digitar #) */}
+                  <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0B1110]/90 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                        <Pin className="h-3 w-3" />
+                        Frases &amp; #Tags Fixas e Recentes
+                      </span>
+                      <span className="text-[10px] text-zinc-400">
+                        Clique para inserir · <strong className="text-emerald-300">Sempre</strong> entra fixa em todo clipe
+                      </span>
+                    </div>
+
+                    {/* Criar frase ou #tag sem precisar digitar '#' */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="text"
+                        maxLength={90}
+                        value={quickPhraseDraft}
+                        onChange={(e) => setQuickPhraseDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSaveQuickPhrase(false);
+                          }
+                        }}
+                        placeholder="Digite frase ou palavra sem # (ex: gaules ou SEGUE PRA MAIS)..."
+                        className="h-8 min-w-[180px] flex-1 rounded-lg border border-white/10 bg-[#070B0A] px-2.5 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-emerald-400/50"
+                      />
+                      <button
+                        type="button"
+                        disabled={!quickPhraseDraft.trim()}
+                        onClick={() => handleSaveQuickPhrase(true)}
+                        title="Adiciona '#' automaticamente na(s) palavra(s), fixa e insere na tela"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-400/35 bg-violet-500/20 px-2.5 text-[11px] font-semibold text-violet-200 transition hover:bg-[#7C3AED] hover:text-white disabled:opacity-40 cursor-pointer"
+                      >
+                        <Hash className="h-3 w-3" />
+                        +Tag sem #
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!quickPhraseDraft.trim()}
+                        onClick={() => handleSaveQuickPhrase(false)}
+                        title="Salva como frase fixa e insere na tela 9:16"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2.5 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25 hover:text-white disabled:opacity-40 cursor-pointer"
+                      >
+                        <Pin className="h-3 w-3" />
+                        Fixar frase
+                      </button>
+                    </div>
+
+                    {savedPhrases.length > 0 ? (
+                      <div className="flex max-h-28 flex-wrap items-center gap-1.5 overflow-y-auto pt-0.5 [scrollbar-width:thin]">
+                        {savedPhrases.map((phr) => (
+                          <div
+                            key={phr.id}
+                            className={cn(
+                              'group inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition',
+                              phr.autoApplyOnOpen
+                                ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-100'
+                                : phr.pinned
+                                  ? 'border-violet-400/35 bg-violet-500/15 text-violet-100'
+                                  : 'border-white/[0.08] bg-[#121817] text-zinc-300 hover:border-white/20'
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => applySavedPhraseToCanvas(phr)}
+                              title={`Inserir "${phr.text}" na tela 9:16`}
+                              className="max-w-[175px] truncate font-medium hover:text-white cursor-pointer"
+                            >
+                              {phr.text}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSavedPhrases((prev) =>
+                                  saveScreenPhrasesList(
+                                    prev.map((item) =>
+                                      item.id === phr.id
+                                        ? {
+                                            ...item,
+                                            pinned: !item.pinned,
+                                            autoApplyOnOpen: !item.pinned
+                                              ? item.autoApplyOnOpen
+                                              : false
+                                          }
+                                        : item
+                                    )
+                                  )
+                                )
+                              }
+                              title={
+                                phr.pinned
+                                  ? 'Fixada no topo (clique para desafixar)'
+                                  : 'Recente (clique para deixar fixa)'
+                              }
+                              className={cn(
+                                'rounded p-0.5 transition cursor-pointer',
+                                phr.pinned
+                                  ? 'text-violet-300 hover:text-white'
+                                  : 'text-zinc-500 hover:text-violet-300'
+                              )}
+                            >
+                              <Pin className="h-2.5 w-2.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSavedPhrases((prev) =>
+                                  saveScreenPhrasesList(
+                                    prev.map((item) =>
+                                      item.id === phr.id
+                                        ? {
+                                            ...item,
+                                            pinned: true,
+                                            autoApplyOnOpen: !item.autoApplyOnOpen
+                                          }
+                                        : item
+                                    )
+                                  )
+                                )
+                              }
+                              title={
+                                phr.autoApplyOnOpen
+                                  ? 'Ativa automaticamente em todo clipe 9:16 (clique para desativar)'
+                                  : 'Deixar essa frase já aplicada automaticamente ao abrir qualquer clipe 9:16'
+                              }
+                              className={cn(
+                                'rounded px-1 py-0.2 text-[9px] font-semibold transition cursor-pointer',
+                                phr.autoApplyOnOpen
+                                  ? 'bg-emerald-400/25 text-emerald-200'
+                                  : 'bg-white/[0.05] text-zinc-400 hover:text-emerald-300'
+                              )}
+                            >
+                              Sempre
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSavedPhrases((prev) =>
+                                  saveScreenPhrasesList(prev.filter((item) => item.id !== phr.id))
+                                )
+                              }
+                              title="Remover frase salva"
+                              aria-label="Remover frase salva"
+                              className="text-zinc-500 hover:text-rose-300 cursor-pointer"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-zinc-500">
+                        Suas frases usadas recentemente no 9:16 aparecerão aqui automaticamente para reutilizar com 1 clique.
+                      </p>
+                    )}
+                  </div>
+
+                  {textItems.length > 0 && (
                     <>
                       {/* Seletor de camadas ativas */}
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -2431,7 +2713,54 @@ export function VerticalEditorModal({
                                 ))}
                               </div>
 
-                              <div className="flex items-center gap-1">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <button
+                                  type="button"
+                                  title="Adiciona '#' automaticamente na última palavra sem precisar digitar '#'"
+                                  onClick={() => {
+                                    setSelectedTarget({ kind: 'text', id: activeText.id });
+                                    setTextItems((prev) =>
+                                      prev.map((it) => {
+                                        if (it.id !== activeText.id) return it;
+                                        const trimmed = it.text.trimEnd();
+                                        if (!trimmed) return { ...it, text: '#' };
+                                        const parts = trimmed.split(/(\s+)/);
+                                        const last = parts[parts.length - 1];
+                                        if (last && !last.startsWith('#') && !/^\s+$/.test(last)) {
+                                          parts[parts.length - 1] = `#${last}`;
+                                          return { ...it, text: `${parts.join('')} ` };
+                                        }
+                                        return {
+                                          ...it,
+                                          text: `${trimmed}${trimmed.endsWith('#') ? '' : ' #'}`
+                                        };
+                                      })
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-0.5 rounded bg-violet-500/20 px-2 py-0.5 text-[10px] font-bold text-violet-200 hover:bg-[#7C3AED] hover:text-white transition cursor-pointer"
+                                >
+                                  <Hash className="h-2.5 w-2.5" />
+                                  Tag
+                                </button>
+
+                                <button
+                                  type="button"
+                                  title="Fixar esta frase e estilo atual para reutilizar em 1 clique nos próximos clipes"
+                                  onClick={() => {
+                                    if (!activeText.text.trim()) return;
+                                    setSavedPhrases((prev) =>
+                                      upsertScreenPhraseFromItem(prev, activeText.text, {
+                                        pin: true,
+                                        sourceItem: activeText
+                                      })
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25 hover:text-white transition cursor-pointer"
+                                >
+                                  <Pin className="h-2.5 w-2.5" />
+                                  Fixar
+                                </button>
+
                                 <button
                                   type="button"
                                   onClick={() => {
