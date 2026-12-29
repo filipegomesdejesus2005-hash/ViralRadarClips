@@ -8,6 +8,7 @@ import {
   Award,
   BarChart3,
   CheckCircle2,
+  Clock,
   ExternalLink,
   Eye,
   Film,
@@ -47,6 +48,7 @@ import {
   YAxis
 } from 'recharts';
 import { cn } from '@/lib/utils';
+import { DarkSelect, SegmentedPills } from '@/components/ui/DarkSelect';
 import type {
   TikTokAnalyticsPayload,
   TikTokAnalyticsPeriod,
@@ -1206,18 +1208,18 @@ export function TikTokAnalyticsClient() {
                       </div>
                     </div>
 
-                    <select
+                    <DarkSelect
                       value={secondaryMode}
-                      onChange={(e) =>
-                        setSecondaryMode(e.target.value as SecondaryChartMode)
-                      }
-                      aria-label="Critério do gráfico de evolução"
-                      className="h-7.5 rounded-lg border border-white/[0.08] bg-[#131918] px-2.5 text-[11px] font-medium text-zinc-200 outline-none transition hover:border-emerald-400/30 cursor-pointer"
-                    >
-                      <option value="comments_shares">Comentários × Shares</option>
-                      <option value="views_likes">Views × Likes por vídeo</option>
-                      <option value="snapshots">Snapshots diários (BD)</option>
-                    </select>
+                      onChange={(next) => setSecondaryMode(next)}
+                      ariaLabel="Critério do gráfico de evolução"
+                      size="sm"
+                      align="right"
+                      options={[
+                        { value: 'comments_shares', label: 'Comentários × Shares' },
+                        { value: 'views_likes', label: 'Views × Likes por vídeo' },
+                        { value: 'snapshots', label: 'Snapshots diários (BD)' }
+                      ]}
+                    />
                   </div>
 
                   {secondaryMode === 'snapshots' && payload.snapshots.length < 2 ? (
@@ -1592,34 +1594,34 @@ export function TikTokAnalyticsClient() {
                     </span>
                   </div>
 
-                  {/* Abas de ordenação */}
-                  <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.06] bg-[#090D0C] p-1">
-                    {(
-                      [
-                        { id: 'views', label: 'Mais vistos' },
-                        { id: 'likes', label: 'Mais curtidos' },
-                        { id: 'engagement', label: 'Maior engajamento' },
-                        { id: 'recent', label: 'Mais recentes' }
-                      ] as const
-                    ).map((tab) => {
-                      const active = gallerySort === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setGallerySort(tab.id)}
-                          className={cn(
-                            'rounded-lg px-2.5 py-1 text-xs font-medium transition cursor-pointer',
-                            active
-                              ? 'bg-[#7C3AED] text-white shadow-sm'
-                              : 'text-zinc-400 hover:text-zinc-200'
-                          )}
-                        >
-                          {tab.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {/* Abas de ordenação refinadas com ícones e elevação glass */}
+                  <SegmentedPills
+                    value={gallerySort}
+                    onChange={(next) => setGallerySort(next)}
+                    ariaLabel="Ordenar vídeos do TikTok"
+                    options={[
+                      {
+                        value: 'views',
+                        label: 'Mais vistos',
+                        icon: <Eye className="h-3.5 w-3.5" />
+                      },
+                      {
+                        value: 'likes',
+                        label: 'Mais curtidos',
+                        icon: <Heart className="h-3.5 w-3.5" />
+                      },
+                      {
+                        value: 'engagement',
+                        label: 'Maior engajamento',
+                        icon: <TrendingUp className="h-3.5 w-3.5" />
+                      },
+                      {
+                        value: 'recent',
+                        label: 'Mais recentes',
+                        icon: <Clock className="h-3.5 w-3.5" />
+                      }
+                    ]}
+                  />
                 </div>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">

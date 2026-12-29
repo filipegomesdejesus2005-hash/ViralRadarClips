@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatCompactNumber } from '@/lib/format';
+import { DarkSelect } from '@/components/ui/DarkSelect';
 import {
   PlatformSemanticPill,
   ResilientThumbnail,
@@ -714,19 +715,16 @@ export function LivestreamsGrid({
 
           <div className="flex flex-wrap items-center gap-2">
             {liveCategories.length > 1 && (
-              <select
+              <DarkSelect
                 value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
-                aria-label="Filtrar por categoria"
-                className="h-8 rounded-lg border border-white/[0.06] bg-[#0E1312] px-2.5 text-xs font-medium text-zinc-300 outline-none transition hover:border-emerald-400/20 hover:bg-[#141B19] hover:text-white cursor-pointer"
-              >
-                <option value="all">Todas categorias</option>
-                {liveCategories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => setSelectedCategory(next)}
+                ariaLabel="Filtrar por categoria"
+                align="right"
+                options={[
+                  { value: 'all', label: 'Todas categorias' },
+                  ...liveCategories.map((cat) => ({ value: cat, label: cat }))
+                ]}
+              />
             )}
 
             {/* Switcher de 3 Densidades: Cards | Compacto | Lista */}

@@ -2,7 +2,11 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Calendar,
+  Clock,
   Download,
+  Eye,
+  Flame,
   Loader2,
   Pause,
   Play,
@@ -15,6 +19,7 @@ import {
 import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from 'react-icons/si';
 import { cn } from '@/lib/utils';
 import { formatCompactNumber } from '@/lib/format';
+import { DarkSelect, SegmentedPills } from '@/components/ui/DarkSelect';
 import {
   BrandGradientText,
   PLATFORM_ACCENT,
@@ -699,28 +704,41 @@ export function MyClipsPanel({
             })}
           </div>
 
-          <select
+          <DarkSelect
             value={daysFilter}
-            onChange={(e) => setDaysFilter(e.target.value as 'all' | '7' | '30' | '90')}
-            aria-label="Período dos meus clipes"
-            className="h-8 rounded-xl border border-white/[0.06] bg-[#0F1715] px-2.5 font-sans text-xs font-medium text-[#F4F7F6] outline-none transition hover:border-emerald-400/25 cursor-pointer"
-          >
-            <option value="all">Todo o período</option>
-            <option value="7">Últimos 7 dias</option>
-            <option value="30">Últimos 30 dias</option>
-            <option value="90">Últimos 90 dias</option>
-          </select>
+            onChange={(next) => setDaysFilter(next)}
+            ariaLabel="Período dos meus clipes"
+            leadingIcon={<Calendar className="h-3.5 w-3.5" />}
+            options={[
+              { value: 'all', label: 'Todo o período' },
+              { value: '7', label: 'Últimos 7 dias', shortLabel: '7 dias' },
+              { value: '30', label: 'Últimos 30 dias', shortLabel: '30 dias' },
+              { value: '90', label: 'Últimos 90 dias', shortLabel: '90 dias' }
+            ]}
+          />
 
-          <select
+          <SegmentedPills
             value={sortOrder}
-            onChange={(e) => setSortOrder(e.target.value as 'date' | 'views' | 'velocity')}
-            aria-label="Ordenar meus clipes"
-            className="h-8 rounded-xl border border-white/[0.06] bg-[#0F1715] px-2.5 font-sans text-xs font-medium text-[#F4F7F6] outline-none transition hover:border-emerald-400/25 cursor-pointer"
-          >
-            <option value="date">Mais recentes primeiro</option>
-            <option value="views">Mais vistos</option>
-            <option value="velocity">Mais virais (views/h)</option>
-          </select>
+            onChange={(next) => setSortOrder(next)}
+            ariaLabel="Ordenar meus clipes"
+            options={[
+              {
+                value: 'date',
+                label: 'Mais recentes',
+                icon: <Clock className="h-3.5 w-3.5" />
+              },
+              {
+                value: 'views',
+                label: 'Mais vistos',
+                icon: <Eye className="h-3.5 w-3.5" />
+              },
+              {
+                value: 'velocity',
+                label: 'Mais virais',
+                icon: <Flame className="h-3.5 w-3.5" />
+              }
+            ]}
+          />
 
           {/* Buscar meus clipes dentro de um canal específico (mesmo se não seguir) */}
           <form

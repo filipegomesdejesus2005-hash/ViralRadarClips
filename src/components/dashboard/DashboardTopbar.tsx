@@ -1,8 +1,21 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { Menu, Pause, RefreshCw, Search, X, Zap } from 'lucide-react';
+import {
+  ArrowDownAZ,
+  Calendar,
+  Clock,
+  Eye,
+  Flame,
+  Menu,
+  Pause,
+  RefreshCw,
+  Search,
+  X,
+  Zap
+} from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { DarkSelect } from '@/components/ui/DarkSelect';
 import type { PlatformFilter, SortMode } from '@/types/radar';
 
 interface DashboardTopbarProps {
@@ -24,9 +37,6 @@ interface DashboardTopbarProps {
   lastUpdated: string;
   onSubmitSearch: (e: React.FormEvent) => void;
 }
-
-const CONTROL_SELECT =
-  'h-8 rounded-xl border border-white/[0.06] bg-[#0B1110]/85 px-2.5 font-sans text-xs font-medium text-[#94A39F] outline-none transition hover:border-emerald-400/20 hover:bg-[#0E1614] hover:text-[#F4F7F6] focus-visible:border-violet-400/40 cursor-pointer';
 
 const PLATFORM_TABS: Array<{ id: PlatformFilter; label: string }> = [
   { id: 'all', label: 'Todas' },
@@ -202,28 +212,48 @@ export function DashboardTopbar({
             })}
           </div>
 
-          <select
+          <DarkSelect
             value={days}
-            onChange={(e) => onChangeDays(e.target.value)}
-            aria-label="Período"
-            className={CONTROL_SELECT}
-          >
-            <option value="1">24h</option>
-            <option value="7">7 dias</option>
-            <option value="30">30 dias</option>
-          </select>
+            onChange={(next) => onChangeDays(next)}
+            ariaLabel="Período"
+            leadingIcon={<Calendar className="h-3.5 w-3.5" />}
+            align="right"
+            options={[
+              { value: '1', label: 'Últimas 24h', shortLabel: '24h' },
+              { value: '7', label: 'Últimos 7 dias', shortLabel: '7 dias' },
+              { value: '30', label: 'Últimos 30 dias', shortLabel: '30 dias' }
+            ]}
+          />
 
-          <select
+          <DarkSelect
             value={sortBy}
-            onChange={(e) => onChangeSortBy(e.target.value as SortMode)}
-            aria-label="Ordenação"
-            className={CONTROL_SELECT}
-          >
-            <option value="velocity">Mais virais</option>
-            <option value="views">Mais assistidos</option>
-            <option value="date">Recentes</option>
-            <option value="az">A–Z</option>
-          </select>
+            onChange={(next) => onChangeSortBy(next)}
+            ariaLabel="Ordenação"
+            align="right"
+            options={[
+              {
+                value: 'velocity',
+                label: 'Mais virais',
+                icon: <Flame className="h-3.5 w-3.5" />
+              },
+              {
+                value: 'views',
+                label: 'Mais vistos',
+                icon: <Eye className="h-3.5 w-3.5" />
+              },
+              {
+                value: 'date',
+                label: 'Mais recentes',
+                icon: <Clock className="h-3.5 w-3.5" />
+              },
+              {
+                value: 'az',
+                label: 'Ordem A–Z',
+                shortLabel: 'A–Z',
+                icon: <ArrowDownAZ className="h-3.5 w-3.5" />
+              }
+            ]}
+          />
 
           {/* Pill AUTO 30s com pause/play real */}
           <button

@@ -34,6 +34,7 @@ import {
 } from 'recharts';
 import { cn } from '@/lib/utils';
 import { formatCompactNumber } from '@/lib/format';
+import { DarkSelect } from '@/components/ui/DarkSelect';
 import {
   PlatformSemanticPill,
   ResilientThumbnail,
@@ -922,19 +923,17 @@ export function DashboardOverviewBento({
               </div>
             </div>
 
-            <select
+            <DarkSelect
               value={secondaryComparisonMode}
-              onChange={(e) =>
-                setSecondaryComparisonMode(
-                  e.target.value as 'categories' | 'velocity_timeline'
-                )
-              }
-              aria-label="Critério do comparativo Twitch vs Kick"
-              className="h-7.5 rounded-lg border border-white/[0.06] bg-[#0F1715] px-2.5 font-sans text-[11px] font-medium text-[#94A39F] outline-none transition hover:border-emerald-400/25 hover:text-[#F4F7F6] cursor-pointer"
-            >
-              <option value="categories">Audiência por categoria</option>
-              <option value="velocity_timeline">Volume de clipes</option>
-            </select>
+              onChange={(next) => setSecondaryComparisonMode(next)}
+              ariaLabel="Critério do comparativo Twitch vs Kick"
+              size="sm"
+              align="right"
+              options={[
+                { value: 'categories', label: 'Audiência por categoria' },
+                { value: 'velocity_timeline', label: 'Volume de clipes' }
+              ]}
+            />
           </div>
 
           <div className="mt-4 h-[205px] w-full">
