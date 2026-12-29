@@ -36,18 +36,25 @@ const TIKTOK_MAX_DURATION_SEC = 600; // 10 min
 
 function buildRequestedTikTokScopes(extraScopes?: string[]): string[] {
   const scopeSet = new Set<string>(TIKTOK_SCOPES);
-  if (process.env.TIKTOK_ENABLE_DISPLAY_SCOPES?.trim().toLowerCase() === 'true') {
+  const basicOnlyRequested =
+    Array.isArray(extraScopes) && extraScopes.includes('__basic_only__');
+  const displayDisabled =
+    process.env.TIKTOK_ENABLE_DISPLAY_SCOPES?.trim().toLowerCase() === 'false';
+
+  if (!basicOnlyRequested && !displayDisabled) {
     for (const s of TIKTOK_ANALYTICS_SCOPES) scopeSet.add(s);
   }
   const envExtra = process.env.TIKTOK_EXTRA_SCOPES?.trim();
-  if (envExtra) {
+  if (envExtra && !basicOnlyRequested) {
     for (const s of envExtra.split(/[,\s]+/).filter(Boolean)) {
       scopeSet.add(s);
     }
   }
   if (Array.isArray(extraScopes)) {
     for (const s of extraScopes) {
-      if (s && typeof s === 'string') scopeSet.add(s.trim());
+      if (s && typeof s === 'string' && s !== '__basic_only__') {
+        scopeSet.add(s.trim());
+      }
     }
   }
   return Array.from(scopeSet);

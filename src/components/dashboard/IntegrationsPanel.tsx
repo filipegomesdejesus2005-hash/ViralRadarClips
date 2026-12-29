@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   ExternalLink,
   Link2,
@@ -38,13 +40,15 @@ const PROVIDER_META: Record<
 > = {
   tiktok: {
     icon: <SiTiktok className="h-5 w-5" />,
-    accentBorder: 'hover:border-cyan-400/40',
-    accentBg: 'bg-cyan-500/15 text-cyan-300',
-    accentText: 'text-cyan-300',
+    accentBorder: 'hover:border-emerald-400/40',
+    accentBg: 'bg-emerald-500/15 text-emerald-300',
+    accentText: 'text-emerald-300',
     buttonClass:
       'bg-gradient-to-r from-[#ff0050] to-[#00f2ea] text-zinc-950 font-semibold hover:opacity-90',
-    description: 'Publique clipes 9:16 direto no seu perfil via Content Posting API v2 (Login Kit for Web OAuth 2.0).',
-    requirements: 'Escopos: user.info.basic, video.publish • Vídeos de 3s a 10min.'
+    description:
+      'Publique clipes 9:16 direto no seu perfil (Content Posting API v2) e acompanhe métricas reais em tempo real no Analytics TikTok (Display API v2).',
+    requirements:
+      'Escopos ativos: user.info.basic, video.publish, user.info.stats, video.list • Vídeos de 3s a 10min.'
   },
   youtube: {
     icon: <SiYoutube className="h-5 w-5" />,
@@ -249,26 +253,64 @@ export function IntegrationsPanel({
 
                 {/* Connected Account Box */}
                 {account && (
-                  <div className="mt-4 flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.03] p-3">
-                    {account.avatarUrl ? (
-                      <img
-                        src={account.avatarUrl}
-                        alt={account.displayName}
-                        className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-white/10"
-                      />
-                    ) : (
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-bold text-zinc-200">
-                        {account.displayName.slice(0, 2).toUpperCase()}
+                  <div className="mt-4 space-y-2.5">
+                    <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.03] p-3">
+                      {account.avatarUrl ? (
+                        <img
+                          src={account.avatarUrl}
+                          alt={account.displayName}
+                          className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-white/10"
+                        />
+                      ) : (
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-bold text-zinc-200">
+                          {account.displayName.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-zinc-100">
+                          {account.displayName}
+                        </p>
+                        <p className="truncate font-mono text-[11px] text-zinc-400">
+                          {account.handle}
+                        </p>
                       </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-zinc-100">
-                        {account.displayName}
-                      </p>
-                      <p className="truncate font-mono text-[11px] text-zinc-400">
-                        {account.handle}
-                      </p>
                     </div>
+
+                    {item.provider === 'tiktok' && (
+                      (() => {
+                        const scopes = account.scopes || [];
+                        const hasAnalyticsScopes =
+                          scopes.includes('video.list') && scopes.includes('user.info.stats');
+                        return hasAnalyticsScopes ? (
+                          <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.07] px-3 py-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-300">
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                              Analytics Display v2 ativo
+                            </span>
+                            <Link
+                              href="/analytics"
+                              className="inline-flex items-center gap-1 font-semibold text-white hover:text-emerald-200"
+                            >
+                              <BarChart3 className="h-3 w-3 text-emerald-300" />
+                              Abrir Analytics →
+                            </Link>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/[0.08] px-3 py-2 text-[11px]">
+                            <span className="text-amber-200">
+                              Token antigo sem leitura de vídeos — reconecte 1x para liberar o Analytics:
+                            </span>
+                            <a
+                              href="/api/integrations/tiktok/connect?scopes=analytics&returnTo=/analytics"
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 font-semibold text-zinc-950 hover:bg-emerald-400"
+                            >
+                              <BarChart3 className="h-3 w-3" />
+                              Ativar Analytics
+                            </a>
+                          </div>
+                        );
+                      })()
+                    )}
                   </div>
                 )}
 
@@ -301,7 +343,7 @@ export function IntegrationsPanel({
                       href={
                         item.provider === 'instagram'
                           ? '/api/auth/instagram'
-                          : `/api/integrations/${item.provider}/connect`
+                          : `/api/integrations/${item.provider}/connect?scopes=analytics&returnTo=/integracoes`
                       }
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/[0.07]"
                     >
@@ -328,7 +370,7 @@ export function IntegrationsPanel({
                       item.configured
                         ? item.provider === 'instagram'
                           ? '/api/auth/instagram'
-                          : `/api/integrations/${item.provider}/connect`
+                          : `/api/integrations/${item.provider}/connect?scopes=analytics&returnTo=/integracoes`
                         : undefined
                     }
                     aria-disabled={!item.configured}

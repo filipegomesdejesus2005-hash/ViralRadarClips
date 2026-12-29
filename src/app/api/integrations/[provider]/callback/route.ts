@@ -8,6 +8,7 @@ import {
   restoreBrowserSessionCookieIfWebUser
 } from '@/lib/integrations/session';
 import { getSocialIntegrationsStore } from '@/lib/integrations/store';
+import { clearTikTokAnalyticsCache } from '@/lib/integrations/tiktokAnalytics';
 import { isSocialProvider, type SocialProvider } from '@/lib/integrations/types';
 
 export const runtime = 'nodejs';
@@ -42,7 +43,7 @@ function resolveSafeReturnPath(rawReturnTo?: string | null): string {
   if (rawReturnTo && rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//')) {
     return rawReturnTo;
   }
-  return '/dashboard?tab=integrations';
+  return '/integracoes';
 }
 
 export async function handleSocialOAuthCallback(
@@ -74,6 +75,22 @@ export async function handleSocialOAuthCallback(
   const oauthError = searchParams.get('error') || searchParams.get('err_code');
   if (oauthError) {
     const desc = searchParams.get('error_description') || searchParams.get('err_msg');
+    const lowerErr = `${oauthError} ${desc || ''}`.toLowerCase();
+    // Se a conexão veio de /integracoes (para publicação) e o app no TikTok ainda não tiver Display API ativa, faz fallback automático para scopes básicos sem quebrar login/postagem
+    if (
+      provider === 'tiktok' &&
+      !returnPath.startsWith('/analytics') &&
+      (lowerErr.includes('invalid_scope') || lowerErr.includes('scope_not_authorized')) &&
+      !returnPath.includes('basic_fallback=1')
+    ) {
+      const fbSep = returnPath.includes('?') ? '&' : '?';
+      const fallbackReturn = `${returnPath}${fbSep}basic_fallback=1`;
+      const res = NextResponse.redirect(
+        `${baseUrl}/api/integrations/tiktok/connect?scopes=basic&returnTo=${encodeURIComponent(fallbackReturn)}`
+      );
+      clearOAuthStateCookie(res, 'tiktok', req);
+      return res;
+    }
     const friendly = formatFriendlyOAuthError(provider, oauthError, desc);
     return redirectWithError(`Não foi possível conectar ${provider === 'tiktok' ? 'TikTok' : provider}: ${friendly}`);
   }
@@ -121,6 +138,10 @@ export async function handleSocialOAuthCallback(
       scopes: tokenBundle.scopes,
       meta: { ...(tokenBundle.meta || {}), ...(profile.meta || {}) }
     });
+
+    if (provider === 'tiktok') {
+      clearTikTokAnalyticsCache(targetUserId);
+    }
 
     const sep = returnPath.includes('?') ? '&' : '?';
     const res = NextResponse.redirect(

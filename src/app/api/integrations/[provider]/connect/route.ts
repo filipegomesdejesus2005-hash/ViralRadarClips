@@ -15,12 +15,12 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function sanitizeReturnTo(raw: string | null): string {
-  if (!raw) return '/dashboard?tab=integrations';
+  if (!raw) return '/integracoes';
   const trimmed = raw.trim();
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
     return trimmed;
   }
-  return '/dashboard?tab=integrations';
+  return '/integracoes';
 }
 
 export async function GET(
@@ -40,8 +40,10 @@ export async function GET(
   const returnTo = sanitizeReturnTo(req.nextUrl.searchParams.get('returnTo'));
   const scopePreset = req.nextUrl.searchParams.get('scopes');
   const extraScopes =
-    provider === 'tiktok' && scopePreset === 'analytics'
-      ? [...TIKTOK_ANALYTICS_SCOPES]
+    provider === 'tiktok'
+      ? scopePreset === 'basic'
+        ? ['__basic_only__']
+        : [...TIKTOK_ANALYTICS_SCOPES]
       : undefined;
 
   const adapter = getProviderAdapter(provider);

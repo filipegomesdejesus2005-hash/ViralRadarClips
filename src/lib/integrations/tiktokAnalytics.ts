@@ -160,6 +160,18 @@ interface RawTikTokVideoItem {
 
 const rawAnalyticsCache = new Map<string, RawCachedTikTokFetch>();
 
+export function clearTikTokAnalyticsCache(userId?: string): void {
+  if (!userId) {
+    rawAnalyticsCache.clear();
+    return;
+  }
+  for (const key of Array.from(rawAnalyticsCache.keys())) {
+    if (key.startsWith(`${userId}::`)) {
+      rawAnalyticsCache.delete(key);
+    }
+  }
+}
+
 export function parseAnalyticsPeriod(raw: string | null | undefined): TikTokAnalyticsPeriod {
   if (raw === '7d' || raw === '30d' || raw === '90d' || raw === 'all') {
     return raw;
@@ -945,9 +957,13 @@ export async function getTikTokAnalyticsForUser(params: {
     };
   }
 
-  const cacheKey = `${userId}::${storedAccount.providerAccountId}`;
+  const scopesFingerprint = (storedAccount.scopes || []).slice().sort().join(',');
+  const cacheKey = `${userId}::${storedAccount.providerAccountId}::${scopesFingerprint}`;
   const nowMs = Date.now();
-  const cachedEntry = !forceRefresh ? rawAnalyticsCache.get(cacheKey) : undefined;
+  const cachedEntry =
+    !forceRefresh && !rawAnalyticsCache.get(cacheKey)?.missingScopes.length
+      ? rawAnalyticsCache.get(cacheKey)
+      : undefined;
 
   let rawResult: RawCachedTikTokFetch;
   let wasCached = false;

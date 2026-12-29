@@ -312,14 +312,17 @@ export function TikTokAnalyticsClient() {
   );
 
   useEffect(() => {
+    let forceInitialRefresh = false;
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const connected = params.get('connected');
       const integrationError = params.get('integration_error');
       if (connected === 'tiktok') {
+        forceInitialRefresh = true;
+        setDemoMode(false);
         setBannerMessage({
           kind: 'success',
-          text: 'Conta TikTok conectada com sucesso! Sincronizando métricas reais...'
+          text: 'Conta TikTok conectada em produção! Sincronizando métricas reais da Display API v2...'
         });
       } else if (integrationError) {
         setBannerMessage({
@@ -338,7 +341,10 @@ export function TikTokAnalyticsClient() {
         );
       }
     }
-    void loadAnalytics();
+    void loadAnalytics({
+      forceRefresh: forceInitialRefresh,
+      ...(forceInitialRefresh ? { nextDemo: false } : {})
+    });
   }, [loadAnalytics]);
 
   const sortedGalleryVideos = useMemo(() => {
@@ -378,11 +384,11 @@ export function TikTokAnalyticsClient() {
 
   const navLinks = [
     { href: '/dashboard', label: 'Visão Geral', icon: <LayoutGrid className="h-4 w-4" />, active: false },
-    { href: '/dashboard?tab=live', label: 'Ao Vivo', icon: <Radio className="h-4 w-4" />, active: false },
-    { href: '/dashboard?tab=clips', label: 'Clipes', icon: <Flame className="h-4 w-4" />, active: false },
-    { href: '/dashboard?tab=my-clips', label: 'Meus Clipes', icon: <Scissors className="h-4 w-4" />, active: false },
-    { href: '/analytics', label: 'Analytics TikTok', icon: <BarChart3 className="h-4 w-4" />, active: true },
-    { href: '/dashboard?tab=integrations', label: 'Integrações', icon: <Link2 className="h-4 w-4" />, active: false }
+    { href: '/ao-vivo', label: 'Ao Vivo', icon: <Radio className="h-4 w-4" />, active: false },
+    { href: '/clipes', label: 'Clipes', icon: <Flame className="h-4 w-4" />, active: false },
+    { href: '/meus-clipes', label: 'Meus Clipes', icon: <Scissors className="h-4 w-4" />, active: false },
+    { href: '/integracoes', label: 'Integrações', icon: <Link2 className="h-4 w-4" />, active: false },
+    { href: '/analytics', label: 'Analytics TikTok', icon: <BarChart3 className="h-4 w-4" />, active: true }
   ];
 
   const sidebarNav = (
@@ -612,28 +618,24 @@ export function TikTokAnalyticsClient() {
                 </button>
               )}
 
-              {/* Toggle explícito de Modo Demo */}
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !demoMode;
-                  setDemoMode(next);
-                  void loadAnalytics({ nextDemo: next });
-                }}
-                className={cn(
-                  'inline-flex h-8.5 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition cursor-pointer',
-                  demoMode
-                    ? 'border-purple-400/40 bg-purple-500/20 text-purple-200'
-                    : 'border-white/[0.06] bg-[#0E1312] text-zinc-400 hover:border-white/[0.14] hover:text-zinc-200'
-                )}
-              >
-                <Sparkles className="h-3.5 w-3.5 text-purple-400" />
-                <span>{demoMode ? 'Sair do modo demo' : 'Modo demo'}</span>
-              </button>
+              {/* Em produção, só exibe botão de sair se o usuário tiver aberto a prévia ilustrativa antes de conectar */}
+              {demoMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDemoMode(false);
+                    void loadAnalytics({ nextDemo: false });
+                  }}
+                  className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-purple-400/40 bg-purple-500/20 px-3 text-xs font-medium text-purple-200 transition hover:bg-purple-500/30 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-purple-300" />
+                  <span>Sair da prévia</span>
+                </button>
+              )}
 
               {/* Botão secundário para Estúdio / Novo Corte */}
               <Link
-                href="/dashboard"
+                href="/clipes"
                 className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/12 px-3 text-xs font-medium text-emerald-200 transition hover:border-emerald-400/45 hover:bg-emerald-500/20 hover:text-white"
               >
                 <Scissors className="h-3.5 w-3.5" />
@@ -817,7 +819,7 @@ export function TikTokAnalyticsClient() {
                   </button>
                 )}
                 <Link
-                  href="/dashboard"
+                  href="/clipes"
                   className="rounded-xl border border-white/10 bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-200 hover:text-white"
                 >
                   Ir para o Estúdio 9:16

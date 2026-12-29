@@ -2141,6 +2141,13 @@ test('TikTok Analytics Bento page integrates Display API v2, Postgres daily snap
     sidebarSrc.includes('href="/analytics"') && proxySrc.includes("'/analytics'"),
     'DashboardSidebar must link to /analytics and proxy.ts must protect /analytics'
   );
+  assert.ok(
+    !tiktokProviderSrc.includes("=== 'true'") &&
+      analyticsServiceSrc.includes('clearTikTokAnalyticsCache') &&
+      analyticsClientSrc.includes("href: '/ao-vivo'") &&
+      analyticsClientSrc.includes("href: '/integracoes'"),
+    'Production TikTok Analytics must enable Display scopes by default, invalidate cache on reconnect, and link separated routes'
+  );
 });
 
 test('Obsidian-Emerald Live Monitoring supports Multistream filter, 30s Auto-Sync, 3 persisted densities, collapsed Offline & 9:16 Slide-Over Drawer', () => {
