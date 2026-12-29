@@ -214,8 +214,27 @@ function decodeValidatedOverlayPng(dataUrl?: string | null): Buffer | null {
   return buf;
 }
 
+function buildCinemaFitZoneFilter(
+  rect: VerticalCropRect,
+  targetW: number,
+  targetH: number,
+  tag: string,
+  extraPostFilter = ''
+): string {
+  const blurW = 64;
+  const blurH = Math.max(36, Math.round(targetH / 16) * 2);
+  const post = extraPostFilter ? `,${extraPostFilter}` : '';
+  return (
+    `[0:v]crop=iw*${rect.w}:ih*${rect.h}:iw*${rect.x}:ih*${rect.y},setsar=1,split=2[${tag}_bg0][${tag}_fg0];` +
+    `[${tag}_bg0]scale=${blurW}:${blurH}:force_original_aspect_ratio=increase,crop=${blurW}:${blurH},boxblur=4:2,scale=${targetW}:${targetH}:flags=bicubic,drawbox=x=0:y=0:w=${targetW}:h=${targetH}:color=black@0.46:t=fill,setsar=1[${tag}_bg];` +
+    `[${tag}_fg0]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1[${tag}_fg];` +
+    `[${tag}_bg][${tag}_fg]overlay=(W-w)/2:(H-h)/2:format=auto,setsar=1${post}[${tag}]`
+  );
+}
+
 /**
  * Renderiza o corte vertical 9:16 personalizado (Split Webcam + Gameplay ou Tela Cheia),
+ * com Cinema-Fit 1:1 sem distorção (suportando desde close-up até 100% da largura 16:9 com fundo blur suave),
  * sobreposição pixel-perfect de textos + logo/marca d'água (PNG 720x1280 RGBA) e ajuste de volume do áudio original via ffmpeg-static.
  * Elimina a necessidade de gravar o canvas em tempo real no navegador (evitando travamentos do MediaRecorder).
  */
@@ -245,9 +264,9 @@ export async function applyCustomVerticalCropToFile(
 
   const baseFilter =
     cropConfig.layoutMode === 'full'
-      ? `[0:v]crop=iw*${game.w}:ih*${game.h}:iw*${game.x}:ih*${game.y},scale=720:1280,setsar=1[base]`
-      : `[0:v]crop=iw*${cam.w}:ih*${cam.h}:iw*${cam.x}:ih*${cam.y},scale=720:448,drawbox=x=0:y=444:w=720:h=4:color=#9146ff:t=fill[cam];` +
-        `[0:v]crop=iw*${game.w}:ih*${game.h}:iw*${game.x}:ih*${game.y},scale=720:832[game];` +
+      ? buildCinemaFitZoneFilter(game, 720, 1280, 'base')
+      : `${buildCinemaFitZoneFilter(cam, 720, 448, 'cam', 'drawbox=x=0:y=444:w=720:h=4:color=#9146ff:t=fill')};` +
+        `${buildCinemaFitZoneFilter(game, 720, 832, 'game')};` +
         `[cam][game]vstack=inputs=2,setsar=1[base]`;
 
   const filterComplex = overlayPath

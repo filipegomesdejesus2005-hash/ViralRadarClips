@@ -2408,3 +2408,106 @@ test('9:16 Studio & Publish modals support pinned/recent phrases and automatic #
     'SocialPublishModal must auto-prefix # on space/comma and persist pinned/recent phrases & hashtags'
   );
 });
+
+test('9:16 Studio supports wide/100% 16:9 framing without distortion in both Canvas and FFmpeg Cinema-Fit', async (t) => {
+  const rootDir = path.join(__dirname, '..');
+  const editorSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'VerticalEditorModal.tsx'),
+    'utf8'
+  );
+  const pipelineSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'lib', 'integrations', 'mediaPipeline.ts'),
+    'utf8'
+  );
+
+  assert.ok(
+    editorSrc.includes('applyGameFramingPreset') &&
+      editorSrc.includes('handleLayerWidthPct') &&
+      editorSrc.includes('Tela Toda 100%') &&
+      editorSrc.includes('drawCropIntoZone'),
+    'VerticalEditorModal must allow widening crop up to 100% width with Cinema-Fit preview'
+  );
+  assert.ok(
+    pipelineSrc.includes('buildCinemaFitZoneFilter') &&
+      pipelineSrc.includes('force_original_aspect_ratio=decrease'),
+    'mediaPipeline must preserve 1:1 pixel aspect ratio over blurred cinema backdrop'
+  );
+
+  // Verify actual FFmpeg filter_complex execution on a real 16:9 synthetic clip (640x360 -> 720x1280)
+  const ffmpegStatic = require('ffmpeg-static');
+  const { execFileSync } = require('node:child_process');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-cinema-fit-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  const srcMp4 = path.join(tmpDir, 'src16x9.mp4');
+  const outSplitMp4 = path.join(tmpDir, 'out_split_wide.mp4');
+  const outFullMp4 = path.join(tmpDir, 'out_full_100pct.mp4');
+
+  execFileSync(ffmpegStatic, [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc=size=640x360:rate=15:duration=0.4',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-pix_fmt',
+    'yuv420p',
+    srcMp4
+  ]);
+
+  const splitFilter =
+    `[0:v]crop=iw*0.26:ih*0.28:iw*0.02:ih*0.04,setsar=1,split=2[cam_bg0][cam_fg0];` +
+    `[cam_bg0]scale=64:36:force_original_aspect_ratio=increase,crop=64:36,boxblur=4:2,scale=720:448:flags=bicubic,drawbox=x=0:y=0:w=720:h=448:color=black@0.46:t=fill,setsar=1[cam_bg];` +
+    `[cam_fg0]scale=720:448:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1[cam_fg];` +
+    `[cam_bg][cam_fg]overlay=(W-w)/2:(H-h)/2:format=auto,setsar=1,drawbox=x=0:y=444:w=720:h=4:color=#9146ff:t=fill[cam];` +
+    `[0:v]crop=iw*0.86:ih*1:iw*0.07:ih*0,setsar=1,split=2[game_bg0][game_fg0];` +
+    `[game_bg0]scale=64:52:force_original_aspect_ratio=increase,crop=64:52,boxblur=4:2,scale=720:832:flags=bicubic,drawbox=x=0:y=0:w=720:h=832:color=black@0.46:t=fill,setsar=1[game_bg];` +
+    `[game_fg0]scale=720:832:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1[game_fg];` +
+    `[game_bg][game_fg]overlay=(W-w)/2:(H-h)/2:format=auto,setsar=1[game];` +
+    `[cam][game]vstack=inputs=2,setsar=1[v]`;
+
+  execFileSync(ffmpegStatic, [
+    '-y',
+    '-i',
+    srcMp4,
+    '-filter_complex',
+    splitFilter,
+    '-map',
+    '[v]',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-pix_fmt',
+    'yuv420p',
+    outSplitMp4
+  ]);
+  assert.ok(fs.existsSync(outSplitMp4) && fs.statSync(outSplitMp4).size > 1000);
+
+  const fullFilter =
+    `[0:v]crop=iw*1:ih*1:iw*0:ih*0,setsar=1,split=2[base_bg0][base_fg0];` +
+    `[base_bg0]scale=64:80:force_original_aspect_ratio=increase,crop=64:80,boxblur=4:2,scale=720:1280:flags=bicubic,drawbox=x=0:y=0:w=720:h=1280:color=black@0.46:t=fill,setsar=1[base_bg];` +
+    `[base_fg0]scale=720:1280:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1[base_fg];` +
+    `[base_bg][base_fg]overlay=(W-w)/2:(H-h)/2:format=auto,setsar=1[v]`;
+
+  execFileSync(ffmpegStatic, [
+    '-y',
+    '-i',
+    srcMp4,
+    '-filter_complex',
+    fullFilter,
+    '-map',
+    '[v]',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-pix_fmt',
+    'yuv420p',
+    outFullMp4
+  ]);
+  assert.ok(fs.existsSync(outFullMp4) && fs.statSync(outFullMp4).size > 1000);
+});

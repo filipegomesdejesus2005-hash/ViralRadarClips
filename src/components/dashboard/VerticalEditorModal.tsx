@@ -165,6 +165,26 @@ function fitProportionalCropRect(params: {
   };
 }
 
+function buildWideCropRect(params: {
+  centerX?: number;
+  centerY?: number;
+  width: number;
+  height: number;
+}): CropRect {
+  const w = Math.max(0.14, Math.min(1, params.width));
+  const h = Math.max(0.14, Math.min(1, params.height));
+  const cx = params.centerX ?? 0.5;
+  const cy = params.centerY ?? 0.5;
+  const x = Math.max(0, Math.min(1 - w, cx - w / 2));
+  const y = Math.max(0, Math.min(1 - h, cy - h / 2));
+  return {
+    x: Math.round(x * 10000) / 10000,
+    y: Math.round(y * 10000) / 10000,
+    w: Math.round(w * 10000) / 10000,
+    h: Math.round(h * 10000) / 10000
+  };
+}
+
 function buildDefaultCamRect(videoAspect = 16 / 9): CropRect {
   const k = getProportionalNormRatio('cam', 'split', videoAspect);
   const h = 0.28;
@@ -179,11 +199,13 @@ function buildDefaultCamRect(videoAspect = 16 / 9): CropRect {
 
 function buildDefaultGameRect(mode: 'split' | 'full', videoAspect = 16 / 9, centerX = 0.5): CropRect {
   const k = getProportionalNormRatio('game', mode, videoAspect);
-  return fitProportionalCropRect({
+  // Abre com campo de visão confortável (72% da tela horizontal) em vez de zoom fechado de 31%/48%
+  const comfortableWidth = Math.min(1, Math.max(k, 0.72));
+  return buildWideCropRect({
     centerX,
     centerY: 0.5,
-    targetHeight: 1.0,
-    normRatio: k
+    width: comfortableWidth,
+    height: 1.0
   });
 }
 
@@ -260,6 +282,8 @@ export function VerticalEditorModal({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const blurMidCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const blurLowCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const trimTrackRef = useRef<HTMLDivElement | null>(null);
   const animFrameRef = useRef<number | null>(null);
@@ -479,45 +503,97 @@ export function VerticalEditorModal({
     const gRect = gameRectRef.current;
     const cRect = camRectRef.current;
 
+    const drawCropIntoZone = (
+      rect: CropRect,
+      destX: number,
+      destY: number,
+      destW: number,
+      destH: number
+    ) => {
+      const sx = Math.max(0, Math.min(vw - 2, rect.x * vw));
+      const sy = Math.max(0, Math.min(vh - 2, rect.y * vh));
+      const sw = Math.max(2, Math.min(vw - sx, rect.w * vw));
+      const sh = Math.max(2, Math.min(vh - sy, rect.h * vh));
+
+      const srcAspect = sw / sh;
+      const destAspect = destW / destH;
+
+      // Se a proporção do recorte já coincide com a zona 9:16, desenha preenchido direto
+      if (Math.abs(srcAspect - destAspect) / destAspect <= 0.025) {
+        ctx.drawImage(video, sx, sy, sw, sh, destX, destY, destW, destH);
+        return;
+      }
+
+      // Cinema-Fit 1:1 (sem esticar/achatar): fundo desfocado suave + vídeo nítido centralizado
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(destX, destY, destW, destH);
+      ctx.clip();
+
+      const coverScale = Math.max(destW / sw, destH / sh);
+      const bgCropW = Math.max(2, Math.min(sw, destW / coverScale));
+      const bgCropH = Math.max(2, Math.min(sh, destH / coverScale));
+      const bgCropX = sx + (sw - bgCropW) / 2;
+      const bgCropY = sy + (sh - bgCropH) / 2;
+
+      if (typeof document !== 'undefined') {
+        if (!blurMidCanvasRef.current) {
+          blurMidCanvasRef.current = document.createElement('canvas');
+        }
+        if (!blurLowCanvasRef.current) {
+          blurLowCanvasRef.current = document.createElement('canvas');
+        }
+        const midC = blurMidCanvasRef.current;
+        const lowC = blurLowCanvasRef.current;
+        const midW = 96;
+        const midH = Math.max(48, Math.round(midW / destAspect));
+        const lowW = 30;
+        const lowH = Math.max(16, Math.round(lowW / destAspect));
+        if (midC.width !== midW || midC.height !== midH) {
+          midC.width = midW;
+          midC.height = midH;
+        }
+        if (lowC.width !== lowW || lowC.height !== lowH) {
+          lowC.width = lowW;
+          lowC.height = lowH;
+        }
+        const midCtx = midC.getContext('2d');
+        const lowCtx = lowC.getContext('2d');
+        if (midCtx && lowCtx) {
+          midCtx.imageSmoothingEnabled = true;
+          lowCtx.imageSmoothingEnabled = true;
+          midCtx.drawImage(video, bgCropX, bgCropY, bgCropW, bgCropH, 0, 0, midW, midH);
+          lowCtx.drawImage(midC, 0, 0, midW, midH, 0, 0, lowW, lowH);
+          ctx.imageSmoothingEnabled = true;
+          ctx.drawImage(lowC, 0, 0, lowW, lowH, destX, destY, destW, destH);
+        } else {
+          ctx.drawImage(video, bgCropX, bgCropY, bgCropW, bgCropH, destX, destY, destW, destH);
+        }
+      }
+
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.46)';
+      ctx.fillRect(destX, destY, destW, destH);
+
+      const containScale = Math.min(destW / sw, destH / sh);
+      const fgW = Math.max(2, Math.round(sw * containScale));
+      const fgH = Math.max(2, Math.round(sh * containScale));
+      const fgX = destX + Math.round((destW - fgW) / 2);
+      const fgY = destY + Math.round((destH - fgH) / 2);
+
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+      ctx.fillRect(fgX - 1, fgY - 1, fgW + 2, fgH + 2);
+      ctx.drawImage(video, sx, sy, sw, sh, fgX, fgY, fgW, fgH);
+      ctx.restore();
+    };
+
     if (layoutModeRef.current === 'full') {
-      ctx.drawImage(
-        video,
-        gRect.x * vw,
-        gRect.y * vh,
-        gRect.w * vw,
-        gRect.h * vh,
-        0,
-        0,
-        cw,
-        ch
-      );
+      drawCropIntoZone(gRect, 0, 0, cw, ch);
     } else {
       const camAreaH = Math.round(ch * 0.35);
       const gameAreaH = ch - camAreaH;
 
-      ctx.drawImage(
-        video,
-        gRect.x * vw,
-        gRect.y * vh,
-        gRect.w * vw,
-        gRect.h * vh,
-        0,
-        camAreaH,
-        cw,
-        gameAreaH
-      );
-
-      ctx.drawImage(
-        video,
-        cRect.x * vw,
-        cRect.y * vh,
-        cRect.w * vw,
-        cRect.h * vh,
-        0,
-        0,
-        cw,
-        camAreaH
-      );
+      drawCropIntoZone(gRect, 0, camAreaH, cw, gameAreaH);
+      drawCropIntoZone(cRect, 0, 0, cw, camAreaH);
 
       ctx.fillStyle = '#9146ff';
       ctx.fillRect(0, camAreaH - 2, cw, 4);
@@ -1028,8 +1104,8 @@ export function VerticalEditorModal({
     const startY = e.clientY;
     const startRect = target === 'cam' ? { ...camRectRef.current } : { ...gameRectRef.current };
     const k = getProportionalNormRatio(target, layoutModeRef.current, videoAspectRef.current);
-    const minH = target === 'cam' ? 0.15 : 0.28;
-    const maxH = Math.min(1, 1 / k);
+    const minW = target === 'cam' ? 0.14 : 0.18;
+    const minH = target === 'cam' ? 0.14 : 0.2;
 
     const onPointerMove = (moveEvt: PointerEvent) => {
       const bounds = stage.getBoundingClientRect();
@@ -1053,24 +1129,29 @@ export function VerticalEditorModal({
           h: startRect.h
         };
       } else {
-        // Redimensionamento 100% proporcional à tela do celular (w = h * k)
-        let desiredH = startRect.h;
+        // Redimensionamento livre até 100% da tela horizontal/vertical (Cinema-Fit evita distorção)
+        let nextW = startRect.w;
+        let nextH = startRect.h;
+
         if ((dir === 'e' || dir === 'w') && !dir.includes('n') && !dir.includes('s')) {
           const desiredW = dir === 'e' ? startRect.w + dx : startRect.w - dx;
-          desiredH = desiredW / k;
+          nextW = Math.max(minW, Math.min(1, desiredW));
+          if (nextW <= k) {
+            nextH = Math.max(minH, Math.min(1, nextW / k));
+          } else if (startRect.w <= k + 0.01) {
+            nextH = 1;
+          }
         } else if ((dir === 'n' || dir === 's') && !dir.includes('e') && !dir.includes('w')) {
-          desiredH = dir === 's' ? startRect.h + dy : startRect.h - dy;
+          const desiredH = dir === 's' ? startRect.h + dy : startRect.h - dy;
+          nextH = Math.max(minH, Math.min(1, desiredH));
+          if (startRect.w <= startRect.h * k + 0.015) {
+            nextW = Math.max(minW, Math.min(1, nextH * k));
+          }
         } else {
           const deltaW = dir.includes('e') ? dx : -dx;
           const deltaH = dir.includes('s') ? dy : -dy;
-          desiredH = startRect.h + (deltaH + deltaW / k) / 2;
-        }
-
-        let nextH = Math.max(minH, Math.min(maxH, desiredH));
-        let nextW = nextH * k;
-        if (nextW > 1) {
-          nextW = 1;
-          nextH = nextW / k;
+          nextW = Math.max(minW, Math.min(1, startRect.w + deltaW));
+          nextH = Math.max(minH, Math.min(1, startRect.h + deltaH));
         }
 
         const anchorX =
@@ -1413,18 +1494,24 @@ export function VerticalEditorModal({
     }
     const prevGame = gameRectRef.current;
     const prevCenterX = prevGame.x + prevGame.w / 2;
-    const nextGame = buildDefaultGameRect(nextMode, videoAspectRef.current, prevCenterX);
+    const preservedW = Math.max(0.24, Math.min(1, prevGame.w || 0.72));
+    const preservedH = Math.max(0.24, Math.min(1, prevGame.h || 1));
+    const nextGame = buildWideCropRect({
+      centerX: prevCenterX,
+      centerY: prevGame.y + prevGame.h / 2,
+      width: preservedW,
+      height: preservedH
+    });
     gameRectRef.current = nextGame;
     setGameRect(nextGame);
   }
 
   function applyPreset(preset: 'tl' | 'tc' | 'tr' | 'bl' | 'br') {
-    const k = getProportionalNormRatio('cam', 'split', videoAspectRef.current);
-    const curH = Math.max(0.18, Math.min(0.45, camRectRef.current.h || 0.28));
-    const w = Math.min(1, curH * k);
-    const h = w / k;
-    const padX = 0.02;
-    const padY = 0.035;
+    const cur = camRectRef.current;
+    const w = Math.max(0.16, Math.min(1, cur.w || 0.26));
+    const h = Math.max(0.16, Math.min(1, cur.h || 0.28));
+    const padX = w >= 0.96 ? 0 : 0.02;
+    const padY = h >= 0.96 ? 0 : 0.035;
 
     const x =
       preset === 'tl' || preset === 'bl'
@@ -1445,8 +1532,43 @@ export function VerticalEditorModal({
     setActiveCropLayer('cam');
   }
 
-  function applyGameplayHorizontalAnchor(anchor: 'left' | 'center' | 'right' | 'reset') {
+  function applyGameFramingPreset(preset: 'fill' | 'balanced' | 'wide' | 'full16x9') {
     const k = getProportionalNormRatio('game', layoutModeRef.current, videoAspectRef.current);
+    const cur = gameRectRef.current;
+    const centerX = cur.x + cur.w / 2;
+    let next: CropRect;
+
+    if (preset === 'fill') {
+      next = fitProportionalCropRect({
+        centerX,
+        centerY: 0.5,
+        targetHeight: 1.0,
+        normRatio: k
+      });
+    } else if (preset === 'balanced') {
+      next = buildWideCropRect({
+        centerX,
+        centerY: 0.5,
+        width: Math.max(k, 0.72),
+        height: 1.0
+      });
+    } else if (preset === 'wide') {
+      next = buildWideCropRect({
+        centerX,
+        centerY: 0.5,
+        width: Math.max(k, 0.86),
+        height: 1.0
+      });
+    } else {
+      next = { x: 0, y: 0, w: 1, h: 1 };
+    }
+
+    gameRectRef.current = next;
+    setGameRect(next);
+    setActiveCropLayer('game');
+  }
+
+  function applyGameplayHorizontalAnchor(anchor: 'left' | 'center' | 'right' | 'reset') {
     if (anchor === 'reset') {
       const fresh = buildDefaultGameRect(layoutModeRef.current, videoAspectRef.current, 0.5);
       gameRectRef.current = fresh;
@@ -1455,8 +1577,8 @@ export function VerticalEditorModal({
       return;
     }
     const cur = gameRectRef.current;
-    const w = Math.min(1, cur.h * k);
-    const h = w / k;
+    const w = Math.max(0.18, Math.min(1, cur.w));
+    const h = Math.max(0.2, Math.min(1, cur.h));
     const x = anchor === 'left' ? 0 : anchor === 'right' ? 1 - w : (1 - w) / 2;
     const next: CropRect = {
       x: Math.round(Math.max(0, Math.min(1 - w, x)) * 10000) / 10000,
@@ -1469,21 +1591,20 @@ export function VerticalEditorModal({
     setActiveCropLayer('game');
   }
 
-  function handleLayerZoomPct(target: ActiveCropLayer, zoomPct: number) {
-    // zoomPct: 100% = enquadramento base máximo proporcional, 220% = close aproximado sem distorcer
-    const clampedZoom = Math.max(100, Math.min(240, zoomPct));
+  function handleLayerWidthPct(target: ActiveCropLayer, widthPct: number) {
+    // widthPct controla a largura capturada do vídeo original (16% = close fechado -> 100% = tela toda 16:9 sem cortar nada)
+    const minPct = target === 'cam' ? 16 : 20;
+    const clampedW = Math.max(minPct, Math.min(100, widthPct)) / 100;
     const k = getProportionalNormRatio(target, layoutModeRef.current, videoAspectRef.current);
-    const maxBaseH = target === 'cam' ? Math.min(0.46, 1 / k) : Math.min(1, 1 / k);
-    const minH = target === 'cam' ? 0.15 : 0.34;
-    const targetHeight = Math.max(minH, Math.min(maxBaseH, maxBaseH / (clampedZoom / 100)));
+    const minH = target === 'cam' ? 0.14 : 0.2;
+    const targetH = clampedW <= k ? Math.max(minH, Math.min(1, clampedW / k)) : 1;
 
     const current = target === 'cam' ? camRectRef.current : gameRectRef.current;
-    const fitted = fitProportionalCropRect({
+    const fitted = buildWideCropRect({
       centerX: current.x + current.w / 2,
-      centerY: current.y + current.h / 2,
-      targetHeight,
-      normRatio: k,
-      minHeight: minH
+      centerY: target === 'cam' && clampedW < 0.7 ? current.y + current.h / 2 : 0.5,
+      width: clampedW,
+      height: target === 'cam' && clampedW <= 0.65 ? Math.min(0.65, targetH) : targetH
     });
 
     if (target === 'cam') {
@@ -1815,7 +1936,9 @@ export function VerticalEditorModal({
                 {/* Badge Glassmorphic Gameplay */}
                 <span className="pointer-events-none absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md border border-[#53fc18]/35 bg-[#07190c]/85 px-2 py-0.5 text-[10px] font-bold tracking-wide text-[#53fc18] shadow-md backdrop-blur-md">
                   <Gamepad2 className="h-3 w-3" />
-                  <span>{layoutMode === 'full' ? 'GAMEPLAY · 9:16 TELA CHEIA' : 'GAMEPLAY · 9:16'}</span>
+                  <span>
+                    {layoutMode === 'full' ? 'TELA 9:16' : 'GAMEPLAY'} · {Math.round(gameRect.w * 100)}%
+                  </span>
                 </span>
 
                 {HANDLES.map((dir) => (
@@ -2208,7 +2331,7 @@ export function VerticalEditorModal({
 
                       <span className="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400">
                         <Smartphone className="h-3 w-3 text-emerald-400" />
-                        Proporção 9:16 automática
+                        Livre até 100% · Zero distorção
                       </span>
                     </div>
 
@@ -2236,35 +2359,25 @@ export function VerticalEditorModal({
                           ))}
                         </div>
 
-                        {/* Slider de Zoom Proporcional da Webcam */}
+                        {/* Slider de Abertura / Zoom da Webcam (16% até 100% da largura) */}
                         <div className="flex items-center gap-2.5">
                           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
                             <ZoomIn className="h-3.5 w-3.5 text-[#bf94ff]" />
-                            Zoom Cam:
+                            Abertura Cam:
                           </span>
                           <input
                             type="range"
-                            min={100}
-                            max={230}
-                            step={2}
-                            value={Math.round(
-                              Math.min(
-                                230,
-                                Math.max(
-                                  100,
-                                  (Math.min(
-                                    0.46,
-                                    1 / getProportionalNormRatio('cam', 'split', videoAspect)
-                                  ) /
-                                    Math.max(0.15, camRect.h)) *
-                                    100
-                                )
-                              )
-                            )}
-                            onChange={(e) => handleLayerZoomPct('cam', Number(e.target.value))}
-                            aria-label="Zoom proporcional da webcam"
+                            min={16}
+                            max={100}
+                            step={1}
+                            value={Math.round(Math.min(100, Math.max(16, camRect.w * 100)))}
+                            onChange={(e) => handleLayerWidthPct('cam', Number(e.target.value))}
+                            aria-label="Abertura da webcam"
                             className="flex-1 cursor-pointer accent-[#9146ff]"
                           />
+                          <span className="min-w-[38px] text-right font-mono text-[10px] font-semibold tabular-nums text-zinc-300">
+                            {Math.round(camRect.w * 100)}%
+                          </span>
                           <button
                             type="button"
                             onClick={() => {
@@ -2280,63 +2393,99 @@ export function VerticalEditorModal({
                       </div>
                     ) : (
                       <div className="space-y-2.5">
-                        {/* Atalhos horizontais de Gameplay */}
+                        {/* Modos rápidos de Abertura / Campo de Visão (do Close até Tela Toda 16:9) */}
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                          {(
+                            [
+                              {
+                                id: 'fill',
+                                label: 'Preencher 9:16',
+                                hint: 'Sem borda blur',
+                                active:
+                                  Math.abs(
+                                    gameRect.w -
+                                      getProportionalNormRatio('game', layoutMode, videoAspect)
+                                  ) <= 0.03
+                              },
+                              {
+                                id: 'balanced',
+                                label: 'Aberto 72%',
+                                hint: 'Ideal (padrão)',
+                                active: Math.abs(gameRect.w - 0.72) <= 0.03
+                              },
+                              {
+                                id: 'wide',
+                                label: 'Amplo 86%',
+                                hint: 'Panorâmico',
+                                active: Math.abs(gameRect.w - 0.86) <= 0.03
+                              },
+                              {
+                                id: 'full16x9',
+                                label: 'Tela Toda 100%',
+                                hint: '16:9 completo',
+                                active: gameRect.w >= 0.97 && gameRect.h >= 0.97
+                              }
+                            ] as const
+                          ).map((modeBtn) => (
+                            <button
+                              key={modeBtn.id}
+                              type="button"
+                              onClick={() => applyGameFramingPreset(modeBtn.id)}
+                              className={cn(
+                                'flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition cursor-pointer',
+                                modeBtn.active
+                                  ? 'border-[#53fc18]/75 bg-[#53fc18]/14 text-white shadow-[0_0_14px_rgba(83,252,24,0.12)]'
+                                  : 'border-white/[0.08] bg-[#09090b] text-zinc-200 hover:border-[#53fc18]/45 hover:bg-[#53fc18]/[0.07]'
+                              )}
+                            >
+                              <span className="text-[10px] font-bold leading-tight">
+                                {modeBtn.label}
+                              </span>
+                              <span className="text-[9px] text-zinc-400">{modeBtn.hint}</span>
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Slider contínuo de Abertura (20% Zoom perto -> 100% Tela Toda) */}
+                        <div className="flex items-center gap-2.5">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
+                            <Maximize2 className="h-3.5 w-3.5 text-[#53fc18]" />
+                            Abertura:
+                          </span>
+                          <input
+                            type="range"
+                            min={20}
+                            max={100}
+                            step={1}
+                            value={Math.round(Math.min(100, Math.max(20, gameRect.w * 100)))}
+                            onChange={(e) => handleLayerWidthPct('game', Number(e.target.value))}
+                            aria-label="Abertura horizontal da gameplay"
+                            className="flex-1 cursor-pointer accent-[#53fc18]"
+                          />
+                          <span className="min-w-[40px] text-right font-mono text-[10px] font-bold tabular-nums text-[#53fc18]">
+                            {Math.round(gameRect.w * 100)}%
+                          </span>
+                        </div>
+
+                        {/* Alinhamento rápido quando largura < 100% */}
                         <div className="grid grid-cols-4 gap-1.5">
                           {(
                             [
                               { id: 'left', label: '← Esquerda' },
-                              { id: 'center', label: '⊕ Centralizar' },
+                              { id: 'center', label: '⊕ Centro' },
                               { id: 'right', label: 'Direita →' },
-                              { id: 'reset', label: '↺ Padrão 1:1' }
+                              { id: 'reset', label: '↺ Padrão 72%' }
                             ] as const
                           ).map((pos) => (
                             <button
                               key={pos.id}
                               type="button"
                               onClick={() => applyGameplayHorizontalAnchor(pos.id)}
-                              className="rounded-lg border border-white/[0.08] bg-[#09090b] px-2 py-1.5 text-[10px] font-semibold text-zinc-200 hover:border-[#53fc18]/60 hover:bg-[#53fc18]/12 hover:text-[#53fc18] transition cursor-pointer"
+                              className="rounded-lg border border-white/[0.08] bg-[#09090b] px-2 py-1 text-[10px] font-semibold text-zinc-300 hover:border-[#53fc18]/60 hover:bg-[#53fc18]/12 hover:text-[#53fc18] transition cursor-pointer"
                             >
                               {pos.label}
                             </button>
                           ))}
-                        </div>
-
-                        {/* Slider de Zoom Proporcional da Gameplay */}
-                        <div className="flex items-center gap-2.5">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400">
-                            <Maximize2 className="h-3.5 w-3.5 text-[#53fc18]" />
-                            Zoom Jogo:
-                          </span>
-                          <input
-                            type="range"
-                            min={100}
-                            max={220}
-                            step={2}
-                            value={Math.round(
-                              Math.min(
-                                220,
-                                Math.max(
-                                  100,
-                                  (Math.min(
-                                    1,
-                                    1 / getProportionalNormRatio('game', layoutMode, videoAspect)
-                                  ) /
-                                    Math.max(0.34, gameRect.h)) *
-                                    100
-                                )
-                              )
-                            )}
-                            onChange={(e) => handleLayerZoomPct('game', Number(e.target.value))}
-                            aria-label="Zoom proporcional da gameplay"
-                            className="flex-1 cursor-pointer accent-[#53fc18]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => applyGameplayHorizontalAnchor('reset')}
-                            className="rounded-md border border-white/10 bg-zinc-900 px-2 py-1 text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
-                          >
-                            100%
-                          </button>
                         </div>
                       </div>
                     )}
