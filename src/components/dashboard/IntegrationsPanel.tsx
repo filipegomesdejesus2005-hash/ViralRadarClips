@@ -127,7 +127,7 @@ export function IntegrationsPanel({
           type="button"
           onClick={onRefresh}
           disabled={loading}
-          className="inline-flex items-center gap-2 self-start rounded-lg border border-white/[0.08] bg-[#121216] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-purple-500/40 hover:bg-white/[0.04] disabled:opacity-50"
+          className="inline-flex items-center gap-2 self-start rounded-lg border border-white/[0.08] bg-[#0B1110]/90 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-emerald-400/30 hover:bg-white/[0.04] disabled:opacity-50"
         >
           <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
           Atualizar status
@@ -187,7 +187,7 @@ export function IntegrationsPanel({
             <div
               key={item.provider}
               className={cn(
-                'flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#121216] p-5 transition duration-200',
+                'bento-card flex flex-col justify-between rounded-2xl border border-white/[0.06] bg-[#0B1110]/85 p-5 transition duration-200',
                 isComingSoon ? 'opacity-75' : meta.accentBorder
               )}
             >

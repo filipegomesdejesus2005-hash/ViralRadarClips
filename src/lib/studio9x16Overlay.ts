@@ -1,6 +1,27 @@
+import type { TimedCaptionSprite } from './integrations/types';
+
 export type StudioTextStyle = 'pill' | 'outline' | 'neon' | 'watermark';
 export type StudioTextAlign = 'left' | 'center' | 'right';
 export type StudioLogoShape = 'original' | 'circle' | 'rounded';
+export type StudioCaptionStyle = 'hormozi' | 'tiktok_pill' | 'kick_neon' | 'twitch_glow';
+
+export interface StudioCaptionSegment {
+  id: string;
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface StudioCaptionsConfig {
+  enabled: boolean;
+  style: StudioCaptionStyle;
+  /** Posição vertical normalizada no palco 9:16 (0.10 a 0.90) */
+  y: number;
+  /** Tamanho da fonte na referência 720x1280 (26 a 64) */
+  fontSize: number;
+  uppercase: boolean;
+  segments: StudioCaptionSegment[];
+}
 
 export interface StudioTextItem {
   id: string;
@@ -35,7 +56,7 @@ export interface StudioLogoOverlay {
 }
 
 export interface OverlayHitBox {
-  kind: 'text' | 'logo';
+  kind: 'text' | 'logo' | 'caption';
   id: string;
   /** Coordenadas normalizadas 0..1 da caixa delimitadora */
   x: number;
@@ -229,15 +250,125 @@ function wrapTextLines(
   return lines.slice(0, 5);
 }
 
+export interface ActiveDynamicCaptionRender {
+  text: string;
+  style: StudioCaptionStyle;
+  y: number;
+  fontSize: number;
+  uppercase: boolean;
+}
+
+export function drawDynamicCaptionBlock(
+  ctx: CanvasRenderingContext2D,
+  cw: number,
+  ch: number,
+  caption: ActiveDynamicCaptionRender
+): { boxLeft: number; boxTop: number; blockW: number; blockH: number } | null {
+  const rawContent = caption.uppercase ? caption.text.toUpperCase() : caption.text;
+  if (!rawContent.trim()) return null;
+
+  const scaleFactor = cw / 720;
+  const pxSize = Math.round(Math.max(22, Math.min(72, caption.fontSize)) * scaleFactor);
+  ctx.save();
+  ctx.font = `900 ${pxSize}px "Montserrat", "Inter", "Arial Black", system-ui, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+
+  const maxTextW = cw * 0.84;
+  const lines = wrapTextLines(ctx, rawContent, maxTextW).slice(0, 3);
+  if (lines.length === 0) {
+    ctx.restore();
+    return null;
+  }
+
+  const lineHeight = Math.round(pxSize * 1.24);
+  const lineWidths = lines.map((line) => ctx.measureText(line).width);
+  const maxLineW = Math.max(...lineWidths, pxSize);
+  const isPill = caption.style === 'tiktok_pill' || caption.style === 'twitch_glow';
+  const padX = Math.round(pxSize * (isPill ? 0.46 : 0.34));
+  const padY = Math.round(pxSize * (isPill ? 0.26 : 0.22));
+
+  const totalTextH = lines.length * lineHeight;
+  const blockW = maxLineW + padX * 2;
+  const blockH = totalTextH + padY * 2;
+
+  const centerX = cw / 2;
+  const clampedY = Math.max(0.08, Math.min(0.92, caption.y));
+  const centerY = clampedY * ch;
+  const boxLeft = centerX - blockW / 2;
+  const boxTop = centerY - blockH / 2;
+
+  if (isPill) {
+    ctx.save();
+    ctx.shadowColor =
+      caption.style === 'twitch_glow' ? 'rgba(124, 58, 237, 0.55)' : 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 16 * scaleFactor;
+    ctx.shadowOffsetY = 4 * scaleFactor;
+    ctx.fillStyle = caption.style === 'twitch_glow' ? '#7c3aed' : '#ffffff';
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const lw = lineWidths[i] + padX * 2;
+      const lh = lineHeight + padY * 0.86;
+      const ly = boxTop + padY + i * lineHeight + lineHeight / 2 - lh / 2;
+      const lx = centerX - lw / 2;
+      drawRoundedRectPath(ctx, lx, ly, lw, lh, Math.min(18 * scaleFactor, lh * 0.36));
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const ly = boxTop + padY + i * lineHeight + lineHeight / 2;
+
+    if (caption.style === 'hormozi') {
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
+      ctx.shadowBlur = 12 * scaleFactor;
+      ctx.shadowOffsetY = 4 * scaleFactor;
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      ctx.lineWidth = Math.max(4, pxSize * 0.24);
+      ctx.strokeStyle = '#000000';
+      ctx.strokeText(line, centerX, ly);
+      ctx.restore();
+
+      ctx.fillStyle = '#facc15';
+      ctx.fillText(line, centerX, ly);
+    } else if (caption.style === 'kick_neon') {
+      ctx.save();
+      ctx.shadowColor = 'rgba(83, 252, 24, 0.68)';
+      ctx.shadowBlur = 18 * scaleFactor;
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      ctx.lineWidth = Math.max(4, pxSize * 0.22);
+      ctx.strokeStyle = '#050908';
+      ctx.strokeText(line, centerX, ly);
+      ctx.restore();
+
+      ctx.fillStyle = '#53fc18';
+      ctx.fillText(line, centerX, ly);
+    } else {
+      ctx.fillStyle = caption.style === 'twitch_glow' ? '#ffffff' : '#09090b';
+      ctx.fillText(line, centerX, ly);
+    }
+  }
+
+  ctx.restore();
+  return { boxLeft, boxTop, blockW, blockH };
+}
+
 export interface DrawOverlaysOptions {
   texts: StudioTextItem[];
   logo: StudioLogoOverlay | null;
   logoImage: HTMLImageElement | null;
+  /** Legenda dinâmica ativa no frame atual do vídeo (renderizada ao vivo no preview 9:16) */
+  activeCaption?: ActiveDynamicCaptionRender | null;
   /** Desenha a marca d'água escrita translúcida "Viral Radar" no preview ao vivo (no MP4 final o FFmpeg aplica o PNG oficial uma única vez) */
   showSystemWatermark?: boolean;
   /** Guias visuais exibidas apenas no preview do editor, nunca na exportação PNG/MP4 */
   editorGuides?: {
-    selectedTarget: { kind: 'text' | 'logo'; id: string } | null;
+    selectedTarget: { kind: 'text' | 'logo' | 'caption'; id: string } | null;
     showSafeZones: boolean;
     snapX: boolean;
     snapYSplit: boolean;
@@ -479,6 +610,21 @@ export function drawStudioOverlays(
     });
   }
 
+  // 3.5. Legenda Dinâmica por IA ativa no segundo atual (arrastável na vertical)
+  if (options.activeCaption && options.activeCaption.text.trim()) {
+    const capBounds = drawDynamicCaptionBlock(ctx, cw, ch, options.activeCaption);
+    if (capBounds) {
+      hitBoxes.push({
+        kind: 'caption',
+        id: 'dynamic-caption',
+        x: capBounds.boxLeft / cw,
+        y: capBounds.boxTop / ch,
+        w: capBounds.blockW / cw,
+        h: capBounds.blockH / ch
+      });
+    }
+  }
+
   // 4. Marca d'água escrita translúcida oficial do Viral Radar (somente no preview; no MP4 final o servidor grava via FFmpeg)
   if (options.showSystemWatermark) {
     ctx.save();
@@ -577,4 +723,90 @@ export function exportCleanOverlayPngDataUrl(
   });
 
   return offscreen.toDataURL('image/png');
+}
+
+export const MAX_TIMED_CAPTION_SPRITES = 40;
+
+/**
+ * Rasteriza cada trecho de legenda dinâmica em um sprite PNG RGBA recortado (com margem para sombra/glow),
+ * ajustando os tempos `startSec`/`endSec` relativamente ao início do corte (`trimStartSec`) para gravação exata no FFmpeg.
+ */
+export function exportTimedCaptionSprites(
+  config: StudioCaptionsConfig,
+  trimStartSec: number,
+  trimEndSec: number
+): TimedCaptionSprite[] {
+  if (
+    typeof document === 'undefined' ||
+    !config.enabled ||
+    !Array.isArray(config.segments) ||
+    config.segments.length === 0
+  ) {
+    return [];
+  }
+
+  const effectiveTrimStart =
+    Number.isFinite(trimStartSec) && trimStartSec > 0.05 ? trimStartSec : 0;
+  const hasTrimEnd =
+    Number.isFinite(trimEndSec) && trimEndSec > effectiveTrimStart + 0.5;
+
+  const scratch = document.createElement('canvas');
+  scratch.width = 720;
+  scratch.height = 1280;
+  const scratchCtx = scratch.getContext('2d');
+  if (!scratchCtx) return [];
+
+  const cropCanvas = document.createElement('canvas');
+  const cropCtx = cropCanvas.getContext('2d');
+  if (!cropCtx) return [];
+
+  const sprites: TimedCaptionSprite[] = [];
+  const bleed = 22;
+
+  for (const seg of config.segments) {
+    if (sprites.length >= MAX_TIMED_CAPTION_SPRITES) break;
+    const text = String(seg.text || '').trim();
+    if (!text) continue;
+
+    const absStart = Math.max(effectiveTrimStart, Number(seg.startSec) || 0);
+    const absEnd = hasTrimEnd
+      ? Math.min(trimEndSec, Number(seg.endSec) || 0)
+      : Number(seg.endSec) || 0;
+    if (absEnd <= absStart + 0.12) continue;
+
+    scratchCtx.clearRect(0, 0, 720, 1280);
+    const bounds = drawDynamicCaptionBlock(scratchCtx, 720, 1280, {
+      text,
+      style: config.style,
+      y: config.y,
+      fontSize: config.fontSize,
+      uppercase: config.uppercase
+    });
+    if (!bounds) continue;
+
+    const cropX = Math.max(0, Math.floor(bounds.boxLeft - bleed));
+    const cropY = Math.max(0, Math.floor(bounds.boxTop - bleed));
+    const rawW = Math.min(720 - cropX, Math.ceil(bounds.blockW + bleed * 2));
+    const rawH = Math.min(1280 - cropY, Math.ceil(bounds.blockH + bleed * 2));
+    const cropW = Math.max(16, rawW % 2 === 0 ? rawW : Math.min(720 - cropX, rawW + 1));
+    const cropH = Math.max(16, rawH % 2 === 0 ? rawH : Math.min(1280 - cropY, rawH + 1));
+
+    cropCanvas.width = cropW;
+    cropCanvas.height = cropH;
+    cropCtx.clearRect(0, 0, cropW, cropH);
+    cropCtx.drawImage(scratch, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+    const relStart = Math.round((absStart - effectiveTrimStart) * 1000) / 1000;
+    const relEnd = Math.round((absEnd - effectiveTrimStart) * 1000) / 1000;
+
+    sprites.push({
+      startSec: relStart,
+      endSec: relEnd,
+      x: cropX,
+      y: cropY,
+      pngDataUrl: cropCanvas.toDataURL('image/png')
+    });
+  }
+
+  return sprites;
 }

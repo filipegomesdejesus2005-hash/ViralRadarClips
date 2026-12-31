@@ -32,6 +32,45 @@ const META_INDEX_PATH = path.join(STAGE_DIR, 'index.json');
 const TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 const MAX_VIDEO_BYTES = 250 * 1024 * 1024; // 250 MB
 
+/**
+ * Semáforo global de concorrência para processos FFmpeg na instância serverless/Node.
+ * Evita picos de RAM/CPU (OOM) quando o usuário dispara vários cortes seguidos na Fila Turbo.
+ */
+const MAX_CONCURRENT_FFMPEG = Math.max(
+  1,
+  Math.min(4, Number(process.env.FFMPEG_MAX_CONCURRENCY) || 2)
+);
+let activeFfmpegJobs = 0;
+const pendingFfmpegQueue: Array<() => void> = [];
+
+export function getFfmpegConcurrencyState(): {
+  active: number;
+  queued: number;
+  maxConcurrent: number;
+} {
+  return {
+    active: activeFfmpegJobs,
+    queued: pendingFfmpegQueue.length,
+    maxConcurrent: MAX_CONCURRENT_FFMPEG
+  };
+}
+
+export async function withFfmpegConcurrencyLimit<T>(task: () => Promise<T>): Promise<T> {
+  if (activeFfmpegJobs >= MAX_CONCURRENT_FFMPEG) {
+    await new Promise<void>((resolve) => {
+      pendingFfmpegQueue.push(resolve);
+    });
+  }
+  activeFfmpegJobs += 1;
+  try {
+    return await task();
+  } finally {
+    activeFfmpegJobs = Math.max(0, activeFfmpegJobs - 1);
+    const next = pendingFfmpegQueue.shift();
+    if (next) next();
+  }
+}
+
 function resolveFfmpegBin(): string {
   if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
   try {
@@ -136,36 +175,40 @@ async function probeVideo(filePath: string): Promise<{
 
 async function transcodeToMp4(inputPath: string, outputPath: string): Promise<void> {
   const ffmpegBin = resolveFfmpegBin();
-  await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
-    '-y',
-    '-i',
-    inputPath,
-    '-r',
-    '30',
-    '-g',
-    '60',
-    '-c:v',
-    'libx264',
-    '-profile:v',
-    'main',
-    '-preset',
-    'ultrafast',
-    '-crf',
-    '22',
-    '-pix_fmt',
-    'yuv420p',
-    '-c:a',
-    'aac',
-    '-b:a',
-    '128k',
-    '-ar',
-    '44100',
-    '-ac',
-    '2',
-    '-movflags',
-    '+faststart',
-    outputPath
-  ]);
+  await withFfmpegConcurrencyLimit(() =>
+    execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
+      '-y',
+      '-i',
+      inputPath,
+      '-r',
+      '30',
+      '-g',
+      '60',
+      '-c:v',
+      'libx264',
+      '-threads',
+      '2',
+      '-profile:v',
+      'main',
+      '-preset',
+      'ultrafast',
+      '-crf',
+      '22',
+      '-pix_fmt',
+      'yuv420p',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-ar',
+      '44100',
+      '-ac',
+      '2',
+      '-movflags',
+      '+faststart',
+      outputPath
+    ])
+  );
 }
 
 function clampCropRect(rect: VerticalCropRect | undefined, fallback: VerticalCropRect): VerticalCropRect {
@@ -183,6 +226,8 @@ function clampCropRect(rect: VerticalCropRect | undefined, fallback: VerticalCro
 }
 
 const MAX_OVERLAY_PNG_BYTES = 2 * 1024 * 1024; // 2 MB (restrito a camada transparente de textos + logo/marca d'água)
+const MAX_TIMED_CAPTION_SPRITES = 40;
+const MAX_TOTAL_CAPTION_SPRITE_BYTES = 3 * 1024 * 1024; // 3 MB somados para todos os sprites de legenda
 
 function decodeValidatedOverlayPng(dataUrl?: string | null): Buffer | null {
   if (!dataUrl || typeof dataUrl !== 'string') return null;
@@ -246,6 +291,7 @@ export async function applyCustomVerticalCropToFile(
   const stamp = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   const outPath = `${filePath}.${stamp}.crop9x16.mp4`;
   let overlayPath: string | null = null;
+  const captionTempFiles: string[] = [];
   const ffmpegBin = resolveFfmpegBin();
 
   const defaultGameFallback: VerticalCropRect =
@@ -255,94 +301,158 @@ export async function applyCustomVerticalCropToFile(
   const cam = clampCropRect(cropConfig.camRect, { x: 0.025, y: 0.04, w: 0.2531, h: 0.28 });
   const game = clampCropRect(cropConfig.gameRect, defaultGameFallback);
 
-  const overlayBuf = decodeValidatedOverlayPng(cropConfig.overlayPngDataUrl);
-  if (overlayBuf) {
-    overlayPath = `${filePath}.${stamp}.overlay.png`;
-    fs.writeFileSync(overlayPath, overlayBuf);
-  }
-  const wmPath = ensureViralRadarWatermarkPngPath(STAGE_DIR);
-
-  const baseFilter =
-    cropConfig.layoutMode === 'full'
-      ? buildCinemaFitZoneFilter(game, 720, 1280, 'base')
-      : `${buildCinemaFitZoneFilter(cam, 720, 448, 'cam', 'drawbox=x=0:y=444:w=720:h=4:color=#9146ff:t=fill')};` +
-        `${buildCinemaFitZoneFilter(game, 720, 832, 'game')};` +
-        `[cam][game]vstack=inputs=2,setsar=1[base]`;
-
-  const filterComplex = overlayPath
-    ? `${baseFilter};[1:v]scale=720:1280,format=rgba[ov];[base][ov]overlay=0:0:format=auto[uov];[2:v]format=rgba[wm];[uov][wm]overlay=${VIRAL_RADAR_WATERMARK_X}:${VIRAL_RADAR_WATERMARK_Y}:format=auto,setsar=1[v]`
-    : `${baseFilter};[1:v]format=rgba[wm];[base][wm]overlay=${VIRAL_RADAR_WATERMARK_X}:${VIRAL_RADAR_WATERMARK_Y}:format=auto,setsar=1[v]`;
-
-  const rawVol = cropConfig.clipVolume !== undefined ? Number(cropConfig.clipVolume) : 1;
-  const clampedVol = Number.isFinite(rawVol)
-    ? Math.max(0, Math.min(1.5, Math.round(rawVol * 1000) / 1000))
-    : 1;
-  const hasCustomVolume = Math.abs(clampedVol - 1) > 0.005;
-
-  const rawTrimStart =
-    cropConfig.trimStartSec !== undefined ? Number(cropConfig.trimStartSec) : 0;
-  const trimStart =
-    Number.isFinite(rawTrimStart) && rawTrimStart > 0.05
-      ? Math.round(rawTrimStart * 1000) / 1000
-      : 0;
-
-  const rawTrimEnd =
-    cropConfig.trimEndSec !== undefined ? Number(cropConfig.trimEndSec) : Number.NaN;
-  const trimDuration =
-    Number.isFinite(rawTrimEnd) && rawTrimEnd > trimStart + 0.5
-      ? Math.round((rawTrimEnd - trimStart) * 1000) / 1000
-      : null;
-
-  const videoInputArgs = [
-    ...(trimStart > 0 ? ['-ss', String(trimStart)] : []),
-    ...(trimDuration !== null ? ['-t', String(trimDuration)] : []),
-    '-i',
-    filePath
-  ];
-  const inputArgs = overlayPath
-    ? [...videoInputArgs, '-i', overlayPath, '-i', wmPath]
-    : [...videoInputArgs, '-i', wmPath];
-  const outputTrimArgs = trimDuration !== null ? ['-t', String(trimDuration)] : [];
-  const audioFilterArgs = hasCustomVolume ? ['-af', `volume=${clampedVol}`] : [];
-
   try {
-    await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
-      '-y',
-      ...inputArgs,
-      '-filter_complex',
-      filterComplex,
-      '-map',
-      '[v]',
-      '-map',
-      '0:a?',
-      ...audioFilterArgs,
-      ...outputTrimArgs,
-      '-r',
-      '30',
-      '-g',
-      '60',
-      '-c:v',
-      'libx264',
-      '-profile:v',
-      'main',
-      '-preset',
-      'ultrafast',
-      '-crf',
-      '22',
-      '-pix_fmt',
-      'yuv420p',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '128k',
-      '-ar',
-      '44100',
-      '-ac',
-      '2',
-      '-movflags',
-      '+faststart',
-      outPath
-    ]);
+    const overlayBuf = decodeValidatedOverlayPng(cropConfig.overlayPngDataUrl);
+    if (overlayBuf) {
+      overlayPath = `${filePath}.${stamp}.overlay.png`;
+      fs.writeFileSync(overlayPath, overlayBuf);
+    }
+
+    const captionSpecs: Array<{
+      filePath: string;
+      x: number;
+      y: number;
+      startSec: number;
+      endSec: number;
+    }> = [];
+    if (Array.isArray(cropConfig.timedCaptions) && cropConfig.timedCaptions.length > 0) {
+      let totalCaptionBytes = 0;
+      const sliced = cropConfig.timedCaptions.slice(0, MAX_TIMED_CAPTION_SPRITES);
+      for (let i = 0; i < sliced.length; i += 1) {
+        const item = sliced[i];
+        if (!item || typeof item !== 'object') continue;
+        const startSec = Math.max(0, Math.min(600, Math.round(Number(item.startSec) * 1000) / 1000));
+        const endSec = Math.max(0, Math.min(600, Math.round(Number(item.endSec) * 1000) / 1000));
+        if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec + 0.05) {
+          continue;
+        }
+        const x = Math.max(0, Math.min(718, Math.round(Number(item.x) || 0)));
+        const y = Math.max(0, Math.min(1278, Math.round(Number(item.y) || 0)));
+        const capBuf = decodeValidatedOverlayPng(item.pngDataUrl);
+        if (!capBuf) continue;
+        totalCaptionBytes += capBuf.byteLength;
+        if (totalCaptionBytes > MAX_TOTAL_CAPTION_SPRITE_BYTES) {
+          throw new Error('As legendas dinâmicas excederam o tamanho máximo permitido de 3 MB.');
+        }
+        const capPath = `${filePath}.${stamp}.cap_${i}.png`;
+        fs.writeFileSync(capPath, capBuf);
+        captionTempFiles.push(capPath);
+        captionSpecs.push({ filePath: capPath, x, y, startSec, endSec });
+      }
+    }
+
+    const wmPath = ensureViralRadarWatermarkPngPath(STAGE_DIR);
+
+    const baseFilter =
+      cropConfig.layoutMode === 'full'
+        ? buildCinemaFitZoneFilter(game, 720, 1280, 'base')
+        : `${buildCinemaFitZoneFilter(cam, 720, 448, 'cam', 'drawbox=x=0:y=444:w=720:h=4:color=#9146ff:t=fill')};` +
+          `${buildCinemaFitZoneFilter(game, 720, 832, 'game')};` +
+          `[cam][game]vstack=inputs=2,setsar=1[base]`;
+
+    const rawVol = cropConfig.clipVolume !== undefined ? Number(cropConfig.clipVolume) : 1;
+    const clampedVol = Number.isFinite(rawVol)
+      ? Math.max(0, Math.min(1.5, Math.round(rawVol * 1000) / 1000))
+      : 1;
+    const hasCustomVolume = Math.abs(clampedVol - 1) > 0.005;
+
+    const rawTrimStart =
+      cropConfig.trimStartSec !== undefined ? Number(cropConfig.trimStartSec) : 0;
+    const trimStart =
+      Number.isFinite(rawTrimStart) && rawTrimStart > 0.05
+        ? Math.round(rawTrimStart * 1000) / 1000
+        : 0;
+
+    const rawTrimEnd =
+      cropConfig.trimEndSec !== undefined ? Number(cropConfig.trimEndSec) : Number.NaN;
+    const trimDuration =
+      Number.isFinite(rawTrimEnd) && rawTrimEnd > trimStart + 0.5
+        ? Math.round((rawTrimEnd - trimStart) * 1000) / 1000
+        : null;
+
+    const inputArgs: string[] = [
+      ...(trimStart > 0 ? ['-ss', String(trimStart)] : []),
+      ...(trimDuration !== null ? ['-t', String(trimDuration)] : []),
+      '-i',
+      filePath
+    ];
+
+    let nextInputIdx = 1;
+    const filterParts: string[] = [baseFilter];
+    let currentLabel = 'base';
+
+    if (overlayPath) {
+      const ovIdx = nextInputIdx++;
+      inputArgs.push('-i', overlayPath);
+      filterParts.push(`[${ovIdx}:v]scale=720:1280,format=rgba[ov]`);
+      filterParts.push(`[${currentLabel}][ov]overlay=0:0:format=auto[uov]`);
+      currentLabel = 'uov';
+    }
+
+    for (let i = 0; i < captionSpecs.length; i += 1) {
+      const cap = captionSpecs[i];
+      const capIdx = nextInputIdx++;
+      inputArgs.push('-i', cap.filePath);
+      const nextLabel = `capv${i}`;
+      filterParts.push(`[${capIdx}:v]format=rgba[capimg${i}]`);
+      filterParts.push(
+        `[${currentLabel}][capimg${i}]overlay=${cap.x}:${cap.y}:enable='between(t,${cap.startSec},${cap.endSec})':format=auto[${nextLabel}]`
+      );
+      currentLabel = nextLabel;
+    }
+
+    const wmIdx = nextInputIdx++;
+    inputArgs.push('-i', wmPath);
+    filterParts.push(`[${wmIdx}:v]format=rgba[wm]`);
+    filterParts.push(
+      `[${currentLabel}][wm]overlay=${VIRAL_RADAR_WATERMARK_X}:${VIRAL_RADAR_WATERMARK_Y}:format=auto,setsar=1[v]`
+    );
+
+    const filterComplex = filterParts.join(';');
+    const outputTrimArgs = trimDuration !== null ? ['-t', String(trimDuration)] : [];
+    const audioFilterArgs = hasCustomVolume ? ['-af', `volume=${clampedVol}`] : [];
+
+    await withFfmpegConcurrencyLimit(() =>
+      execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
+        '-y',
+        ...inputArgs,
+        '-filter_complex',
+        filterComplex,
+        '-map',
+        '[v]',
+        '-map',
+        '0:a?',
+        ...audioFilterArgs,
+        ...outputTrimArgs,
+        '-r',
+        '30',
+        '-g',
+        '60',
+        '-c:v',
+        'libx264',
+        '-threads',
+        '2',
+        '-profile:v',
+        'main',
+        '-preset',
+        'ultrafast',
+        '-crf',
+        '22',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-ar',
+        '44100',
+        '-ac',
+        '2',
+        '-movflags',
+        '+faststart',
+        outPath
+      ])
+    );
     fs.renameSync(outPath, filePath);
   } catch (err) {
     if (fs.existsSync(/* turbopackIgnore: true */ outPath)) {
@@ -354,11 +464,13 @@ export async function applyCustomVerticalCropToFile(
     }
     throw err;
   } finally {
-    if (overlayPath && fs.existsSync(/* turbopackIgnore: true */ overlayPath)) {
-      try {
-        fs.unlinkSync(/* turbopackIgnore: true */ overlayPath);
-      } catch {
-        // ignore
+    for (const tmpImg of [overlayPath, ...captionTempFiles]) {
+      if (tmpImg && fs.existsSync(/* turbopackIgnore: true */ tmpImg)) {
+        try {
+          fs.unlinkSync(/* turbopackIgnore: true */ tmpImg);
+        } catch {
+          // ignore
+        }
       }
     }
   }
@@ -647,124 +759,136 @@ export async function ensureVerticalShortMedia(
 
       const inputs = wmPath ? ['-i', media.filePath, '-i', wmPath] : ['-i', media.filePath];
 
-      await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
-        '-y',
-        ...inputs,
-        ...durationArgs,
-        '-filter_complex',
-        filterComplex,
-        '-map',
-        '[v]',
-        '-map',
-        '0:a?',
-        '-r',
-        '30',
-        '-g',
-        '60',
-        '-c:v',
-        'libx264',
-        '-profile:v',
-        'main',
-        '-preset',
-        'ultrafast',
-        '-crf',
-        '22',
-        '-pix_fmt',
-        'yuv420p',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
-        '-ar',
-        '44100',
-        '-ac',
-        '2',
-        '-movflags',
-        '+faststart',
-        outPath
-      ]);
+      await withFfmpegConcurrencyLimit(() =>
+        execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
+          '-y',
+          ...inputs,
+          ...durationArgs,
+          '-filter_complex',
+          filterComplex,
+          '-map',
+          '[v]',
+          '-map',
+          '0:a?',
+          '-r',
+          '30',
+          '-g',
+          '60',
+          '-c:v',
+          'libx264',
+          '-threads',
+          '2',
+          '-profile:v',
+          'main',
+          '-preset',
+          'ultrafast',
+          '-crf',
+          '22',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-ar',
+          '44100',
+          '-ac',
+          '2',
+          '-movflags',
+          '+faststart',
+          outPath
+        ])
+      );
     } else if (wmPath) {
       const filterComplex =
         'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black[base];' +
         `[1:v]format=rgba[wm];[base][wm]overlay=${VIRAL_RADAR_WATERMARK_X}:${VIRAL_RADAR_WATERMARK_Y}:format=auto,setsar=1[v]`;
 
-      await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
-        '-y',
-        '-i',
-        media.filePath,
-        '-i',
-        wmPath,
-        ...durationArgs,
-        '-filter_complex',
-        `[0:v]${filterComplex}`,
-        '-map',
-        '[v]',
-        '-map',
-        '0:a?',
-        '-r',
-        '30',
-        '-g',
-        '60',
-        '-c:v',
-        'libx264',
-        '-profile:v',
-        'main',
-        '-preset',
-        'ultrafast',
-        '-crf',
-        '22',
-        '-pix_fmt',
-        'yuv420p',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
-        '-ar',
-        '44100',
-        '-ac',
-        '2',
-        '-movflags',
-        '+faststart',
-        outPath
-      ]);
+      await withFfmpegConcurrencyLimit(() =>
+        execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
+          '-y',
+          '-i',
+          media.filePath,
+          '-i',
+          wmPath,
+          ...durationArgs,
+          '-filter_complex',
+          `[0:v]${filterComplex}`,
+          '-map',
+          '[v]',
+          '-map',
+          '0:a?',
+          '-r',
+          '30',
+          '-g',
+          '60',
+          '-c:v',
+          'libx264',
+          '-threads',
+          '2',
+          '-profile:v',
+          'main',
+          '-preset',
+          'ultrafast',
+          '-crf',
+          '22',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-ar',
+          '44100',
+          '-ac',
+          '2',
+          '-movflags',
+          '+faststart',
+          outPath
+        ])
+      );
     } else {
-      await execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
-        '-y',
-        '-i',
-        media.filePath,
-        ...durationArgs,
-        '-vf',
-        'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1',
-        '-map',
-        '0:v:0',
-        '-map',
-        '0:a?',
-        '-r',
-        '30',
-        '-g',
-        '60',
-        '-c:v',
-        'libx264',
-        '-profile:v',
-        'main',
-        '-preset',
-        'ultrafast',
-        '-crf',
-        '22',
-        '-pix_fmt',
-        'yuv420p',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
-        '-ar',
-        '44100',
-        '-ac',
-        '2',
-        '-movflags',
-        '+faststart',
-        outPath
-      ]);
+      await withFfmpegConcurrencyLimit(() =>
+        execFileAsync(/* turbopackIgnore: true */ ffmpegBin, [
+          '-y',
+          '-i',
+          media.filePath,
+          ...durationArgs,
+          '-vf',
+          'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1',
+          '-map',
+          '0:v:0',
+          '-map',
+          '0:a?',
+          '-r',
+          '30',
+          '-g',
+          '60',
+          '-c:v',
+          'libx264',
+          '-threads',
+          '2',
+          '-profile:v',
+          'main',
+          '-preset',
+          'ultrafast',
+          '-crf',
+          '22',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-ar',
+          '44100',
+          '-ac',
+          '2',
+          '-movflags',
+          '+faststart',
+          outPath
+        ])
+      );
     }
 
     fs.renameSync(outPath, media.filePath);

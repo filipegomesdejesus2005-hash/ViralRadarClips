@@ -79,6 +79,19 @@ export interface VerticalCropRect {
   h: number;
 }
 
+export interface TimedCaptionSprite {
+  /** Início relativo ao trecho cortado (segundos a partir de 0) */
+  startSec: number;
+  /** Fim relativo ao trecho cortado (segundos a partir de 0) */
+  endSec: number;
+  /** Posição X em pixels no canvas 720x1280 */
+  x: number;
+  /** Posição Y em pixels no canvas 720x1280 */
+  y: number;
+  /** PNG RGBA recortado ao bloco da legenda (data:image/png;base64,...) */
+  pngDataUrl: string;
+}
+
 export interface VerticalCropConfig {
   layoutMode: 'split' | 'full';
   camRect: VerticalCropRect;
@@ -91,6 +104,8 @@ export interface VerticalCropConfig {
   clipVolume?: number;
   /** Camada PNG 720x1280 transparente (data:image/png;base64,...) com textos livres e logo/marca d'água */
   overlayPngDataUrl?: string | null;
+  /** Legendas dinâmicas temporizadas renderizadas em PNG RGBA (sincronizadas no FFmpeg via enable=between) */
+  timedCaptions?: TimedCaptionSprite[];
 }
 
 export interface StagedMediaRecord {

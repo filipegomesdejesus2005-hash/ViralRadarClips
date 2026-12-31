@@ -6,6 +6,7 @@ import {
   AlignLeft,
   AlignRight,
   Camera,
+  Captions,
   CheckCircle2,
   Crop,
   Crosshair,
@@ -14,6 +15,7 @@ import {
   EyeOff,
   Gamepad2,
   Hash,
+  Loader2,
   Lock,
   Maximize2,
   Pause,
@@ -48,10 +50,14 @@ import {
   DEFAULT_LOGO_STORAGE_KEY,
   drawStudioOverlays,
   exportCleanOverlayPngDataUrl,
+  exportTimedCaptionSprites,
   loadLogoImageFromDataUrl,
   MAX_LOGO_SCALE,
   MIN_LOGO_SCALE,
   type OverlayHitBox,
+  type StudioCaptionSegment,
+  type StudioCaptionsConfig,
+  type StudioCaptionStyle,
   type StudioLogoOverlay,
   type StudioLogoShape,
   type StudioTextAlign,
@@ -59,6 +65,13 @@ import {
   type StudioTextStyle,
   validateAndNormalizeLogoFile
 } from '@/lib/studio9x16Overlay';
+import {
+  buildAutoTimedSegmentsFromScript,
+  type CaptionGenerationProgress,
+  type CaptionLanguage,
+  type CaptionModelQuality,
+  generateAutoCaptionsForClip
+} from '@/lib/browserWhisperCaptions';
 import { InstagramPublishModal } from './InstagramPublishModal';
 import type { BackgroundUploadItem } from './PublishQueueDock';
 import { SocialPublishModal } from './SocialPublishModal';
@@ -110,9 +123,20 @@ declare global {
   }
 }
 
-type StudioTab = 'framing' | 'text' | 'logo';
+type StudioTab = 'framing' | 'captions' | 'text' | 'logo';
 type ActiveCropLayer = 'cam' | 'game';
 type AiCamZoomMode = 'frame' | 'tight';
+
+const CAPTION_STYLE_PRESETS: Array<{
+  id: StudioCaptionStyle;
+  label: string;
+  swatchClass: string;
+}> = [
+  { id: 'hormozi', label: 'Hormozi Amarelo', swatchClass: 'bg-[#facc15] text-zinc-950' },
+  { id: 'tiktok_pill', label: 'Pílula TikTok', swatchClass: 'bg-white text-zinc-950' },
+  { id: 'kick_neon', label: 'Neon Kick', swatchClass: 'bg-[#53fc18] text-zinc-950' },
+  { id: 'twitch_glow', label: 'Roxo Twitch', swatchClass: 'bg-[#7c3aed] text-white' }
+];
 
 // Proporções reais das zonas no canvas vertical 720x1280 (celular 9:16)
 const PHONE_CANVAS_W = 720;
@@ -321,7 +345,7 @@ export function VerticalEditorModal({
   const [savedPhrases, setSavedPhrases] = useState<SavedScreenPhrase[]>([]);
   const [quickPhraseDraft, setQuickPhraseDraft] = useState<string>('');
   const [selectedTarget, setSelectedTarget] = useState<{
-    kind: 'text' | 'logo';
+    kind: 'text' | 'logo' | 'caption';
     id: string;
   } | null>(null);
   const [showSafeZones, setShowSafeZones] = useState<boolean>(false);
@@ -329,6 +353,23 @@ export function VerticalEditorModal({
     x: false,
     ySplit: false
   });
+
+  // Legendas Dinâmicas Automáticas por IA (Whisper Neural / Cloud Turbo)
+  const [captionsConfig, setCaptionsConfig] = useState<StudioCaptionsConfig>({
+    enabled: true,
+    style: 'hormozi',
+    y: 0.72,
+    fontSize: 44,
+    uppercase: true,
+    segments: []
+  });
+  const [captionLang, setCaptionLang] = useState<CaptionLanguage>('pt');
+  const [captionQuality, setCaptionQuality] = useState<CaptionModelQuality>('fast');
+  const [isGeneratingCaptions, setIsGeneratingCaptions] = useState<boolean>(false);
+  const [captionProgress, setCaptionProgress] = useState<CaptionGenerationProgress | null>(null);
+  const [captionError, setCaptionError] = useState<string | null>(null);
+  const [showManualCaptionBox, setShowManualCaptionBox] = useState<boolean>(false);
+  const [manualCaptionScript, setManualCaptionScript] = useState<string>('');
 
   // Camada Restrita de Logo / Marca d'Água (máx 1 logo estática, 8% a 32% da tela)
   const [logoOverlay, setLogoOverlay] = useState<StudioLogoOverlay | null>(null);
@@ -358,6 +399,7 @@ export function VerticalEditorModal({
   const textItemsRef = useRef(textItems);
   const logoOverlayRef = useRef(logoOverlay);
   const logoImageElRef = useRef(logoImageEl);
+  const captionsConfigRef = useRef(captionsConfig);
   const selectedTargetRef = useRef(selectedTarget);
   const showSafeZonesRef = useRef(showSafeZones);
   const snapGuidesRef = useRef(snapGuides);
@@ -391,6 +433,9 @@ export function VerticalEditorModal({
   useEffect(() => {
     logoImageElRef.current = logoImageEl;
   }, [logoImageEl]);
+  useEffect(() => {
+    captionsConfigRef.current = captionsConfig;
+  }, [captionsConfig]);
   useEffect(() => {
     selectedTargetRef.current = selectedTarget;
   }, [selectedTarget]);
@@ -599,10 +644,29 @@ export function VerticalEditorModal({
       ctx.fillRect(0, camAreaH - 2, cw, 4);
     }
 
+    const capCfg = captionsConfigRef.current;
+    let activeCaption = null;
+    if (capCfg.enabled && capCfg.segments.length > 0) {
+      const t = video.currentTime || 0;
+      const matched = capCfg.segments.find(
+        (seg) => t >= seg.startSec - 0.03 && t <= seg.endSec + 0.03
+      );
+      if (matched && matched.text.trim()) {
+        activeCaption = {
+          text: matched.text,
+          style: capCfg.style,
+          y: capCfg.y,
+          fontSize: capCfg.fontSize,
+          uppercase: capCfg.uppercase
+        };
+      }
+    }
+
     hitBoxesRef.current = drawStudioOverlays(ctx, cw, ch, {
       texts: textItemsRef.current,
       logo: logoOverlayRef.current,
       logoImage: logoImageElRef.current,
+      activeCaption,
       showSystemWatermark: true,
       editorGuides: {
         selectedTarget: selectedTargetRef.current,
@@ -740,6 +804,11 @@ export function VerticalEditorModal({
     setPreparedCropConfig(null);
     setInstagramModalOpen(false);
     setSocialTargetProvider(null);
+    setCaptionsConfig((prev) => ({ ...prev, segments: [] }));
+    setCaptionProgress(null);
+    setCaptionError(null);
+    setManualCaptionScript('');
+    setShowManualCaptionBox(false);
     const storedPhrases = loadSavedScreenPhrases();
     setSavedPhrases(storedPhrases);
     const autoLayers = buildAutoAppliedTextLayers(storedPhrases);
@@ -901,6 +970,7 @@ export function VerticalEditorModal({
     textItems,
     logoOverlay,
     logoImageEl,
+    captionsConfig,
     selectedTarget,
     showSafeZones,
     snapGuides,
@@ -1230,17 +1300,21 @@ export function VerticalEditorModal({
     e.preventDefault();
     canvas.setPointerCapture(e.pointerId);
     setSelectedTarget({ kind: hit.kind, id: hit.id });
-    setStudioTab(hit.kind === 'logo' ? 'logo' : 'text');
+    setStudioTab(
+      hit.kind === 'logo' ? 'logo' : hit.kind === 'caption' ? 'captions' : 'text'
+    );
 
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     const initialPos =
       hit.kind === 'logo'
         ? { x: logoOverlayRef.current?.x ?? 0.5, y: logoOverlayRef.current?.y ?? 0.35 }
-        : (() => {
-            const found = textItemsRef.current.find((t) => t.id === hit.id);
-            return { x: found?.x ?? 0.5, y: found?.y ?? 0.15 };
-          })();
+        : hit.kind === 'caption'
+          ? { x: 0.5, y: captionsConfigRef.current.y ?? 0.72 }
+          : (() => {
+              const found = textItemsRef.current.find((t) => t.id === hit.id);
+              return { x: found?.x ?? 0.5, y: found?.y ?? 0.15 };
+            })();
 
     const onPointerMove = (moveEvt: PointerEvent) => {
       const bounds = canvas.getBoundingClientRect();
@@ -1250,16 +1324,19 @@ export function VerticalEditorModal({
       let nextX = Math.max(0.06, Math.min(0.94, initialPos.x + dx));
       let nextY = Math.max(0.05, Math.min(0.94, initialPos.y + dy));
 
-      const snappedX = Math.abs(nextX - 0.5) < 0.026;
+      const snappedX = hit.kind === 'caption' ? true : Math.abs(nextX - 0.5) < 0.026;
       if (snappedX) nextX = 0.5;
 
       const snappedSplit = layoutModeRef.current === 'split' && Math.abs(nextY - 0.35) < 0.022;
       if (snappedSplit) nextY = 0.35;
 
-      setSnapGuides({ x: snappedX, ySplit: snappedSplit });
+      setSnapGuides({ x: hit.kind !== 'caption' && snappedX, ySplit: snappedSplit });
 
       if (hit.kind === 'logo') {
         setLogoOverlay((prev) => (prev ? { ...prev, x: nextX, y: nextY } : prev));
+      } else if (hit.kind === 'caption') {
+        const clampedCapY = Math.max(0.1, Math.min(0.9, nextY));
+        setCaptionsConfig((prev) => ({ ...prev, y: clampedCapY }));
       } else {
         setTextItems((prev) =>
           prev.map((item) => (item.id === hit.id ? { ...item, x: nextX, y: nextY } : item))
@@ -1625,6 +1702,115 @@ export function VerticalEditorModal({
     }
   }
 
+  async function handleGenerateAiCaptions() {
+    if (!clipId || isGeneratingCaptions) return;
+    setIsGeneratingCaptions(true);
+    setCaptionError(null);
+
+    const mediaQuery =
+      platform === 'kick' && clipVideoUrl
+        ? `&media_url=${encodeURIComponent(clipVideoUrl)}`
+        : '';
+    const streamProxyUrl = `/api/stream-mp4/${encodeURIComponent(clipId)}?platform=${encodeURIComponent(platform)}${mediaQuery}`;
+    const effStart = trimStartRef.current || 0;
+    const effEnd =
+      trimEndRef.current > effStart + 0.3
+        ? trimEndRef.current
+        : durationRef.current > effStart + 0.3
+          ? durationRef.current
+          : 0;
+
+    try {
+      const result = await generateAutoCaptionsForClip({
+        clipId,
+        platform,
+        clipVideoUrl,
+        streamProxyUrl,
+        trimStartSec: effStart,
+        trimEndSec: effEnd,
+        language: captionLang,
+        quality: captionQuality,
+        onProgress: (p) => setCaptionProgress(p)
+      });
+
+      setCaptionsConfig((prev) => ({
+        ...prev,
+        enabled: true,
+        segments: result.segments
+      }));
+
+      if (result.segments.length > 0 && videoRef.current) {
+        videoRef.current.currentTime = result.segments[0].startSec;
+        setCurrentTime(result.segments[0].startSec);
+        setSelectedTarget({ kind: 'caption', id: 'dynamic-caption' });
+      }
+    } catch (err) {
+      setCaptionError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível gerar as legendas automáticas deste clipe.'
+      );
+    } finally {
+      setIsGeneratingCaptions(false);
+    }
+  }
+
+  function handleApplyManualCaptionScript() {
+    const effStart = trimStartRef.current || 0;
+    const effEnd =
+      trimEndRef.current > effStart + 0.5
+        ? trimEndRef.current
+        : durationRef.current > effStart + 0.5
+          ? durationRef.current
+          : effStart + 15;
+    const segs = buildAutoTimedSegmentsFromScript(manualCaptionScript, effStart, effEnd);
+    if (segs.length === 0) return;
+    setCaptionsConfig((prev) => ({
+      ...prev,
+      enabled: true,
+      segments: segs
+    }));
+    setCaptionError(null);
+    if (videoRef.current) {
+      videoRef.current.currentTime = segs[0].startSec;
+      setCurrentTime(segs[0].startSec);
+      setSelectedTarget({ kind: 'caption', id: 'dynamic-caption' });
+    }
+  }
+
+  function handleAddCaptionAtCurrentTime() {
+    const t = Math.max(trimStartRef.current || 0, currentTime || 0);
+    const maxEnd =
+      trimEndRef.current > t + 0.3
+        ? trimEndRef.current
+        : durationRef.current > t + 0.3
+          ? durationRef.current
+          : t + 2.5;
+    const end = Math.round(Math.min(maxEnd, t + 1.8) * 100) / 100;
+    const nextSeg: StudioCaptionSegment = {
+      id: `cap_manual_${Date.now().toString(36)}`,
+      startSec: Math.round(t * 100) / 100,
+      endSec: Math.max(Math.round((t + 0.4) * 100) / 100, end),
+      text: 'NOVA LEGENDA'
+    };
+    setCaptionsConfig((prev) => ({
+      ...prev,
+      enabled: true,
+      segments: [...prev.segments, nextSeg].sort((a, b) => a.startSec - b.startSec)
+    }));
+    setSelectedTarget({ kind: 'caption', id: 'dynamic-caption' });
+  }
+
+  function seekToCaptionSegment(seg: StudioCaptionSegment) {
+    const targetT = Math.max(0, seg.startSec + 0.05);
+    if (videoRef.current) {
+      videoRef.current.currentTime = targetT;
+    }
+    setCurrentTime(targetT);
+    setSelectedTarget({ kind: 'caption', id: 'dynamic-caption' });
+    renderVerticalFrame();
+  }
+
   function buildFinalCropConfig(): VerticalCropConfig {
     const overlayPngDataUrl = exportCleanOverlayPngDataUrl(
       textItemsRef.current,
@@ -1639,6 +1825,16 @@ export function VerticalEditorModal({
     const hasCustomStart = Number.isFinite(tStart) && tStart > 0.05;
     const hasCustomEnd =
       totalDur > 0 && Number.isFinite(tEnd) && tEnd > 0 && tEnd < totalDur - 0.05;
+    const effectiveEndForCaptions = hasCustomEnd
+      ? tEnd
+      : totalDur > 0
+        ? totalDur
+        : Number.POSITIVE_INFINITY;
+    const timedCaptions = exportTimedCaptionSprites(
+      captionsConfigRef.current,
+      hasCustomStart ? tStart : 0,
+      effectiveEndForCaptions
+    );
 
     return {
       layoutMode: layoutModeRef.current,
@@ -1651,7 +1847,8 @@ export function VerticalEditorModal({
           ? { trimEndSec: Math.round(totalDur * 100) / 100 }
           : {}),
       clipVolume: Math.round(effectiveVolume * 100) / 100,
-      overlayPngDataUrl
+      overlayPngDataUrl,
+      ...(timedCaptions.length > 0 ? { timedCaptions } : {})
     };
   }
 
@@ -2168,9 +2365,9 @@ export function VerticalEditorModal({
               </div>
             </div>
 
-            {/* Abas do Estúdio Criativo: Enquadramento | Textos na Tela | Logo / Marca d'Água */}
+            {/* Abas do Estúdio Criativo: Enquadramento | Legendas IA | Textos na Tela | Logo / Marca d'Água */}
             <div className="rounded-xl border border-white/[0.08] bg-[#09090b] p-3.5">
-              <div className="mb-3.5 grid grid-cols-3 gap-1.5 rounded-lg bg-[#121216] p-1">
+              <div className="mb-3.5 grid grid-cols-2 gap-1.5 rounded-lg bg-[#121216] p-1 sm:grid-cols-4">
                 <button
                   type="button"
                   onClick={() => setStudioTab('framing')}
@@ -2183,6 +2380,32 @@ export function VerticalEditorModal({
                 >
                   <Crop className="h-3.5 w-3.5" />
                   Enquadramento
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('captions')}
+                  className={cn(
+                    'inline-flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-bold transition cursor-pointer',
+                    studioTab === 'captions'
+                      ? 'bg-emerald-500 text-zinc-950 shadow'
+                      : 'text-zinc-400 hover:text-white'
+                  )}
+                >
+                  <Captions className="h-3.5 w-3.5" />
+                  Legendas IA
+                  {captionsConfig.segments.length > 0 && (
+                    <span
+                      className={cn(
+                        'rounded-full px-1.5 py-0.2 font-mono text-[10px]',
+                        studioTab === 'captions'
+                          ? 'bg-black/25 text-zinc-950'
+                          : 'bg-emerald-500/20 text-emerald-300'
+                      )}
+                    >
+                      {captionsConfig.segments.length}
+                    </span>
+                  )}
                 </button>
 
                 <button
@@ -2573,6 +2796,364 @@ export function VerticalEditorModal({
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* ABA 1.5: LEGENDAS DINÂMICAS POR IA (WHISPER NEURAL + GRAVAÇÃO MP4) */}
+              {studioTab === 'captions' && (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-emerald-400/20 bg-gradient-to-br from-emerald-500/[0.08] via-[#0E1513] to-[#121216] p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white">
+                          <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                          Legendas Virais Automáticas (IA)
+                        </span>
+                        <p className="mt-0.5 text-[11px] text-zinc-400">
+                          Transcreve a fala do trecho selecionado em blocos curtos sincronizados e grava direto no MP4 final.
+                        </p>
+                      </div>
+
+                      {captionsConfig.segments.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCaptionsConfig((prev) => ({ ...prev, enabled: !prev.enabled }))
+                          }
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer',
+                            captionsConfig.enabled
+                              ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                              : 'border-white/10 bg-zinc-900 text-zinc-400 hover:text-white'
+                          )}
+                        >
+                          {captionsConfig.enabled ? (
+                            <>
+                              <Eye className="h-3 w-3" />
+                              Visíveis no vídeo
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="h-3 w-3" />
+                              Ocultas
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Idioma + Qualidade + Botão Gerar IA */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex rounded-lg border border-white/10 bg-[#09090b] p-0.5">
+                        {(
+                          [
+                            { id: 'pt', label: 'PT-BR' },
+                            { id: 'en', label: 'EN' },
+                            { id: 'es', label: 'ES' }
+                          ] as const
+                        ).map((lang) => (
+                          <button
+                            key={lang.id}
+                            type="button"
+                            onClick={() => setCaptionLang(lang.id)}
+                            className={cn(
+                              'rounded-md px-2 py-1 text-[11px] font-bold transition cursor-pointer',
+                              captionLang === lang.id
+                                ? 'bg-white/15 text-white'
+                                : 'text-zinc-400 hover:text-white'
+                            )}
+                          >
+                            {lang.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="inline-flex rounded-lg border border-white/10 bg-[#09090b] p-0.5">
+                        {(
+                          [
+                            { id: 'fast', label: 'Turbo' },
+                            { id: 'accurate', label: 'Preciso' }
+                          ] as const
+                        ).map((q) => (
+                          <button
+                            key={q.id}
+                            type="button"
+                            onClick={() => setCaptionQuality(q.id)}
+                            className={cn(
+                              'rounded-md px-2 py-1 text-[11px] font-bold transition cursor-pointer',
+                              captionQuality === q.id
+                                ? 'bg-violet-500/30 text-violet-200'
+                                : 'text-zinc-400 hover:text-white'
+                            )}
+                          >
+                            {q.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!isVideoReady || isGeneratingCaptions}
+                        onClick={handleGenerateAiCaptions}
+                        className="inline-flex flex-1 min-w-[200px] items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-bold text-zinc-950 shadow-[0_0_20px_rgba(16,185,129,0.25)] transition hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isGeneratingCaptions ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Transcrevendo áudio com IA...
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="h-3.5 w-3.5" />
+                            {captionsConfig.segments.length > 0
+                              ? 'Regerar Legendas com IA'
+                              : 'Gerar Legendas Automáticas com IA'}
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {captionProgress && (isGeneratingCaptions || captionProgress.phase === 'done') && (
+                      <div className="space-y-1.5 rounded-lg border border-white/[0.06] bg-black/35 px-3 py-2">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-emerald-200">{captionProgress.message}</span>
+                          <span className="font-mono text-emerald-400">
+                            {captionProgress.percent}%
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                          <div
+                            style={{ width: `${captionProgress.percent}%` }}
+                            className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-violet-400 transition-all duration-300"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {captionError && (
+                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-200">
+                        {captionError}
+                      </div>
+                    )}
+
+                    {/* Estilo visual e tamanho/altura */}
+                    <div className="space-y-2.5 border-t border-white/[0.06] pt-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-zinc-300">
+                          Estilo das Legendas:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCaptionsConfig((prev) => ({ ...prev, uppercase: !prev.uppercase }))
+                          }
+                          className={cn(
+                            'rounded-md border px-2 py-0.5 text-[10px] font-bold transition cursor-pointer',
+                            captionsConfig.uppercase
+                              ? 'border-violet-400/40 bg-violet-500/20 text-violet-200'
+                              : 'border-white/10 bg-zinc-900 text-zinc-400'
+                          )}
+                        >
+                          CAIXA ALTA {captionsConfig.uppercase ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                        {CAPTION_STYLE_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              setCaptionsConfig((prev) => ({ ...prev, style: preset.id }))
+                            }
+                            className={cn(
+                              'flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition cursor-pointer',
+                              captionsConfig.style === preset.id
+                                ? 'border-emerald-400/60 bg-white/10 text-white shadow'
+                                : 'border-white/[0.07] bg-[#09090b] text-zinc-400 hover:text-white'
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'inline-block h-2.5 w-2.5 rounded-full',
+                                preset.swatchClass
+                              )}
+                            />
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <label className="space-y-1 text-[11px] text-zinc-400">
+                          <div className="flex items-center justify-between">
+                            <span>Tamanho da Fonte</span>
+                            <span className="font-mono text-zinc-200">
+                              {captionsConfig.fontSize}px
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={28}
+                            max={62}
+                            step={1}
+                            value={captionsConfig.fontSize}
+                            onChange={(e) =>
+                              setCaptionsConfig((prev) => ({
+                                ...prev,
+                                fontSize: Number(e.target.value)
+                              }))
+                            }
+                            className="w-full cursor-pointer accent-emerald-400"
+                          />
+                        </label>
+
+                        <label className="space-y-1 text-[11px] text-zinc-400">
+                          <div className="flex items-center justify-between">
+                            <span>Altura no Celular (ou arraste)</span>
+                            <span className="font-mono text-zinc-200">
+                              {Math.round(captionsConfig.y * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={12}
+                            max={88}
+                            step={1}
+                            value={Math.round(captionsConfig.y * 100)}
+                            onChange={(e) =>
+                              setCaptionsConfig((prev) => ({
+                                ...prev,
+                                y: Number(e.target.value) / 100
+                              }))
+                            }
+                            className="w-full cursor-pointer accent-emerald-400"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Opção rápida: Colar fala manual + Lista editável de trechos */}
+                  <div className="rounded-xl border border-white/[0.08] bg-[#121216] p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleAddCaptionAtCurrentTime}
+                          className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:border-emerald-400/40 hover:text-white transition cursor-pointer"
+                        >
+                          <Plus className="h-3 w-3 text-emerald-400" />
+                          + Trecho em {formatPreciseClock(currentTime)}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowManualCaptionBox((v) => !v)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-zinc-900/70 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:text-white transition cursor-pointer"
+                        >
+                          Colar fala manual
+                        </button>
+                      </div>
+
+                      {captionsConfig.segments.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCaptionsConfig((prev) => ({ ...prev, segments: [] }))
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-300 hover:text-rose-200 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Limpar tudo
+                        </button>
+                      )}
+                    </div>
+
+                    {showManualCaptionBox && (
+                      <div className="space-y-2 rounded-lg border border-white/[0.07] bg-[#09090b] p-2.5">
+                        <textarea
+                          rows={2}
+                          value={manualCaptionScript}
+                          onChange={(e) => setManualCaptionScript(e.target.value)}
+                          placeholder="Digite ou cole o que o streamer falou e distribuímos automaticamente no tempo do corte..."
+                          className="w-full rounded-md border border-white/10 bg-[#121216] px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-emerald-400/50"
+                        />
+                        <button
+                          type="button"
+                          disabled={!manualCaptionScript.trim()}
+                          onClick={handleApplyManualCaptionScript}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-violet-500 disabled:opacity-45 cursor-pointer"
+                        >
+                          Sincronizar fala no trecho selecionado
+                        </button>
+                      </div>
+                    )}
+
+                    {captionsConfig.segments.length > 0 ? (
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1 [scrollbar-width:thin]">
+                        {captionsConfig.segments.map((seg) => {
+                          const isActiveNow =
+                            currentTime >= seg.startSec - 0.05 && currentTime <= seg.endSec + 0.05;
+                          return (
+                            <div
+                              key={seg.id}
+                              className={cn(
+                                'flex items-center gap-2 rounded-lg border px-2 py-1.5 transition',
+                                isActiveNow
+                                  ? 'border-emerald-400/50 bg-emerald-500/10'
+                                  : 'border-white/[0.06] bg-[#09090b]'
+                              )}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => seekToCaptionSegment(seg)}
+                                title="Pular vídeo para este trecho"
+                                className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                              >
+                                {formatPreciseClock(seg.startSec)}
+                              </button>
+
+                              <input
+                                type="text"
+                                value={seg.text}
+                                maxLength={80}
+                                onFocus={() => seekToCaptionSegment(seg)}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setCaptionsConfig((prev) => ({
+                                    ...prev,
+                                    segments: prev.segments.map((s) =>
+                                      s.id === seg.id ? { ...s, text: val } : s
+                                    )
+                                  }));
+                                }}
+                                className="min-w-0 flex-1 bg-transparent text-xs font-medium text-white outline-none"
+                              />
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCaptionsConfig((prev) => ({
+                                    ...prev,
+                                    segments: prev.segments.filter((s) => s.id !== seg.id)
+                                  }))
+                                }
+                                title="Remover trecho"
+                                className="shrink-0 rounded p-1 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="py-2 text-center text-[11px] text-zinc-500">
+                        Clique em <strong className="text-emerald-300">Gerar Legendas Automáticas com IA</strong> acima para transcrever a voz do clipe sem custo.
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
 

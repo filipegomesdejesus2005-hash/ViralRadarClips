@@ -2597,3 +2597,183 @@ test('Dark SaaS Landing, dead-code cleanup, per-route lightweight APIs, My Clips
     'Scheduled TikTok snapshots route must enforce constant-time CRON_SECRET verification'
   );
 });
+
+test('9:16 Studio AI Auto-Captions, timed RGBA PNG FFmpeg burning, FFmpeg concurrency semaphore & legal scope compliance', async (t) => {
+  const rootDir = path.join(__dirname, '..');
+
+  const whisperSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'lib', 'browserWhisperCaptions.ts'),
+    'utf8'
+  );
+  const overlaySrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'lib', 'studio9x16Overlay.ts'),
+    'utf8'
+  );
+  const pipelineSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'lib', 'integrations', 'mediaPipeline.ts'),
+    'utf8'
+  );
+  const editorSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'VerticalEditorModal.tsx'),
+    'utf8'
+  );
+  const privacySrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'app', 'privacy', 'page.tsx'),
+    'utf8'
+  );
+
+  assert.ok(
+    whisperSrc.includes('groupWhisperChunksIntoViralSegments') &&
+      whisperSrc.includes('buildAutoTimedSegmentsFromScript') &&
+      whisperSrc.includes('generateAutoCaptionsForClip'),
+    'browserWhisperCaptions.ts must implement Whisper neural caption grouping and auto-timed script fallback'
+  );
+  assert.ok(
+    overlaySrc.includes('exportTimedCaptionSprites') &&
+      overlaySrc.includes('drawDynamicCaptionBlock'),
+    'studio9x16Overlay.ts must render live dynamic captions and export cropped timed PNG sprites'
+  );
+  assert.ok(
+    pipelineSrc.includes('withFfmpegConcurrencyLimit') &&
+      pipelineSrc.includes("'-threads',\n        '2'") &&
+      pipelineSrc.includes("enable='between(t,"),
+    'mediaPipeline.ts must enforce FFmpeg concurrency semaphore, -threads 2 cap, and timed caption overlay burning'
+  );
+  assert.ok(
+    editorSrc.includes('Legendas IA') &&
+      editorSrc.includes('handleGenerateAiCaptions') &&
+      editorSrc.includes('timedCaptions'),
+    'VerticalEditorModal.tsx must expose the Legendas IA tab and pass timedCaptions into final 9:16 renders'
+  );
+  assert.ok(
+    privacySrc.includes('user.info.stats') &&
+      privacySrc.includes('video.list') &&
+      privacySrc.includes('bg-[#070B0A]'),
+    'Privacy Policy must document TikTok Display API v2 scopes and match Obsidian-Emerald dark design'
+  );
+
+  // Execute real ffmpeg-static filtergraph with 2 timed RGBA PNG caption sprites + watermark -> 720x1280 MP4
+  const ffmpegStatic = require('ffmpeg-static');
+  const { execFileSync } = require('node:child_process');
+  const zlib = require('node:zlib');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vr-timed-captions-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  // Build valid minimal 32x16 RGBA PNG sprite in pure Node (no native deps)
+  function makeSolidRgbaPng(w, h, r, g, b, a) {
+    const crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) {
+        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+      crcTable[n] = c >>> 0;
+    }
+    const crc32 = (buf) => {
+      let c = 0xffffffff;
+      for (let i = 0; i < buf.length; i += 1) {
+        c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+      }
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (type, data) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length, 0);
+      const tBuf = Buffer.from(type, 'ascii');
+      const body = Buffer.concat([tBuf, data]);
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(crc32(body), 0);
+      return Buffer.concat([len, body, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 6; // RGBA
+    const raw = Buffer.alloc(h * (1 + w * 4));
+    for (let y = 0; y < h; y += 1) {
+      const rowOff = y * (1 + w * 4);
+      raw[rowOff] = 0;
+      for (let x = 0; x < w; x += 1) {
+        const px = rowOff + 1 + x * 4;
+        raw[px] = r;
+        raw[px + 1] = g;
+        raw[px + 2] = b;
+        raw[px + 3] = a;
+      }
+    }
+    return Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk('IHDR', ihdr),
+      chunk('IDAT', zlib.deflateSync(raw)),
+      chunk('IEND', Buffer.alloc(0))
+    ]);
+  }
+
+  const srcMp4 = path.join(tmpDir, 'src_speech.mp4');
+  const cap0Png = path.join(tmpDir, 'cap0.png');
+  const cap1Png = path.join(tmpDir, 'cap1.png');
+  const wmPng = path.join(tmpDir, 'wm.png');
+  const outMp4 = path.join(tmpDir, 'out_captioned_9x16.mp4');
+
+  fs.writeFileSync(cap0Png, makeSolidRgbaPng(160, 48, 250, 204, 21, 255));
+  fs.writeFileSync(cap1Png, makeSolidRgbaPng(180, 48, 83, 252, 24, 255));
+  fs.writeFileSync(wmPng, makeSolidRgbaPng(120, 28, 255, 255, 255, 74));
+
+  execFileSync(ffmpegStatic, [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc=size=640x360:rate=15:duration=1.0',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '2',
+    '-preset',
+    'ultrafast',
+    '-pix_fmt',
+    'yuv420p',
+    srcMp4
+  ]);
+
+  const filterGraph = [
+    '[0:v]crop=iw*0.72:ih*1:iw*0.14:ih*0,setsar=1,split=2[base_bg0][base_fg0]',
+    '[base_bg0]scale=64:80:force_original_aspect_ratio=increase,crop=64:80,boxblur=4:2,scale=720:1280:flags=bicubic,drawbox=x=0:y=0:w=720:h=1280:color=black@0.46:t=fill,setsar=1[base_bg]',
+    '[base_fg0]scale=720:1280:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1[base_fg]',
+    '[base_bg][base_fg]overlay=(W-w)/2:(H-h)/2:format=auto,setsar=1[base]',
+    '[1:v]format=rgba[capimg0]',
+    "[base][capimg0]overlay=280:880:enable='between(t,0.05,0.48)':format=auto[capv0]",
+    '[2:v]format=rgba[capimg1]',
+    "[capv0][capimg1]overlay=270:880:enable='between(t,0.5,0.95)':format=auto[capv1]",
+    '[3:v]format=rgba[wm]',
+    '[capv1][wm]overlay=24:460:format=auto,setsar=1[v]'
+  ].join(';');
+
+  execFileSync(ffmpegStatic, [
+    '-y',
+    '-i',
+    srcMp4,
+    '-i',
+    cap0Png,
+    '-i',
+    cap1Png,
+    '-i',
+    wmPng,
+    '-filter_complex',
+    filterGraph,
+    '-map',
+    '[v]',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '2',
+    '-preset',
+    'ultrafast',
+    '-pix_fmt',
+    'yuv420p',
+    outMp4
+  ]);
+
+  assert.ok(fs.existsSync(outMp4) && fs.statSync(outMp4).size > 1500);
+});

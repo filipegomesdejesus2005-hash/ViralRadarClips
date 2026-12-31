@@ -9,15 +9,15 @@ export const metadata: Metadata = {
 };
 
 export default function TermsOfServicePage() {
-  const lastUpdated = '05 de dezembro de 2026';
+  const lastUpdated = '31 de dezembro de 2026';
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-200 selection:bg-[#9146ff]/30">
+    <div className="min-h-screen bg-[#070B0A] text-[#F4F7F6] selection:bg-emerald-500/30">
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#09090b]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#070B0A]/85 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#9146ff] to-[#6d28d9] text-white shadow-[0_0_20px_rgba(145,70,255,0.35)]">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-violet-400/25 bg-gradient-to-br from-violet-500/25 to-emerald-500/20 text-emerald-300 shadow-[0_0_18px_rgba(16,185,129,0.2)]">
               <Zap className="h-4 w-4 fill-current" />
             </span>
             <span className="text-sm font-bold tracking-tight text-white">Viral Radar</span>
@@ -26,13 +26,13 @@ export default function TermsOfServicePage() {
           <div className="flex items-center gap-3 text-xs font-medium">
             <Link
               href="/privacy"
-              className="rounded-lg border border-white/[0.08] bg-[#121216] px-3 py-1.5 text-zinc-300 transition hover:border-purple-500/40 hover:text-white"
+              className="rounded-lg border border-white/[0.08] bg-[#0B1110]/90 px-3 py-1.5 text-zinc-300 transition hover:border-emerald-400/30 hover:text-white"
             >
               Política de Privacidade
             </Link>
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#9146ff]/15 px-3 py-1.5 text-[#d8b4fe] transition hover:bg-[#9146ff]/25"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/25 bg-violet-500/15 px-3 py-1.5 text-violet-200 transition hover:bg-violet-500/25"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               Início
@@ -44,17 +44,17 @@ export default function TermsOfServicePage() {
       {/* Main Content */}
       <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
         <div className="mb-10 space-y-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-purple-500/30 bg-purple-500/10 px-3 py-1 text-xs font-semibold text-purple-300">
+          <div className="inline-flex items-center gap-2 rounded-full border border-violet-500/30 bg-violet-500/10 px-3 py-1 text-xs font-semibold text-violet-300">
             <FileText className="h-3.5 w-3.5" />
             Termos de Serviço
           </div>
           <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
             Termos de Uso
           </h1>
-          <p className="text-sm text-zinc-400">Última atualização: {lastUpdated}</p>
+          <p className="text-sm text-[#94A39F]">Última atualização: {lastUpdated}</p>
         </div>
 
-        <div className="space-y-8 rounded-2xl border border-white/[0.08] bg-[#121216] p-6 sm:p-10 text-sm leading-relaxed text-zinc-300">
+        <div className="bento-card space-y-8 rounded-2xl border border-white/[0.06] bg-[#0B1110]/85 p-6 sm:p-10 text-sm leading-relaxed text-zinc-300">
           <section className="space-y-3">
             <h2 className="text-lg font-bold text-white">1. Aceitação dos Termos</h2>
             <p>
@@ -73,10 +73,11 @@ export default function TermsOfServicePage() {
             </h2>
             <p>
               O Viral Radar oferece ferramentas de monitoramento de métricas de clipes públicos e
-              transmissões ao vivo (Twitch e Kick), um editor de enquadramento vertical 9:16 no
-              navegador e integração opcional via OAuth 2.0 para publicação em contas do{' '}
-              <strong>TikTok</strong>, <strong>YouTube Shorts</strong> e{' '}
-              <strong>Instagram Reels</strong>.
+              transmissões ao vivo (Twitch e Kick), um Estúdio Vertical 9:16 com enquadramento,
+              legendas dinâmicas e marca d&apos;água, e integração opcional via OAuth 2.0 para
+              publicação e acompanhamento analítico de desempenho em contas do{' '}
+              <strong>TikTok</strong> (Content Posting API v2 e Display API v2), além de suporte
+              preparado para <strong>YouTube Shorts</strong> e <strong>Instagram Reels</strong>.
             </p>
             <p>
               Ao conectar ou utilizar integrações com plataformas terceiras no Viral Radar, você
