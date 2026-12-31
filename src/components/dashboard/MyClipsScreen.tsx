@@ -5,7 +5,11 @@ import { MyClipsPanel } from './MyClipsPanel';
 import { RadarWorkspaceShell, useRadarWorkspace } from './RadarWorkspaceShell';
 
 export function MyClipsScreen() {
-  const workspace = useRadarWorkspace({ redirectSearchToClips: true });
+  const workspace = useRadarWorkspace({
+    redirectSearchToClips: true,
+    loadClipsFeed: false,
+    defaultAutoRefresh: false
+  });
 
   return (
     <RadarWorkspaceShell workspace={workspace}>

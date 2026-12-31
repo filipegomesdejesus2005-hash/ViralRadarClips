@@ -1,30 +1,22 @@
-"use client";
-
-import type { ReactNode } from "react";
-import { motion, useReducedMotion } from "motion/react";
-import { cn } from "@/lib/utils";
-
-/**
- * Shared building blocks for the Folio landing page. Every section uses these
- * so buttons, type, spacing and surfaces stay the same from top to bottom.
- */
+import type { ReactNode } from 'react';
+import { cn } from '@/lib/utils';
 
 export const surfaces = {
-  plain: "bg-white dark:bg-neutral-950",
-  tinted: "bg-[#fafaf7] dark:bg-[#0e0e0c]",
+  plain: 'bg-transparent',
+  tinted: 'bg-[#0A100F]/80 border-y border-white/[0.05]'
 } as const;
 
 export const text = {
-  h3: "text-lg font-medium tracking-tight text-neutral-900 dark:text-white",
-  body: "text-sm/6 text-neutral-600 dark:text-neutral-400",
-  lead: "text-base text-pretty text-neutral-600 sm:text-lg dark:text-neutral-400",
+  h3: 'text-lg font-semibold tracking-tight text-[#F4F7F6]',
+  body: 'text-sm/6 text-[#94A39F]',
+  lead: 'text-base text-pretty text-[#94A39F] sm:text-lg'
 } as const;
 
 export function Section({
   id,
-  tone = "plain",
+  tone = 'plain',
   className,
-  children,
+  children
 }: {
   id?: string;
   tone?: keyof typeof surfaces;
@@ -35,9 +27,9 @@ export function Section({
     <section
       id={id}
       className={cn(
-        "w-full scroll-mt-16 px-4 py-20 sm:px-6 md:py-28 lg:px-8",
+        'w-full scroll-mt-20 px-4 py-18 sm:px-6 md:py-24 lg:px-8',
         surfaces[tone],
-        className,
+        className
       )}
     >
       <div className="mx-auto w-full max-w-7xl">{children}</div>
@@ -49,33 +41,32 @@ export function SectionHeader({
   title,
   description,
   action,
-  align = "split",
-  className,
+  align = 'split',
+  className
 }: {
   title: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
-  /** `split` puts the description beside the title on large screens. */
-  align?: "split" | "center" | "stack";
+  align?: 'split' | 'center' | 'stack';
   className?: string;
 }) {
   const heading = (
-    <h2 className="text-3xl font-medium tracking-tight text-balance text-neutral-900 sm:text-4xl lg:text-5xl dark:text-white">
+    <h2 className="text-3xl font-semibold tracking-tight text-balance text-[#F4F7F6] sm:text-4xl lg:text-[2.65rem] lg:leading-[1.12]">
       {title}
     </h2>
   );
 
-  if (align === "split") {
+  if (align === 'split') {
     return (
       <div
         className={cn(
-          "flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between lg:gap-16",
-          className,
+          'flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between lg:gap-14',
+          className
         )}
       >
         <div className="max-w-2xl">{heading}</div>
         {description || action ? (
-          <div className="flex max-w-md flex-col items-start gap-6">
+          <div className="flex max-w-md flex-col items-start gap-5">
             {description ? <p className={text.lead}>{description}</p> : null}
             {action}
           </div>
@@ -87,9 +78,9 @@ export function SectionHeader({
   return (
     <div
       className={cn(
-        "flex max-w-2xl flex-col gap-5",
-        align === "center" && "mx-auto items-center text-center",
-        className,
+        'flex max-w-2xl flex-col gap-4',
+        align === 'center' && 'mx-auto items-center text-center',
+        className
       )}
     >
       {heading}
@@ -99,46 +90,37 @@ export function SectionHeader({
   );
 }
 
-const PRESS = { scale: 0.96 } as const;
-const PRESS_TRANSITION = { duration: 0.12, ease: [0.23, 1, 0.32, 1] } as const;
-
 const buttonVariants = {
   solid:
-    "bg-[#1a1a1a] text-white hover:bg-black dark:bg-[#f4f4f0] dark:text-[#1c1c1a] dark:hover:bg-white",
+    'bg-gradient-to-r from-[#7C3AED] to-[#8B5CF6] text-white shadow-[0_0_24px_rgba(124,58,237,0.32)] hover:brightness-110 ring-1 ring-violet-400/30',
+  emerald:
+    'bg-emerald-500 text-zinc-950 font-semibold shadow-[0_0_24px_rgba(16,185,129,0.28)] hover:bg-emerald-400',
   outline:
-    "bg-white text-[#1a1a1a] ring-1 ring-black/10 hover:bg-neutral-50 dark:bg-[#1c1c1a] dark:text-[#f4f4f0] dark:ring-white/12 dark:hover:bg-neutral-900",
+    'bg-[#0E1514]/90 text-[#F4F7F6] ring-1 ring-white/[0.1] hover:bg-[#141E1C] hover:ring-emerald-400/30'
 } as const;
 
 export function Button({
   href,
-  variant = "solid",
+  variant = 'solid',
   className,
-  children,
+  children
 }: {
   href: string;
   variant?: keyof typeof buttonVariants;
   className?: string;
   children: ReactNode;
 }) {
-  const shouldReduceMotion = useReducedMotion();
-
   return (
-    <motion.a
+    <a
       href={href}
-      whileTap={shouldReduceMotion ? undefined : PRESS}
-      transition={PRESS_TRANSITION}
       className={cn(
-        "relative inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full px-4 py-2 text-base font-medium sm:min-h-9 sm:px-3.5 sm:py-1.5 sm:text-sm",
-        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1a1a1a] dark:focus-visible:outline-[#f4f4f0]",
+        'relative inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4.5 py-2.5 text-sm font-medium transition duration-150 active:scale-[0.98]',
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400',
         buttonVariants[variant],
-        className,
+        className
       )}
     >
       {children}
-      <span
-        aria-hidden="true"
-        className="absolute top-1/2 left-1/2 size-[max(100%,2.75rem)] -translate-1/2 pointer-fine:hidden"
-      />
-    </motion.a>
+    </a>
   );
 }

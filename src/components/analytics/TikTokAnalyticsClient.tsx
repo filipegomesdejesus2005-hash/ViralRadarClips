@@ -49,6 +49,10 @@ import {
 } from 'recharts';
 import { cn } from '@/lib/utils';
 import { DarkSelect, SegmentedPills } from '@/components/ui/DarkSelect';
+import {
+  RadarWorkspaceShell,
+  useRadarWorkspace
+} from '@/components/dashboard/RadarWorkspaceShell';
 import type {
   TikTokAnalyticsPayload,
   TikTokAnalyticsPeriod,
@@ -247,7 +251,11 @@ function AnalyticsSkeletonGrid() {
 }
 
 export function TikTokAnalyticsClient() {
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const workspace = useRadarWorkspace({
+    redirectSearchToClips: true,
+    loadClipsFeed: false,
+    defaultAutoRefresh: false
+  });
   const [period, setPeriod] = useState<TikTokAnalyticsPeriod>('30d');
   const [demoMode, setDemoMode] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -382,152 +390,17 @@ export function TikTokAnalyticsClient() {
     payload?.reconnectUrl ||
     '/api/integrations/tiktok/connect?scopes=analytics&returnTo=/analytics';
 
-  const navLinks = [
-    { href: '/dashboard', label: 'Visão Geral', icon: <LayoutGrid className="h-4 w-4" />, active: false },
-    { href: '/ao-vivo', label: 'Ao Vivo', icon: <Radio className="h-4 w-4" />, active: false },
-    { href: '/clipes', label: 'Clipes', icon: <Flame className="h-4 w-4" />, active: false },
-    { href: '/meus-clipes', label: 'Meus Clipes', icon: <Scissors className="h-4 w-4" />, active: false },
-    { href: '/integracoes', label: 'Integrações', icon: <Link2 className="h-4 w-4" />, active: false },
-    { href: '/analytics', label: 'Analytics TikTok', icon: <BarChart3 className="h-4 w-4" />, active: true }
-  ];
-
-  const sidebarNav = (
-    <div className="flex h-full flex-col justify-between border-r border-white/[0.06] bg-[#0B100F] text-zinc-100">
-      <div>
-        <div className="flex h-[53px] items-center justify-between border-b border-white/[0.06] px-4">
-          <Link href="/dashboard" className="group flex items-center gap-2.5">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-400/30 bg-emerald-500/15 text-emerald-300 shadow-[0_0_18px_rgba(16,185,129,0.2)]">
-              <Zap className="h-3.5 w-3.5 fill-emerald-300/20" />
-            </span>
-            <span className="text-[15px] font-semibold tracking-tight text-white">
-              Viral Radar
-            </span>
-          </Link>
-          <button
-            type="button"
-            onClick={() => setMobileNavOpen(false)}
-            aria-label="Fechar menu"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white lg:hidden cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <nav className="space-y-0.5 px-2.5 py-3">
-          {navLinks.map((item) => (
-            <Link
-              key={item.label}
-              href={item.href}
-              onClick={() => setMobileNavOpen(false)}
-              className={cn(
-                'relative flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium transition',
-                item.active
-                  ? 'bg-[#131B19] text-white ring-1 ring-emerald-400/25 shadow-xs'
-                  : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
-              )}
-            >
-              {item.active && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r-full bg-emerald-400"
-                />
-              )}
-              <span className={item.active ? 'text-emerald-300' : 'text-zinc-500'}>
-                {item.icon}
-              </span>
-              <span className="truncate">{item.label}</span>
-            </Link>
-          ))}
-        </nav>
-      </div>
-
-      {/* Resumo da Conta TikTok no rodapé da sidebar */}
-      <div className="border-t border-white/[0.06] bg-[#080C0B] p-3">
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-            Canal Monitorado
-          </span>
-          <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-            <SiTiktok className="h-2.5 w-2.5" />
-            Display v2
-          </span>
-        </div>
-
-        {payload?.account && !payload.isDemo ? (
-          <div className="rounded-xl border border-white/[0.06] bg-[#0E1312] p-2.5">
-            <div className="flex items-center gap-2">
-              <AccountAvatar
-                src={payload.account.avatarUrl}
-                name={payload.account.handle}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-medium text-white">
-                  {payload.account.handle}
-                </div>
-                <div className="truncate text-[11px] text-zinc-400">
-                  {payload.accountStats?.followerCount != null ? (
-                    <>
-                      <span className="font-mono tabular-nums text-emerald-300">
-                        {formatPtBrCompact(payload.accountStats.followerCount)}
-                      </span>{' '}
-                      seguidores
-                    </>
-                  ) : (
-                    payload.account.displayName
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <a
-            href={reconnectHref}
-            className="flex h-8.5 w-full items-center justify-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-500/15 px-3 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/25 hover:text-white"
-          >
-            <SiTiktok className="h-3.5 w-3.5" />
-            Conectar TikTok
-          </a>
-        )}
-      </div>
-    </div>
-  );
-
   return (
-    <div className="relative min-h-screen bg-[#070B0A] font-sans text-zinc-100">
-      {/* Glow radial esmeralda sutil no topo */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-0 h-96 lg:left-60 bg-[radial-gradient(ellipse_62%_48%_at_48%_-12%,rgba(16,185,129,0.08)_0%,rgba(124,58,237,0.04)_48%,transparent_75%)]"
-      />
-
-      {/* Sidebar fixa Desktop */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:w-60 lg:flex-col">
-        {sidebarNav}
-      </aside>
-
-      {/* Drawer Mobile */}
-      {mobileNavOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true">
-          <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-sm"
-            onClick={() => setMobileNavOpen(false)}
-          />
-          <aside className="relative z-10 flex h-dvh w-64 max-w-[84vw] flex-col shadow-2xl">
-            {sidebarNav}
-          </aside>
-        </div>
-      )}
-
-      {/* Área Principal */}
-      <div className="relative z-10 flex min-h-screen flex-col lg:pl-60">
-        {/* Header Superior */}
-        <header className="border-b border-white/[0.06] bg-[#070B0A]/85 px-4 py-3 backdrop-blur-md lg:px-6">
-          <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3">
+    <RadarWorkspaceShell workspace={workspace} showTopbar={false}>
+      <div className="space-y-4">
+        {/* Header Superior da Tela Analytics TikTok */}
+        <header className="rounded-2xl border border-white/[0.06] bg-[#0B1110]/85 px-4 py-3 backdrop-blur-xl">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             {/* Esquerda: Título Analytics + Badge da Conta Conectada */}
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => setMobileNavOpen(true)}
+                onClick={() => workspace.setMobileMenuOpen(true)}
                 aria-label="Abrir menu"
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.06] bg-[#0E1312] text-zinc-300 hover:text-white lg:hidden cursor-pointer"
               >
@@ -646,7 +519,7 @@ export function TikTokAnalyticsClient() {
         </header>
 
         {/* Conteúdo Bento Grid */}
-        <main className="mx-auto w-full max-w-[1400px] flex-1 space-y-4 px-4 py-5 pb-16 lg:px-6">
+        <div className="space-y-4">
           {bannerMessage && (
             <div
               className={cn(
@@ -1747,7 +1620,7 @@ export function TikTokAnalyticsClient() {
               </section>
             </>
           )}
-        </main>
+        </div>
       </div>
 
       {/* Modal de Inspeção Rápida de Métricas do Vídeo */}
@@ -1882,6 +1755,6 @@ export function TikTokAnalyticsClient() {
           </div>
         </div>
       )}
-    </div>
+    </RadarWorkspaceShell>
   );
 }

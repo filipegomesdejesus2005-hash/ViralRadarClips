@@ -5,7 +5,11 @@ import { IntegrationsPanel } from './IntegrationsPanel';
 import { RadarWorkspaceShell, useRadarWorkspace } from './RadarWorkspaceShell';
 
 export function IntegrationsScreen() {
-  const workspace = useRadarWorkspace({ redirectSearchToClips: true });
+  const workspace = useRadarWorkspace({
+    redirectSearchToClips: true,
+    loadClipsFeed: false,
+    defaultAutoRefresh: false
+  });
 
   return (
     <RadarWorkspaceShell workspace={workspace}>

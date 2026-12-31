@@ -719,6 +719,22 @@ function createApp(deps = {}) {
         profile_url: `https://twitch.tv/${ch.broadcaster_login}`
       }));
 
+      const includeClips = req.query.include_clips !== '0';
+      if (!includeClips) {
+        return res.json({
+          user: {
+            display_name: currentUser.display_name,
+            profile_image_url: currentUser.profile_image_url
+          },
+          channels: enrichedChannels,
+          livestreams,
+          totalClipsCount: 0,
+          monitoredChannelsCount: enrichedChannels.length,
+          totalFollowedCount: enrichedChannels.length,
+          clips: []
+        });
+      }
+
       const now = Date.now();
       const startedAtMs = now - days * 24 * 60 * 60 * 1000;
       const startedAt = new Date(startedAtMs).toISOString();

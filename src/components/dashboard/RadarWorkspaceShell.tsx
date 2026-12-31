@@ -95,8 +95,18 @@ export function sortClipsList(clips: ClipItem[], sortBy: SortMode): ClipItem[] {
   return copy;
 }
 
-export function useRadarWorkspace(options: { redirectSearchToClips?: boolean } = {}) {
-  const { redirectSearchToClips = false } = options;
+export function useRadarWorkspace(
+  options: {
+    redirectSearchToClips?: boolean;
+    loadClipsFeed?: boolean;
+    defaultAutoRefresh?: boolean;
+  } = {}
+) {
+  const {
+    redirectSearchToClips = false,
+    loadClipsFeed = true,
+    defaultAutoRefresh = true
+  } = options;
   const router = useRouter();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -104,7 +114,7 @@ export function useRadarWorkspace(options: { redirectSearchToClips?: boolean } =
   const [searchInput, setSearchInput] = useState('');
   const [days, setDays] = useState('7');
   const [sortBy, setSortBy] = useState<SortMode>('velocity');
-  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [autoRefresh, setAutoRefresh] = useState(defaultAutoRefresh);
   const [autoRefreshCountdown, setAutoRefreshCountdown] = useState(30);
   const [isSyncing, setIsSyncing] = useState(false);
   const [twitchClipsLoading, setTwitchClipsLoading] = useState(false);
@@ -412,9 +422,13 @@ export function useRadarWorkspace(options: { redirectSearchToClips?: boolean } =
           headers.Authorization = `Bearer ${activeToken}`;
         }
         const apiSort = targetSort === 'az' ? 'velocity' : targetSort;
-        const res = await fetch(`/api/followed-feed?days=${targetDays}&sort=${apiSort}`, {
-          headers
-        });
+        const clipsParam = loadClipsFeed ? '' : '&include_clips=0';
+        const res = await fetch(
+          `/api/followed-feed?days=${targetDays}&sort=${apiSort}${clipsParam}`,
+          {
+            headers
+          }
+        );
         if (res.status === 401) {
           localStorage.removeItem('twitch_user_token');
           setTwitchToken(null);
@@ -451,7 +465,7 @@ export function useRadarWorkspace(options: { redirectSearchToClips?: boolean } =
         }
       }
     },
-    [twitchToken, days, sortBy]
+    [twitchToken, days, sortBy, loadClipsFeed]
   );
 
   const loadUnifiedFeed = useCallback(
@@ -462,25 +476,27 @@ export function useRadarWorkspace(options: { redirectSearchToClips?: boolean } =
       targetSort = sortBy
     ) => {
       setIsSyncing(true);
-      setTwitchClipsLoading(true);
-      setKickClipsLoading(true);
+      setTwitchClipsLoading(loadClipsFeed);
+      setKickClipsLoading(loadClipsFeed);
       try {
         const twitchPromise = fetchTwitchFollowed(tokenOverride, targetDays, targetSort).finally(
           () => setTwitchClipsLoading(false)
         );
-        const kickFeedPromise = fetchKickFeed(null, false, targetDays, targetSort)
-          .then((kickRes) => {
-            if (kickRes && kickRes.clipsCount === 0 && kickRes.pendingColdChannels > 0) {
-              setTimeout(() => {
-                setKickClipsLoading(true);
-                void fetchKickFeed(null, false, targetDays, targetSort)
-                  .catch(() => {})
-                  .finally(() => setKickClipsLoading(false));
-              }, 1200);
-            }
-          })
-          .catch(() => {})
-          .finally(() => setKickClipsLoading(false));
+        const kickFeedPromise = loadClipsFeed
+          ? fetchKickFeed(null, false, targetDays, targetSort)
+              .then((kickRes) => {
+                if (kickRes && kickRes.clipsCount === 0 && kickRes.pendingColdChannels > 0) {
+                  setTimeout(() => {
+                    setKickClipsLoading(true);
+                    void fetchKickFeed(null, false, targetDays, targetSort)
+                      .catch(() => {})
+                      .finally(() => setKickClipsLoading(false));
+                  }, 1200);
+                }
+              })
+              .catch(() => {})
+              .finally(() => setKickClipsLoading(false))
+          : Promise.resolve();
 
         await Promise.all([
           fetchKickSession(),
@@ -505,6 +521,7 @@ export function useRadarWorkspace(options: { redirectSearchToClips?: boolean } =
       fetchKickLivestreams,
       fetchTwitchFollowed,
       fetchKickFeed,
+      loadClipsFeed,
       days,
       sortBy
     ]

@@ -1,10 +1,15 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
+  AlertTriangle,
+  BarChart3,
   Calendar,
+  CheckCircle2,
   Clock,
   Download,
+  ExternalLink,
   Eye,
   Flame,
   Loader2,
@@ -13,6 +18,7 @@ import {
   RefreshCw,
   Scissors,
   Search,
+  Send,
   Smartphone,
   X
 } from 'lucide-react';
@@ -20,6 +26,7 @@ import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from 'react-icons/
 import { cn } from '@/lib/utils';
 import { formatCompactNumber } from '@/lib/format';
 import { DarkSelect, SegmentedPills } from '@/components/ui/DarkSelect';
+import type { PublishJobRecord } from '@/lib/integrations/types';
 import {
   BrandGradientText,
   PLATFORM_ACCENT,
@@ -195,6 +202,32 @@ export function MyClipsPanel({
   const [activeChannelQuery, setActiveChannelQuery] = useState('');
   const [manualTwitchNick, setManualTwitchNick] = useState('');
   const [manualKickNick, setManualKickNick] = useState('');
+
+  // Seção integrada: Cortes Criados nas Lives vs. Histórico de Envios 9:16 (TikTok)
+  const [activeViewSection, setActiveViewSection] = useState<'authored' | 'published'>('authored');
+  const [publishJobs, setPublishJobs] = useState<PublishJobRecord[]>([]);
+  const [jobsLoading, setJobsLoading] = useState(false);
+  const [jobStatusFilter, setJobStatusFilter] = useState<'all' | 'published' | 'processing' | 'failed'>('all');
+
+  const fetchPublishJobsHistory = useCallback(async () => {
+    setJobsLoading(true);
+    try {
+      const res = await fetch('/api/integrations/publish', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { jobs?: PublishJobRecord[] };
+      if (Array.isArray(data.jobs)) {
+        setPublishJobs(data.jobs);
+      }
+    } catch {
+      // ignore offline/unauthenticated fallback
+    } finally {
+      setJobsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchPublishJobsHistory();
+  }, [fetchPublishJobsHistory]);
 
   const activeScanAbortRef = useRef<AbortController | null>(null);
 
@@ -545,8 +578,9 @@ export function MyClipsPanel({
 
             <button
               type="button"
-              disabled={loading && !backgroundScanning}
+              disabled={(loading && !backgroundScanning) || jobsLoading}
               onClick={() => {
+                void fetchPublishJobsHistory();
                 setScannedChannels({ twitch: 0, kick: 0 });
                 void runProgressiveScan({ forceRefresh: true });
               }}
@@ -555,7 +589,7 @@ export function MyClipsPanel({
               <RefreshCw
                 className={cn(
                   'h-3.5 w-3.5 text-emerald-300',
-                  (loading || backgroundScanning) && 'animate-spin'
+                  (loading || backgroundScanning || jobsLoading) && 'animate-spin'
                 )}
               />
               {backgroundScanning ? 'Sincronizando...' : 'Atualizar'}
@@ -563,8 +597,39 @@ export function MyClipsPanel({
           </div>
         </div>
 
+        {/* Alternador entre Clipes Criados nas Lives e Histórico de Cortes 9:16 Publicados */}
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.06] pt-3.5">
+          <SegmentedPills
+            value={activeViewSection}
+            onChange={(next) => setActiveViewSection(next)}
+            ariaLabel="Alternar entre clipes criados nas lives e cortes publicados no TikTok"
+            options={[
+              {
+                value: 'authored',
+                label: `Criados nas Lives (${clips.length})`,
+                icon: <Scissors className="h-3.5 w-3.5 text-emerald-300" />
+              },
+              {
+                value: 'published',
+                label: `Enviados ao TikTok (${publishJobs.length})`,
+                icon: <Send className="h-3.5 w-3.5 text-violet-300" />
+              }
+            ]}
+          />
+
+          {publishJobs.length > 0 && (
+            <Link
+              href="/analytics"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 transition hover:border-emerald-400/40 hover:bg-emerald-500/20 hover:text-white"
+            >
+              <BarChart3 className="h-3.5 w-3.5 text-emerald-300" />
+              Ver métricas no Analytics TikTok →
+            </Link>
+          )}
+        </div>
+
         {/* Barra de progresso não-bloqueante em 2º plano */}
-        {(backgroundScanning || scanPaused) && totalSum > 0 && (
+        {activeViewSection === 'authored' && (backgroundScanning || scanPaused) && totalSum > 0 && (
           <div className="mt-3.5 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] px-3.5 py-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 text-emerald-200">
@@ -617,6 +682,8 @@ export function MyClipsPanel({
         )}
 
         {/* Resumo rápido: Quantidade, Canais Clipados e Minutos Totais */}
+        {activeViewSection === 'authored' ? (
+        <>
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="bento-tile px-3.5 py-2.5">
             <span className="font-sans text-[11px] font-semibold uppercase tracking-wide text-[#94A39F]">
@@ -812,7 +879,183 @@ export function MyClipsPanel({
             </button>
           </form>
         )}
+        </>
+        ) : (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.06] pt-4">
+            <SegmentedPills
+              value={jobStatusFilter}
+              onChange={(next) => setJobStatusFilter(next)}
+              ariaLabel="Filtrar cortes publicados por status"
+              options={[
+                { value: 'all', label: `Todos (${publishJobs.length})` },
+                {
+                  value: 'published',
+                  label: `Publicados (${publishJobs.filter((j) => j.status === 'published').length})`
+                },
+                {
+                  value: 'processing',
+                  label: `Em fila (${publishJobs.filter((j) => j.status === 'pending' || j.status === 'publishing').length})`
+                },
+                {
+                  value: 'failed',
+                  label: `Com erro (${publishJobs.filter((j) => j.status === 'error').length})`
+                }
+              ]}
+            />
+            <span className="text-xs text-[#94A39F]">
+              Histórico salvo no banco de dados dos cortes 9:16 enviados pelas suas contas conectadas.
+            </span>
+          </div>
+        )}
       </div>
+
+      {activeViewSection === 'published' ? (
+        (() => {
+          const filteredJobs = publishJobs.filter((job) => {
+            if (jobStatusFilter === 'published') {
+              return job.status === 'published';
+            }
+            if (jobStatusFilter === 'processing') {
+              return job.status === 'pending' || job.status === 'publishing';
+            }
+            if (jobStatusFilter === 'failed') {
+              return job.status === 'error';
+            }
+            return true;
+          });
+
+          if (jobsLoading && publishJobs.length === 0) {
+            return (
+              <div className="bento-card flex flex-col items-center justify-center gap-3 py-14 text-center">
+                <Loader2 className="h-6 w-6 animate-spin text-emerald-400" />
+                <p className="text-sm font-semibold text-[#F4F7F6]">
+                  Carregando histórico de cortes enviados ao TikTok...
+                </p>
+              </div>
+            );
+          }
+
+          if (filteredJobs.length === 0) {
+            return (
+              <div className="bento-card border-dashed px-6 py-12 text-center">
+                <Send className="mx-auto h-7 w-7 text-violet-300" />
+                <p className="mt-2.5 text-sm font-semibold text-[#F4F7F6]">
+                  {publishJobs.length === 0
+                    ? 'Nenhum corte 9:16 enviado ao TikTok registrado ainda'
+                    : 'Nenhum envio encontrado para este filtro de status'}
+                </p>
+                <p className="mx-auto mt-1 max-w-md text-xs text-[#94A39F]">
+                  Abra qualquer clipe no Estúdio Vertical 9:16 e clique em Publicar no TikTok para acompanhar o status e o link direto aqui.
+                </p>
+              </div>
+            );
+          }
+
+          return (
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+              {filteredJobs.map((job) => {
+                const isDone = job.status === 'published';
+                const isErr = job.status === 'error';
+                return (
+                  <article
+                    key={job.id}
+                    className="bento-card flex flex-col justify-between p-4"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2.5">
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
+                            isDone
+                              ? 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300'
+                              : isErr
+                                ? 'border-rose-400/30 bg-rose-500/15 text-rose-300'
+                                : 'border-violet-400/30 bg-violet-500/15 text-violet-200'
+                          )}
+                        >
+                          {isDone ? (
+                            <CheckCircle2 className="h-3 w-3" />
+                          ) : isErr ? (
+                            <AlertTriangle className="h-3 w-3" />
+                          ) : (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          {isDone ? 'Publicado' : isErr ? 'Erro no envio' : 'Processando'}
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums text-[#647470]">
+                          {formatClipCreatedDay(job.createdAt)}
+                        </span>
+                      </div>
+
+                      <h3
+                        title={job.clipTitle}
+                        className="mt-3 line-clamp-2 text-sm font-semibold text-[#F4F7F6]"
+                      >
+                        {job.clipTitle || 'Corte Vertical 9:16'}
+                      </h3>
+
+                      <div className="mt-3 space-y-1.5">
+                        {(job.targets || []).map((t) => (
+                          <div
+                            key={`${job.id}:${t.provider}`}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.05] bg-[#090E0D] px-3 py-2 text-xs"
+                          >
+                            <span className="inline-flex min-w-0 items-center gap-1.5 text-[#F4F7F6]">
+                              {t.provider === 'tiktok' ? (
+                                <SiTiktok className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                              ) : t.provider === 'instagram' ? (
+                                <SiInstagram className="h-3.5 w-3.5 shrink-0 text-pink-400" />
+                              ) : (
+                                <SiYoutube className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                              )}
+                              <span className="truncate font-mono text-[11px]">
+                                {t.handle || t.provider}
+                              </span>
+                            </span>
+
+                            {t.externalUrl ? (
+                              <a
+                                href={t.externalUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-300 hover:text-emerald-200"
+                              >
+                                Abrir post
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            ) : t.status === 'published' ? (
+                              <Link
+                                href="/analytics"
+                                className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-300 hover:text-emerald-200"
+                              >
+                                Ver Analytics →
+                              </Link>
+                            ) : (
+                              <span className="shrink-0 font-mono text-[10px] text-[#94A39F]">
+                                {t.status}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      {isErr &&
+                        job.targets?.some((t) => Boolean(t.errorMessage)) && (
+                          <p className="mt-2.5 rounded-lg border border-rose-500/20 bg-rose-500/[0.07] px-2.5 py-1.5 text-[11px] text-rose-200">
+                            {job.targets.find((t) => t.errorMessage)?.errorMessage}
+                          </p>
+                        )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          );
+        })()
+      ) : null}
+
+      {activeViewSection === 'authored' && (
+      <>
 
       {error && (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
@@ -1035,6 +1278,8 @@ export function MyClipsPanel({
             );
           })}
         </div>
+      )}
+      </>
       )}
     </section>
   );

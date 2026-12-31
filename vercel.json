@@ -1,4 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "nextjs"
+  "framework": "nextjs",
+  "schedules": {
+    "tiktok-daily-snapshots": {
+      "schedule": "0 6 * * *",
+      "timezone": "America/Sao_Paulo",
+      "path": "/api/schedules/tiktok-snapshots",
+      "requestMethod": "POST"
+    }
+  }
 }

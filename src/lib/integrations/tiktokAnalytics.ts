@@ -1063,3 +1063,73 @@ export async function getTikTokAnalyticsForUser(params: {
     snapshots
   };
 }
+
+/**
+ * Executa a coleta diária automática de snapshots reais do TikTok para todas as contas conectadas
+ * no banco PostgreSQL que já possuem permissão de leitura da Display API v2.
+ */
+export async function runScheduledTikTokDailySnapshots(
+  fetchImpl: typeof fetch = fetch
+): Promise<{
+  totalEligibleAccounts: number;
+  syncedAccounts: number;
+  failedAccounts: number;
+}> {
+  if (!isPostgresConfigured()) {
+    return { totalEligibleAccounts: 0, syncedAccounts: 0, failedAccounts: 0 };
+  }
+
+  const { rows } = await dbQuery<{
+    user_id: string;
+    provider_account_id: string;
+    scopes_json: string[];
+  }>(
+    `SELECT user_id, provider_account_id, scopes_json
+       FROM social_accounts
+      WHERE provider = 'tiktok'
+      ORDER BY updated_at DESC`
+  );
+
+  const seenAccounts = new Set<string>();
+  const eligibleUsers: string[] = [];
+
+  for (const row of rows) {
+    const scopes = Array.isArray(row.scopes_json) ? row.scopes_json : [];
+    const hasDisplayScope =
+      scopes.includes('video.list') || scopes.includes('user.info.stats');
+    if (!hasDisplayScope || !row.user_id || !row.provider_account_id) continue;
+    if (seenAccounts.has(row.provider_account_id)) continue;
+    seenAccounts.add(row.provider_account_id);
+    eligibleUsers.push(row.user_id);
+  }
+
+  const store = getSocialIntegrationsStore();
+  let syncedAccounts = 0;
+  let failedAccounts = 0;
+
+  for (const userId of eligibleUsers) {
+    try {
+      await store.hydrateUser(null, userId);
+      const res = await getTikTokAnalyticsForUser({
+        userId,
+        period: '30d',
+        forceRefresh: true,
+        demoMode: false,
+        fetchImpl
+      });
+      if (res.status === 'ok') {
+        syncedAccounts += 1;
+      } else {
+        failedAccounts += 1;
+      }
+    } catch {
+      failedAccounts += 1;
+    }
+  }
+
+  return {
+    totalEligibleAccounts: eligibleUsers.length,
+    syncedAccounts,
+    failedAccounts
+  };
+}

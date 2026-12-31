@@ -1,125 +1,112 @@
-import { cn } from "@/lib/utils";
-import { IconCheck } from "@tabler/icons-react";
-import React from "react";
-import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from "react-icons/si";
-import {
-  Button,
-  Section,
-  SectionHeader,
-  text,
-} from "@/components/saas-landing-page/ui";
+import { Check } from 'lucide-react';
+import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from 'react-icons/si';
+import { Button, Section, SectionHeader, text } from '@/components/saas-landing-page/ui';
 
-const betaCoreFeatures = [
-  "Monitoramento simultâneo de canais seguidos na Twitch e na Kick",
-  "Ranking em tempo real por views/hora, visualizações totais e data",
-  "Conversão automática de clipes HLS (.m3u8) da Kick para MP4 limpo",
-  "Estúdio Vertical 9:16 com detecção automática de webcam por IA",
-  "Renderização rápida em MP4 H.264/AAC no servidor (sem travar o PC)",
-  "Publicação direta via OAuth 2.0 no TikTok, Instagram Reels e YouTube Shorts",
-  "Fila Turbo em 2º plano para enviar vários cortes seguidos sem esperar",
-  "Atualização automática do radar a cada 60 segundos",
+const BETA_FEATURES = [
+  'Monitoramento simultâneo de canais seguidos e multistreams na Twitch e Kick',
+  'Ranking em tempo real por views/hora, visualizações totais, recentes e A–Z',
+  'Conversão automática de clipes HLS (.m3u8) da Kick para MP4 limpo',
+  'Estúdio Vertical 9:16 com auto-scanner de Webcam IA e Cinema-Fit até 100% da tela',
+  'Frases e @arrobas fixas na tela + #hashtags automáticas sem redigitar "#"',
+  'Publicação direta no TikTok via Content Posting API v2 + Fila Turbo em 2º plano',
+  'Painel Analytics TikTok (Display API v2) com views, engajamento e snapshots diários',
+  'Download livre do MP4 9:16 renderizado no servidor para postar em qualquer rede'
 ];
 
-const platformHighlights = [
-  "OAuth oficial Twitch & Kick (PKCE)",
-  "TikTok Content Posting API v2",
-  "Instagram Reels via Meta Graph API",
-  "YouTube Shorts 9:16 nativo",
-  "Tokens criptografados (AES-256-GCM)",
-  "Limpeza automática de cache a cada 5 min",
+const SECURITY_AND_STATUS = [
+  { label: 'OAuth oficial Twitch & Kick (PKCE)', status: 'active' as const },
+  { label: 'TikTok Direct Post + Analytics v2', status: 'active' as const },
+  { label: 'Criptografia AES-256-GCM + RLS', status: 'active' as const },
+  { label: 'Limpeza automática de cache (5 min)', status: 'active' as const },
+  { label: 'Publicação direta Instagram Reels', status: 'soon' as const },
+  { label: 'Publicação direta YouTube Shorts', status: 'soon' as const }
 ];
 
 export function Pricing() {
   return (
-    <Section id="pricing" tone="tinted">
+    <Section id="pricing">
       <SectionHeader
         align="center"
         title="100% Gratuito durante o Beta Aberto"
-        description="Todos os recursos de monitoramento, edição vertical 9:16 e publicação direta estão liberados gratuitamente para clipadores e canais de cortes."
+        description="Acesso completo ao radar Twitch + Kick, Estúdio Vertical 9:16, publicação direta no TikTok e Analytics sem cartão de crédito."
       />
 
-      <div className="mx-auto mt-12 max-w-4xl md:mt-16">
-        <div className="flex flex-col rounded-3xl bg-white p-6 shadow-lg shadow-black/5 ring-1 ring-black/10 md:p-10 dark:bg-neutral-900 dark:ring-white/15">
-          <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="mx-auto mt-12 max-w-4xl">
+        <div className="rounded-3xl border border-emerald-400/20 bg-[#0B1110]/95 p-6 shadow-[0_24px_70px_-24px_rgba(0,0,0,0.85)] sm:p-9">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] pb-6">
             <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-300">
                 Acesso Liberado · Sem cartão de crédito
               </span>
-              <h3 className={cn(text.h3, "mt-3 text-2xl")}>
-                Acesso Completo — Beta Aberto
-              </h3>
-              <p className={cn(text.body, "mt-1")}>
-                Use todas as ferramentas de monitoramento, edição 9:16 e publicação direta sem assinatura mensal.
+              <h3 className={`${text.h3} mt-3 text-2xl`}>Plano Beta Aberto — Completo</h3>
+              <p className={`${text.body} mt-1`}>
+                Todas as ferramentas de monitoramento, corte vertical 9:16, publicação no TikTok e
+                métricas liberadas gratuitamente.
               </p>
             </div>
 
             <div className="flex items-baseline gap-1.5">
-              <span className="text-5xl font-semibold tracking-tight text-neutral-900 dark:text-white">
+              <span className="font-mono text-5xl font-semibold tracking-tight tabular-nums text-white">
                 R$ 0
               </span>
-              <span className="text-sm text-neutral-500 dark:text-neutral-400">
-                / mês no Beta
-              </span>
+              <span className="text-sm text-[#94A39F]">/ mês no Beta</span>
             </div>
           </div>
 
-          <div className="mt-6 flex flex-wrap items-center gap-3">
+          <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {BETA_FEATURES.map((item) => (
+              <div key={item} className="flex items-start gap-2.5 text-sm text-[#F4F7F6]">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-300">
+                  <Check className="h-3 w-3" />
+                </span>
+                <span className="leading-snug text-[#D4DDD9]">{item}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-7 grid grid-cols-1 gap-2 border-t border-white/[0.06] pt-6 sm:grid-cols-3">
+            {SECURITY_AND_STATUS.map((item) => (
+              <div
+                key={item.label}
+                className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.05] bg-[#080D0C] px-3 py-2 text-xs"
+              >
+                <span className="truncate text-[#94A39F]">{item.label}</span>
+                {item.status === 'active' ? (
+                  <span className="shrink-0 rounded border border-emerald-400/25 bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                    Ativo
+                  </span>
+                ) : (
+                  <span className="shrink-0 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#94A39F]">
+                    Em breve
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-7 flex flex-wrap items-center gap-3">
             <Button href="/auth/twitch" variant="solid">
-              <SiTwitch className="mr-2 size-4 text-[#c4b5fd]" />
+              <SiTwitch className="h-4 w-4 text-violet-200" />
               Começar grátis com Twitch
             </Button>
             <Button href="/auth/kick" variant="outline">
-              <SiKick className="mr-2 size-4 text-[#22c55e] dark:text-[#53FC18]" />
+              <SiKick className="h-4 w-4 text-[#53FC18]" />
               Começar grátis com Kick
             </Button>
-            <div className="ml-auto flex items-center gap-2.5 text-neutral-500 dark:text-neutral-400">
-              <SiTiktok className="size-4" title="TikTok" />
-              <SiInstagram className="size-4 text-[#E4405F]" title="Instagram Reels" />
-              <SiYoutube className="size-4.5 text-[#FF0000]" title="YouTube Shorts" />
+            <div className="ml-auto flex items-center gap-3 text-xs text-[#94A39F]">
+              <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                <SiTiktok className="h-3.5 w-3.5" />
+                TikTok Ativo
+              </span>
+              <span className="inline-flex items-center gap-1.5 opacity-65" title="Em breve">
+                <SiInstagram className="h-3.5 w-3.5 text-[#E4405F]" />
+                <SiYoutube className="h-4 w-4 text-[#FF0000]" />
+                Em breve
+              </span>
             </div>
           </div>
-
-          <div className="my-8 h-px w-full bg-neutral-200 dark:bg-neutral-800" />
-
-          <ul className="grid grid-cols-1 gap-x-8 gap-y-3.5 sm:grid-cols-2">
-            {betaCoreFeatures.map((feature) => (
-              <Step key={feature}>{feature}</Step>
-            ))}
-          </ul>
         </div>
-      </div>
-
-      <div className="mx-auto mt-4 grid max-w-4xl grid-cols-1 gap-8 rounded-2xl bg-white p-6 ring-1 ring-black/8 md:p-8 lg:grid-cols-3 lg:gap-12 dark:bg-neutral-900 dark:ring-white/10">
-        <div className="flex flex-col items-start gap-2.5">
-          <h3 className={text.h3}>Dúvidas ou feedback do Beta?</h3>
-          <p className={text.body}>
-            Opera uma rede de cortes ou quer sugerir melhorias diretas no fluxo de upload? Fale direto com o desenvolvedor.
-          </p>
-          <Button
-            href="mailto:filipegomesdejesus2005@gmail.com?subject=Feedback%20Viral%20Radar%20Beta"
-            variant="outline"
-            className="mt-2"
-          >
-            Enviar feedback por e-mail
-          </Button>
-        </div>
-        <ul className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:col-span-2">
-          {platformHighlights.map((feature) => (
-            <Step key={feature}>{feature}</Step>
-          ))}
-        </ul>
       </div>
     </Section>
-  );
-}
-
-function Step({ children }: { children: React.ReactNode }) {
-  return (
-    <li className={cn(text.body, "flex items-start gap-2.5")}>
-      <span className="mt-1 flex size-4 shrink-0 items-center justify-center rounded-full bg-[#9146FF]/12 text-[#9146FF]">
-        <IconCheck className="size-3 stroke-3" />
-      </span>
-      {children}
-    </li>
   );
 }

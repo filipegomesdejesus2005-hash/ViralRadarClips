@@ -1,18 +1,8 @@
-"use client";
-
-import React from "react";
-import { cn } from "@/lib/utils";
-import {
-  Section,
-  SectionHeader,
-} from "@/components/saas-landing-page/ui";
-import {
-  SiInstagram,
-  SiKick,
-  SiTiktok,
-  SiTwitch,
-  SiYoutube,
-} from "react-icons/si";
+import React from 'react';
+import { BarChart3, Clock, Layers } from 'lucide-react';
+import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from 'react-icons/si';
+import { cn } from '@/lib/utils';
+import { Section, SectionHeader } from '@/components/saas-landing-page/ui';
 
 type UseCaseCard = {
   id: string;
@@ -21,115 +11,116 @@ type UseCaseCard = {
   title: string;
   workflow: string;
   description: string;
-  highlight?: boolean;
+  comingSoon?: boolean;
 };
 
 const CREATOR_WORKFLOWS: UseCaseCard[] = [
   {
-    id: "twitch-velocity",
-    badge: "Twitch · Views/hora",
-    icon: <SiTwitch className="size-5 text-[#9146FF]" />,
-    title: "Canais de Cortes de Lives Grandes",
-    workflow: "Ordenação por velocidade + Refresh 60s",
+    id: 'twitch-velocity',
+    badge: 'Twitch · Views/hora',
+    icon: <SiTwitch className="h-4 w-4 text-[#9146FF]" />,
+    title: 'Canais de Cortes de Lives Grandes',
+    workflow: 'Ordenação por velocidade + Auto-Sync 30s',
     description:
-      "Encontre o clipe que acabou de explodir nos últimos 10 minutos antes de saturar no feed, sem precisar assistir horas de VOD.",
-    highlight: true,
+      'Detecte o clipe que acabou de explodir nos últimos minutos antes de saturar no feed, sem precisar assistir horas de VOD.'
   },
   {
-    id: "kick-hls-mp4",
-    badge: "Kick · HLS para MP4",
-    icon: <SiKick className="size-5 text-[#22c55e] dark:text-[#53FC18]" />,
-    title: "Clipadores de Streamers da Kick",
-    workflow: "Conversão automática .m3u8 → MP4",
+    id: 'kick-hls-mp4',
+    badge: 'Kick · HLS → MP4',
+    icon: <SiKick className="h-4 w-4 text-[#53FC18]" />,
+    title: 'Clipadores de Streamers da Kick',
+    workflow: 'Conversão automática .m3u8 → MP4',
     description:
-      "Baixe clipes da Kick já convertidos em MP4 limpo com um clique ou abra direto no Estúdio Vertical 9:16 sem programas externos.",
-    highlight: true,
+      'Baixe clipes da Kick já convertidos em MP4 limpo com um clique ou edite direto no Estúdio Vertical 9:16 sem programas externos.'
   },
   {
-    id: "tiktok-direct",
-    badge: "TikTok · Direct Post API",
-    icon: <SiTiktok className="size-5 text-neutral-900 dark:text-white" />,
-    title: "Páginas Virais no TikTok",
-    workflow: "Webcam + Gameplay 9:16 com IA",
+    id: 'tiktok-direct',
+    badge: 'TikTok · Direct Post',
+    icon: <SiTiktok className="h-4 w-4 text-white" />,
+    title: 'Páginas Virais no TikTok',
+    workflow: 'Cinema-Fit 9:16 + Frases/#Tags Fixas',
     description:
-      "Enquadre o rosto do streamer automaticamente com IA, ajuste a gameplay e envie direto para o TikTok via OAuth 2.0 oficial.",
+      'Enquadre webcam + gameplay até 100% da largura sem esticar, aplique seus textos fixos e publique direto no TikTok via Content Posting API v2.'
   },
   {
-    id: "instagram-reels",
-    badge: "Instagram · Reels API",
-    icon: <SiInstagram className="size-5 text-[#E4405F]" />,
-    title: "Perfis de Cortes no Instagram Reels",
-    workflow: "Unified Login + Upload Resumable",
+    id: 'tiktok-analytics',
+    badge: 'TikTok · Display API v2',
+    icon: <BarChart3 className="h-4 w-4 text-emerald-300" />,
+    title: 'Análise de Retenção e Engajamento',
+    workflow: 'Views, Likes, Taxa % e Recordes',
     description:
-      "Conecte sua conta profissional do Instagram e publique Reels verticais 9:16 com legenda, hashtags e compartilhamento no Feed.",
-    highlight: true,
+      'Acompanhe quais cortes bateram recorde de views e engajamento no TikTok com gráficos em tempo real e snapshots diários automáticos.'
   },
   {
-    id: "youtube-shorts",
-    badge: "YouTube · Shorts 9:16",
-    icon: <SiYoutube className="size-5 text-[#FF0000]" />,
-    title: "Canais de YouTube Shorts",
-    workflow: "Proporção 9:16 nativa + #Shorts",
+    id: 'turbo-queue',
+    badge: 'Modo Turbo · 2º Plano',
+    icon: <Layers className="h-4 w-4 text-violet-300" />,
+    title: 'Operações de Alta Frequência',
+    workflow: 'Fila assíncrona sem travar a tela',
     description:
-      "Renderização no servidor em 720x1280 H.264/AAC garantindo que todo clipe suba classificado nativamente na estante de Shorts.",
+      'Dispare o upload de um corte, minimize a fila na mesma hora e já comece a editar o próximo lance enquanto o servidor finaliza a postagem.'
   },
   {
-    id: "turbo-queue",
-    badge: "Modo Turbo · 2º Plano",
-    icon: <SiTwitch className="size-5 text-[#9146FF]" />,
-    title: "Operações de Alta Frequência",
-    workflow: "Fila Turbo sem travar a tela",
+    id: 'reels-shorts-soon',
+    badge: 'Em breve',
+    icon: (
+      <span className="flex items-center gap-1">
+        <SiInstagram className="h-3.5 w-3.5 text-[#E4405F]" />
+        <SiYoutube className="h-3.5 w-3.5 text-[#FF0000]" />
+      </span>
+    ),
+    title: 'Expansão Multi-Rede (Reels & Shorts)',
+    workflow: 'Download MP4 9:16 já disponível hoje',
     description:
-      "Dispare o upload de um clipe, minimize em 2º plano na mesma hora e já comece a cortar o próximo lance enquanto os envios finalizam.",
-    highlight: true,
-  },
+      'Enquanto a publicação direta em Instagram Reels e YouTube Shorts está em liberação final, você já pode baixar o MP4 9:16 pronto com 1 clique.',
+    comingSoon: true
+  }
 ];
 
-export function Testimonials({
-  heading = "Desenhado para quem disputa cada minuto do timing viral",
-  subheading = "Fluxos reais pensados para clipadores solo, páginas de cortes e editores multi-plataforma no Beta Aberto gratuito.",
-}: {
-  heading?: string;
-  subheading?: string;
-}) {
+export function Testimonials() {
   return (
-    <Section id="customers">
-      <SectionHeader align="center" title={heading} description={subheading} />
+    <Section id="customers" tone="tinted">
+      <SectionHeader
+        align="center"
+        title="Desenhado para quem disputa cada minuto do timing viral"
+        description="Fluxos reais para clipadores solo, páginas de cortes e operações multi-canal no Beta Aberto gratuito."
+      />
 
-      <div className="mt-12 rounded-[24px] border border-neutral-200 p-2 md:mt-16 dark:border-neutral-700">
-        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-          {CREATOR_WORKFLOWS.map((item) => (
-            <article
-              key={item.id}
-              className={cn(
-                "relative flex h-full flex-col justify-between rounded-2xl border border-black/6 bg-neutral-100 p-6 transition dark:border-white/8 dark:bg-neutral-900/80",
-                item.highlight && "bg-white shadow-lg dark:bg-neutral-950",
-              )}
-            >
-              <div>
-                <div className="mb-4 flex items-center justify-between gap-3">
-                  <span className="inline-flex size-10 items-center justify-center rounded-xl bg-neutral-200/70 dark:bg-neutral-800">
-                    {item.icon}
-                  </span>
-                  <span className="rounded-full bg-black/5 px-2.5 py-1 font-mono text-[11px] text-neutral-600 dark:bg-white/10 dark:text-neutral-300">
-                    {item.badge}
-                  </span>
-                </div>
-
-                <h3 className="text-base font-semibold tracking-tight text-neutral-900 dark:text-white">
-                  {item.title}
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
-                  {item.description}
-                </p>
+      <div className="mt-12 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 md:mt-14">
+        {CREATOR_WORKFLOWS.map((item) => (
+          <article
+            key={item.id}
+            className={cn(
+              'flex h-full flex-col justify-between rounded-2xl border p-6 transition',
+              item.comingSoon
+                ? 'border-white/[0.05] bg-[#0A0F0E]/75'
+                : 'border-white/[0.06] bg-[#0C1211]/90 hover:border-violet-400/25'
+            )}
+          >
+            <div>
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.07] bg-[#111917]">
+                  {item.icon}
+                </span>
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px]',
+                    item.comingSoon
+                      ? 'border-amber-400/25 bg-amber-500/10 text-amber-300'
+                      : 'border-white/[0.07] bg-white/[0.04] text-[#94A39F]'
+                  )}
+                >
+                  {item.comingSoon && <Clock className="h-3 w-3" />}
+                  {item.badge}
+                </span>
               </div>
 
-              <div className="mt-6 border-t border-black/6 pt-3 text-xs font-medium text-[#9146FF] dark:border-white/8 dark:text-[#c4b5fd]">
-                {item.workflow}
-              </div>
-            </article>
-          ))}
-        </div>
+              <h3 className="text-base font-semibold tracking-tight text-white">{item.title}</h3>
+              <p className="mt-1 font-mono text-xs text-emerald-300/90">{item.workflow}</p>
+              <p className="mt-2.5 text-sm leading-relaxed text-[#94A39F]">{item.description}</p>
+            </div>
+          </article>
+        ))}
       </div>
     </Section>
   );

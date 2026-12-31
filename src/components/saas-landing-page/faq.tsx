@@ -1,14 +1,9 @@
-"use client";
+'use client';
 
-import { useId, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { IconPlus } from "@tabler/icons-react";
-import { cn } from "@/lib/utils";
-import {
-  Section,
-  SectionHeader,
-  text,
-} from "@/components/saas-landing-page/ui";
+import { useId, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { Section, SectionHeader, text } from '@/components/saas-landing-page/ui';
 
 type Question = {
   question: string;
@@ -17,42 +12,42 @@ type Question = {
 
 const DEFAULT_QUESTIONS: Question[] = [
   {
-    question: "O Viral Radar é 100% gratuito?",
+    question: 'O Viral Radar é 100% gratuito?',
     answer:
-      "Sim! Durante o Beta Aberto, todos os recursos estão liberados gratuitamente e sem marca d'água — incluindo monitoramento Twitch e Kick, download MP4, Estúdio Vertical 9:16 e publicação direta no TikTok, Instagram Reels e YouTube Shorts.",
+      'Sim! Durante o Beta Aberto, todos os recursos estão liberados gratuitamente — monitoramento Twitch e Kick, Meus Clipes, download em MP4, Estúdio Vertical 9:16, publicação direta no TikTok e Analytics TikTok. Os vídeos renderizados em 9:16 incluem apenas uma assinatura discreta e translúcida do Viral Radar que não atrapalha a visualização.'
   },
   {
-    question: "Como funciona a integração com Twitch e Kick?",
+    question: 'Como funciona a integração com Twitch, Kick e TikTok?',
     answer:
-      "Você conecta sua conta da Twitch e/ou da Kick via OAuth oficial em segundos. Na Twitch, seus canais seguidos aparecem automaticamente; na Kick, você também pode adicionar e acompanhar qualquer streamer pelo nome diretamente no painel.",
+      'Você entra com sua conta da Twitch e/ou da Kick via OAuth oficial em segundos. Depois, na aba Integrações ou Analytics, conecta seu perfil do TikTok via Login Kit oficial para publicar cortes 9:16 diretamente e acompanhar visualizações, curtidas e taxa de engajamento em tempo real.'
   },
   {
-    question: "Consigo baixar clipes da Kick em MP4 mesmo vindo em .m3u8?",
+    question: 'E a publicação em Instagram Reels e YouTube Shorts?',
     answer:
-      "Sim. O servidor do Viral Radar converte o stream HLS (.m3u8) da Kick para MP4 automaticamente sem recodificação pesada, para você baixar pronto ou abrir direto no Estúdio Vertical 9:16.",
+      'A postagem automática direta via API está ativa hoje para o TikTok. Os conectores diretos de Instagram Reels e YouTube Shorts estão marcados como "Em breve" enquanto passam pela homologação final das plataformas — mas você já pode baixar qualquer corte 9:16 pronto em MP4 H.264 com um clique para postar onde quiser.'
   },
   {
-    question: "Consigo postar direto no TikTok, Instagram Reels e YouTube Shorts?",
+    question: 'Consigo abrir o enquadramento 9:16 sem deixar o vídeo com zoom exagerado?',
     answer:
-      "Sim, cada plataforma possui seu botão individual de publicação via OAuth 2.0 oficial. Você também pode enviar vários vídeos seguidos usando a Fila Turbo em 2º plano sem travar a tela.",
+      'Sim! O Estúdio Vertical 9:16 usa Cinema-Fit 1:1: você pode escolher entre preencher a tela vertical ou abrir a captura até 100% da tela horizontal 16:9 sem esticar nem achatar a imagem, com fundo desfocado suave estilo cinema.'
   },
   {
-    question: "Como o radar descobre os clipes que estão viralizando?",
+    question: 'Consigo baixar clipes da Kick em MP4 mesmo vindo em .m3u8?',
     answer:
-      "Em vez de olhar apenas visualizações totais, calculamos a velocidade de crescimento em views/hora e atualizamos o feed automaticamente a cada 60 segundos — assim você encontra o clipe enquanto ele ainda está subindo.",
+      'Sim. O servidor do Viral Radar converte automaticamente o stream HLS (.m3u8) da Kick para MP4 limpo para download imediato ou edição direta no Estúdio 9:16.'
   },
   {
-    question: "Minhas credenciais e tokens ficam seguros?",
+    question: 'Minhas credenciais e tokens ficam seguros?',
     answer:
-      "Sim. Todos os tokens OAuth são criptografados com AES-256-GCM exclusivamente no servidor, protegidos por cookies HttpOnly e Row-Level Security no banco de dados. Você pode desconectar qualquer conta com um clique.",
-  },
+      'Sim. Todos os tokens OAuth são criptografados com AES-256-GCM exclusivamente no servidor, protegidos por cookies HttpOnly e políticas de Row-Level Security (RLS) no PostgreSQL. Você pode desconectar qualquer conta com um clique.'
+  }
 ];
 
 export function FAQ({
-  heading = "Dúvidas frequentes",
-  subheading = "O que clipadores e editores costumam perguntar antes de começar a usar o Viral Radar.",
+  heading = 'Dúvidas frequentes',
+  subheading = 'Tudo o que clipadores e donos de páginas de cortes perguntam antes de conectar suas contas.',
   questions = DEFAULT_QUESTIONS,
-  className,
+  className
 }: {
   heading?: string;
   subheading?: string;
@@ -62,10 +57,10 @@ export function FAQ({
   const [open, setOpen] = useState<number | null>(0);
 
   return (
-    <Section id="faq" className={className}>
-      <div className="grid grid-cols-1 gap-12 lg:grid-cols-[1fr_1.4fr] lg:gap-20">
+    <Section id="faq" tone="tinted" className={className}>
+      <div className="grid grid-cols-1 gap-10 lg:grid-cols-[1fr_1.4fr] lg:gap-18">
         <SectionHeader align="stack" title={heading} description={subheading} />
-        <ul className="divide-y divide-neutral-200 border-y border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+        <ul className="divide-y divide-white/[0.07] rounded-2xl border border-white/[0.07] bg-[#0B1110]/90 px-5 sm:px-6">
           {questions.map((item, index) => (
             <FAQItem
               key={item.question}
@@ -83,14 +78,13 @@ export function FAQ({
 function FAQItem({
   item,
   isOpen,
-  onToggle,
+  onToggle
 }: {
   item: Question;
   isOpen: boolean;
   onToggle: () => void;
 }) {
   const id = useId();
-  const reduceMotion = useReducedMotion();
 
   return (
     <li>
@@ -99,39 +93,31 @@ function FAQItem({
         onClick={onToggle}
         aria-expanded={isOpen}
         aria-controls={id}
-        className="flex w-full items-center justify-between gap-6 py-5 text-left"
+        className="flex w-full items-center justify-between gap-4 py-4.5 text-left cursor-pointer"
       >
-        <span className="text-base font-medium tracking-tight text-neutral-900 dark:text-white">
+        <span className="text-sm font-semibold tracking-tight text-[#F4F7F6] sm:text-base">
           {item.question}
         </span>
-        <motion.span
-          animate={{ rotate: isOpen ? 45 : 0 }}
-          transition={{
-            duration: reduceMotion ? 0 : 0.2,
-            ease: [0.23, 1, 0.32, 1],
-          }}
-          className="flex size-6 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+        <span
+          className={cn(
+            'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-[#111917] text-emerald-300 transition-transform duration-200',
+            isOpen && 'rotate-45 border-emerald-400/30 bg-emerald-500/15'
+          )}
         >
-          <IconPlus className="size-3.5" />
-        </motion.span>
+          <Plus className="h-3.5 w-3.5" />
+        </span>
       </button>
-      <AnimatePresence initial={false}>
-        {isOpen && (
-          <motion.div
-            id={id}
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{
-              duration: reduceMotion ? 0 : 0.25,
-              ease: [0.23, 1, 0.32, 1],
-            }}
-            className="overflow-hidden"
-          >
-            <p className={cn(text.body, "max-w-prose pb-5")}>{item.answer}</p>
-          </motion.div>
+      <div
+        id={id}
+        className={cn(
+          'grid transition-all duration-200 ease-out',
+          isOpen ? 'grid-rows-[1fr] opacity-100 pb-4.5' : 'grid-rows-[0fr] opacity-0'
         )}
-      </AnimatePresence>
+      >
+        <div className="overflow-hidden">
+          <p className={cn(text.body, 'max-w-prose')}>{item.answer}</p>
+        </div>
+      </div>
     </li>
   );
 }

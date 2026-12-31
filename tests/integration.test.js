@@ -2144,9 +2144,8 @@ test('TikTok Analytics Bento page integrates Display API v2, Postgres daily snap
   assert.ok(
     !tiktokProviderSrc.includes("=== 'true'") &&
       analyticsServiceSrc.includes('clearTikTokAnalyticsCache') &&
-      analyticsClientSrc.includes("href: '/ao-vivo'") &&
-      analyticsClientSrc.includes("href: '/integracoes'"),
-    'Production TikTok Analytics must enable Display scopes by default, invalidate cache on reconnect, and link separated routes'
+      analyticsClientSrc.includes('RadarWorkspaceShell'),
+    'Production TikTok Analytics must enable Display scopes by default, invalidate cache on reconnect, and unify Sidebar via RadarWorkspaceShell'
   );
 });
 
@@ -2517,4 +2516,84 @@ test('9:16 Studio supports wide/100% 16:9 framing without distortion in both Can
     outFullMp4
   ]);
   assert.ok(fs.existsSync(outFullMp4) && fs.statSync(outFullMp4).size > 1000);
+});
+
+test('Dark SaaS Landing, dead-code cleanup, per-route lightweight APIs, My Clips publish history, Clips favorites & daily TikTok schedule', () => {
+  const rootDir = path.join(__dirname, '..');
+
+  // 1. Unused bloat files and heavy @tabler/icons-react / motion packages are removed
+  const removedFiles = [
+    path.join(rootDir, 'src', 'components', 'landing', 'LandingPage.tsx'),
+    path.join(rootDir, 'src', 'components', 'ui', 'background-beams.tsx'),
+    path.join(rootDir, 'src', 'components', 'ui', 'bento-grid.tsx'),
+    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardClient.tsx'),
+    path.join(rootDir, 'src', 'app', 'saas-landing-page', 'page.tsx')
+  ];
+  for (const deadPath of removedFiles) {
+    assert.ok(!fs.existsSync(deadPath), `Unused file must be cleaned up: ${deadPath}`);
+  }
+
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  assert.ok(!pkgJson.dependencies['@tabler/icons-react'], '@tabler/icons-react bloat must be removed');
+  assert.ok(!pkgJson.dependencies.motion, 'motion library bloat must be removed from Landing bundle');
+
+  // 2. Landing page is pure dark mode (#070B0A), zero external stock assets, highlights Analytics TikTok & marks Reels/Shorts Em breve
+  const homeSrc = fs.readFileSync(path.join(rootDir, 'src', 'app', 'page.tsx'), 'utf8');
+  const heroSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'saas-landing-page', 'hero.tsx'),
+    'utf8'
+  );
+  const pricingSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'saas-landing-page', 'pricing.tsx'),
+    'utf8'
+  );
+  const featuresSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'saas-landing-page', 'features.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    homeSrc.includes('bg-[#070B0A]') &&
+      !homeSrc.includes('bg-white') &&
+      !featuresSrc.includes('assets.aceternity.com') &&
+      heroSrc.includes('Analytics TikTok') &&
+      pricingSrc.includes('Em breve'),
+    'Landing page must render pure Obsidian-Emerald dark mode with zero third-party stock images and honest platform status'
+  );
+
+  // 3. MyClipsPanel exposes published TikTok 9:16 history & ClipsGrid exposes shared favorites + copy link
+  const myClipsSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'MyClipsPanel.tsx'),
+    'utf8'
+  );
+  const clipsGridSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'ClipsGrid.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    myClipsSrc.includes('/api/integrations/publish') &&
+      myClipsSrc.includes('Enviados ao TikTok'),
+    'MyClipsPanel must display published 9:16 TikTok jobs history'
+  );
+  assert.ok(
+    clipsGridSrc.includes('vr_favorite_clips_v1') &&
+      clipsGridSrc.includes('handleCopyClipLink'),
+    'ClipsGrid must support shared clip favorites and 1-click copy link'
+  );
+
+  // 4. Daily TikTok snapshot schedule is configured in vercel.json and protected by CRON_SECRET
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8'));
+  assert.equal(
+    vercelCfg.schedules?.['tiktok-daily-snapshots']?.path,
+    '/api/schedules/tiktok-snapshots'
+  );
+  const scheduleRouteSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'app', 'api', 'schedules', 'tiktok-snapshots', 'route.ts'),
+    'utf8'
+  );
+  assert.ok(
+    scheduleRouteSrc.includes('CRON_SECRET') &&
+      scheduleRouteSrc.includes('timingSafeEqual') &&
+      scheduleRouteSrc.includes('runScheduledTikTokDailySnapshots'),
+    'Scheduled TikTok snapshots route must enforce constant-time CRON_SECRET verification'
+  );
 });
