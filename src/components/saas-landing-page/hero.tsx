@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from 'react-icons/si';
 import { Button, text } from '@/components/saas-landing-page/ui';
+import { useOAuthLogin } from '@/components/landing/OAuthLoginModal';
 
 const NAV_LINKS = [
   { label: 'Como funciona', href: '#how-it-works' },
@@ -26,6 +27,7 @@ const NAV_LINKS = [
 
 function NavBar() {
   const [open, setOpen] = useState(false);
+  const { startOAuthLogin, getAuthHref } = useOAuthLogin();
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#070B0A]/85 backdrop-blur-xl">
@@ -53,11 +55,21 @@ function NavBar() {
         </nav>
 
         <div className="hidden items-center gap-2 md:flex">
-          <Button href="/auth/kick" variant="outline" className="min-h-9 px-3.5 py-1.5 text-xs">
+          <Button
+            href={getAuthHref('kick')}
+            onClick={(e) => startOAuthLogin('kick', e)}
+            variant="outline"
+            className="min-h-9 px-3.5 py-1.5 text-xs"
+          >
             <SiKick className="h-3.5 w-3.5 text-[#53FC18]" />
             Entrar com Kick
           </Button>
-          <Button href="/auth/twitch" variant="solid" className="min-h-9 px-3.5 py-1.5 text-xs">
+          <Button
+            href={getAuthHref('twitch')}
+            onClick={(e) => startOAuthLogin('twitch', e)}
+            variant="solid"
+            className="min-h-9 px-3.5 py-1.5 text-xs"
+          >
             <SiTwitch className="h-3.5 w-3.5 text-violet-200" />
             Entrar com Twitch
           </Button>
@@ -87,11 +99,27 @@ function NavBar() {
               </a>
             ))}
             <div className="mt-2 grid grid-cols-2 gap-2 pt-2 border-t border-white/[0.06]">
-              <Button href="/auth/twitch" variant="solid" className="w-full text-xs">
+              <Button
+                href={getAuthHref('twitch')}
+                onClick={(e) => {
+                  setOpen(false);
+                  startOAuthLogin('twitch', e);
+                }}
+                variant="solid"
+                className="w-full text-xs"
+              >
                 <SiTwitch className="h-3.5 w-3.5" />
                 Twitch
               </Button>
-              <Button href="/auth/kick" variant="outline" className="w-full text-xs">
+              <Button
+                href={getAuthHref('kick')}
+                onClick={(e) => {
+                  setOpen(false);
+                  startOAuthLogin('kick', e);
+                }}
+                variant="outline"
+                className="w-full text-xs"
+              >
                 <SiKick className="h-3.5 w-3.5 text-[#53FC18]" />
                 Kick
               </Button>
@@ -333,6 +361,8 @@ function ProductBentoPreview() {
 }
 
 export function Hero() {
+  const { startOAuthLogin, getAuthHref } = useOAuthLogin();
+
   return (
     <div id="top" className="relative isolate w-full">
       <NavBar />
@@ -368,11 +398,21 @@ export function Hero() {
           </p>
 
           <div className="mt-1 flex flex-wrap items-center justify-center gap-3">
-            <Button href="/auth/twitch" variant="solid" className="px-5 py-2.5">
+            <Button
+              href={getAuthHref('twitch')}
+              onClick={(e) => startOAuthLogin('twitch', e)}
+              variant="solid"
+              className="px-5 py-2.5"
+            >
               <SiTwitch className="h-4 w-4 text-violet-200" />
               Entrar com Twitch
             </Button>
-            <Button href="/auth/kick" variant="outline" className="px-5 py-2.5">
+            <Button
+              href={getAuthHref('kick')}
+              onClick={(e) => startOAuthLogin('kick', e)}
+              variant="outline"
+              className="px-5 py-2.5"
+            >
               <SiKick className="h-4 w-4 text-[#53FC18]" />
               Entrar com Kick
             </Button>

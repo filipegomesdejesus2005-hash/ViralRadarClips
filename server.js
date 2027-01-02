@@ -196,6 +196,91 @@ function createApp(deps = {}) {
     res.append('Set-Cookie', `${APP_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
   }
 
+  const OAUTH_POPUP_COOKIE = 'radar_oauth_popup';
+
+  function setOauthPopupCookie(res, req = null) {
+    const parts = [
+      `${OAUTH_POPUP_COOKIE}=1`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      'Max-Age=600'
+    ];
+    if (isSecureRequest(req)) {
+      parts.push('Secure');
+    }
+    res.append('Set-Cookie', parts.join('; '));
+  }
+
+  function consumeOauthPopupCookie(req, res) {
+    const cookies = parseCookieMap(req.headers?.cookie);
+    const isPopup = cookies[OAUTH_POPUP_COOKIE] === '1';
+    if (isPopup) {
+      res.append('Set-Cookie', `${OAUTH_POPUP_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+    }
+    return isPopup;
+  }
+
+  function completeOauthRedirect(req, res, targetPath, isPopup = false) {
+    const safeTarget =
+      typeof targetPath === 'string' && targetPath.startsWith('/') ? targetPath : '/dashboard';
+    if (!isPopup) {
+      return res.redirect(safeTarget);
+    }
+    const serializedTarget = JSON.stringify(safeTarget);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.status(200).send(`<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Viral Radar — Concluindo login...</title>
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #070B0A; color: #F4F7F6; font-family: system-ui, -apple-system, sans-serif; }
+    .card { padding: 24px 28px; border-radius: 16px; background: #0B1110; border: 1px solid rgba(255,255,255,0.08); text-align: center; max-width: 360px; }
+    a { display: inline-block; margin-top: 14px; color: #34D399; text-decoration: none; font-size: 13px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div style="font-size:15px;font-weight:600;">Redirecionando para o Viral Radar...</div>
+    <a id="fallback-link" href=${serializedTarget}>Continuar no Viral Radar</a>
+  </div>
+  <script>
+    (function () {
+      var target = ${serializedTarget};
+      var payload = { type: 'viral_radar_oauth_result', redirectTo: target, ts: Date.now() };
+      var notified = false;
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          var bc = new BroadcastChannel('viral_radar_oauth');
+          bc.postMessage(payload);
+          bc.close();
+          notified = true;
+        }
+      } catch (e) {}
+      try {
+        localStorage.setItem('vr_oauth_complete', JSON.stringify(payload));
+        notified = true;
+      } catch (e) {}
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(payload, window.location.origin);
+          notified = true;
+        }
+      } catch (e) {}
+      if (notified) {
+        try { window.close(); } catch (e) {}
+      }
+      setTimeout(function () {
+        window.location.replace(target);
+      }, 350);
+    })();
+  </script>
+</body>
+</html>`);
+  }
+
   function getAppAuthSession(req) {
     const cookies = parseCookieMap(req.headers?.cookie);
     const verified = kickSessionStore.verifySignedSid(cookies[APP_COOKIE_NAME]);
@@ -233,7 +318,7 @@ function createApp(deps = {}) {
     if (nextHandler) {
       return nextHandler(req, res);
     }
-    return res.sendFile(path.join(__dirname, 'legacy-public', 'dashboard.html'));
+    return res.sendFile('dashboard.html', { root: path.join(__dirname, 'legacy-public') });
   });
 
   if (!nextHandler && !deps.serverlessMode) {
@@ -434,28 +519,35 @@ function createApp(deps = {}) {
   }
 
   app.get('/auth/twitch', (req, res) => {
+    const isPopup = req.query?.popup === '1';
     if (!CLIENT_ID || !CLIENT_SECRET) {
-      return res.redirect('/?auth_error=not_configured');
+      return completeOauthRedirect(req, res, '/?auth_error=not_configured', isPopup);
+    }
+    if (isPopup) {
+      setOauthPopupCookie(res, req);
     }
     kickSessionStore.ensureSid(req, res);
     const state = crypto.randomBytes(24).toString('base64url');
     kickSessionStore.setTwitchOauthStateCookie(res, state, req);
     const scope = 'user:read:follows';
     const redirectUri = resolveTwitchRedirectUri(req);
-    const authUrl = `https://id.twitch.tv/oauth2/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scope}&state=${encodeURIComponent(state)}`;
+    const forceVerify =
+      req.query?.force_verify === '1' || req.query?.switch === '1' ? '&force_verify=true' : '';
+    const authUrl = `https://id.twitch.tv/oauth2/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${scope}&state=${encodeURIComponent(state)}${forceVerify}`;
     res.redirect(authUrl);
   });
 
   app.get('/auth/callback', async (req, res) => {
     const { code, error, state } = req.query;
+    const isPopup = consumeOauthPopupCookie(req, res);
 
     if (error || !code) {
-      return res.redirect('/?auth_error=access_denied');
+      return completeOauthRedirect(req, res, '/?auth_error=access_denied', isPopup);
     }
 
     const expectedState = kickSessionStore.consumeTwitchOauthState(req, res);
     if (expectedState && (!state || String(state) !== expectedState)) {
-      return res.redirect('/?auth_error=invalid_state');
+      return completeOauthRedirect(req, res, '/?auth_error=invalid_state', isPopup);
     }
 
     try {
@@ -512,10 +604,10 @@ function createApp(deps = {}) {
         },
         req
       );
-      res.redirect('/dashboard?twitch_connected=1');
+      return completeOauthRedirect(req, res, '/dashboard?twitch_connected=1', isPopup);
     } catch (err) {
       console.error(err);
-      res.redirect('/?auth_error=token_failed');
+      return completeOauthRedirect(req, res, '/?auth_error=token_failed', isPopup);
     }
   });
 
@@ -538,7 +630,15 @@ function createApp(deps = {}) {
       await kickSessionStore.flushDb();
     }
     kickSessionStore.clearTwitchSessionCookie(res);
-    return res.json({ ok: true });
+    const hasRemainingKick = Boolean(sid && kickSessionStore.getSession(sid));
+    if (!hasRemainingKick) {
+      clearAppAuthCookie(res);
+    }
+    return res.json({
+      ok: true,
+      hasRemainingSession: hasRemainingKick,
+      redirectTo: hasRemainingKick ? null : '/?switch=1'
+    });
   });
 
   // ==========================================
@@ -832,8 +932,12 @@ function createApp(deps = {}) {
   // 2. KICK OAUTH 2.1 + PKCE (TOKENS APENAS NO SERVIDOR)
   // ==========================================
   app.get('/auth/kick', (req, res) => {
+    const isPopup = req.query?.popup === '1';
     if (!kickOfficialApi.isConfigured()) {
-      return res.redirect('/?kick_auth_error=not_configured');
+      return completeOauthRedirect(req, res, '/?kick_auth_error=not_configured', isPopup);
+    }
+    if (isPopup) {
+      setOauthPopupCookie(res, req);
     }
 
     const sid = kickSessionStore.ensureSid(req, res);
@@ -853,14 +957,15 @@ function createApp(deps = {}) {
 
   app.get('/auth/kick/callback', async (req, res) => {
     const { code, state, error } = req.query;
+    const isPopup = consumeOauthPopupCookie(req, res);
 
     if (error || !code || !state) {
-      return res.redirect('/?kick_auth_error=access_denied');
+      return completeOauthRedirect(req, res, '/?kick_auth_error=access_denied', isPopup);
     }
 
     const pkceEntry = kickSessionStore.consumePkceFromRequest(req, res, String(state));
     if (!pkceEntry) {
-      return res.redirect('/?kick_auth_error=invalid_state');
+      return completeOauthRedirect(req, res, '/?kick_auth_error=invalid_state', isPopup);
     }
 
     try {
@@ -915,10 +1020,10 @@ function createApp(deps = {}) {
         },
         req
       );
-      return res.redirect('/dashboard?kick_connected=1');
+      return completeOauthRedirect(req, res, '/dashboard?kick_connected=1', isPopup);
     } catch (err) {
       console.error('Erro no callback OAuth da Kick:', err);
-      return res.redirect('/?kick_auth_error=token_failed');
+      return completeOauthRedirect(req, res, '/?kick_auth_error=token_failed', isPopup);
     }
   });
 
@@ -971,9 +1076,18 @@ function createApp(deps = {}) {
         await kickOfficialApi.revokeToken(sess.refreshToken, 'refresh_token');
       }
       kickSessionStore.deleteSession(sid);
+      await kickSessionStore.flushDb();
     }
     kickSessionStore.clearSessionCookie(res);
-    return res.json({ ok: true });
+    const hasRemainingTwitch = Boolean(sid && kickSessionStore.getTwitchSession(sid));
+    if (!hasRemainingTwitch) {
+      clearAppAuthCookie(res);
+    }
+    return res.json({
+      ok: true,
+      hasRemainingSession: hasRemainingTwitch,
+      redirectTo: hasRemainingTwitch ? null : '/?switch=1'
+    });
   });
 
   // ==========================================

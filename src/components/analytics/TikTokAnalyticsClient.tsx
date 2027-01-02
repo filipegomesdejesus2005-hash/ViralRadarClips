@@ -17,6 +17,7 @@ import {
   Info,
   LayoutGrid,
   Link2,
+  LogOut,
   Menu,
   MessageCircle,
   Play,
@@ -514,6 +515,16 @@ export function TikTokAnalyticsClient() {
                 <Scissors className="h-3.5 w-3.5" />
                 <span>Novo corte</span>
               </Link>
+
+              <button
+                type="button"
+                onClick={workspace.handleGlobalLogout}
+                title="Sair da conta e voltar para a tela de login do Viral Radar"
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#0E1312] px-3 text-xs font-medium text-[#94A39F] transition hover:border-violet-400/35 hover:text-white cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5 text-emerald-300/90" />
+                <span className="hidden sm:inline">Tela de login</span>
+              </button>
             </div>
           </div>
         </header>

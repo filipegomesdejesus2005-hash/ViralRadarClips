@@ -101,11 +101,13 @@ const buttonVariants = {
 
 export function Button({
   href,
+  onClick,
   variant = 'solid',
   className,
   children
 }: {
   href: string;
+  onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void;
   variant?: keyof typeof buttonVariants;
   className?: string;
   children: ReactNode;
@@ -113,6 +115,7 @@ export function Button({
   return (
     <a
       href={href}
+      onClick={onClick}
       className={cn(
         'relative inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4.5 py-2.5 text-sm font-medium transition duration-150 active:scale-[0.98]',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400',

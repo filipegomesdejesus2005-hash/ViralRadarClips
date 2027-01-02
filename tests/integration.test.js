@@ -2227,27 +2227,25 @@ test('Etapa 1 global foundation fixes Inter/JetBrains Mono @theme, T·K Kick fee
     'DashboardSidebar must navigate separate routes and remove repeated red dots in SEGUINDO'
   );
 
-  // 3. /dashboard is an isolated executive Bento screen without LivestreamsGrid mixed in
+  // 3. Flashy "Visão Geral" metrics dashboard is removed: Sidebar starts at /clipes and /dashboard redirects straight to /clipes
   const dashPageSrc = fs.readFileSync(
     path.join(rootDir, 'src', 'app', 'dashboard', 'page.tsx'),
     'utf8'
   );
-  const overviewScreenSrc = fs.readFileSync(
-    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardOverviewScreen.tsx'),
-    'utf8'
-  );
-  const overviewBentoSrc = fs.readFileSync(
-    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardOverviewBento.tsx'),
+  const clipsScreenSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'ClipsDiscoveryScreen.tsx'),
     'utf8'
   );
   assert.ok(
-    dashPageSrc.includes('DashboardOverviewScreen') &&
-      !overviewScreenSrc.includes('LivestreamsGrid') &&
-      overviewBentoSrc.includes('Ver ao vivo') &&
-      overviewBentoSrc.includes('ComposedChart') &&
-      overviewBentoSrc.includes('BarChart') &&
-      overviewBentoSrc.includes('PieChart'),
-    '/dashboard must render isolated executive Bento Grid with Recharts and link to /ao-vivo without embedding LivestreamsGrid'
+    !sidebarSrc.includes('Visão Geral') &&
+      sidebarSrc.indexOf("href: '/clipes'") < sidebarSrc.indexOf("href: '/ao-vivo'") &&
+      dashPageSrc.includes('redirect(`/clipes') &&
+      !dashPageSrc.includes('DashboardOverviewScreen') &&
+      !clipsScreenSrc.includes('ComposedChart') &&
+      !fs.existsSync(
+        path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardOverviewBento.tsx')
+      ),
+    'Visão Geral metrics dashboard must be removed so Sidebar starts on Clipes and /dashboard redirects directly to /clipes'
   );
 
   // 4. Full-width grey sync banner is removed
@@ -2776,4 +2774,121 @@ test('9:16 Studio AI Auto-Captions, timed RGBA PNG FFmpeg burning, FFmpeg concur
   ]);
 
   assert.ok(fs.existsSync(outMp4) && fs.statSync(outMp4).size > 1500);
+});
+
+test('Kick/Twitch login supports in-app return-to-login popup flow, force_verify switch, and auto-return on sole account disconnect', async (t) => {
+  const { dir, file } = makeTempStorePath();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const mockFetch = async (url) => {
+    const u = String(url);
+    if (u.startsWith('https://id.twitch.tv/oauth2/token')) {
+      return new Response(
+        JSON.stringify({
+          access_token: 'tw_tok_switch',
+          refresh_token: 'tw_ref_switch',
+          expires_in: 3600
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.startsWith('https://api.twitch.tv/helix/users')) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: '777',
+              login: 'clipper_login',
+              display_name: 'ClipperLogin',
+              profile_image_url: ''
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (u.startsWith('https://id.twitch.tv/oauth2/revoke')) {
+      return new Response('', { status: 200 });
+    }
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+
+  const sessionStore = new KickSessionStore({ storePath: file, secret: 'return-login-secret' });
+  const app = createApp({
+    twitchClientId: 'tw_cid',
+    twitchClientSecret: 'tw_csec',
+    kickSessionStore: sessionStore,
+    fetchImpl: mockFetch
+  });
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  // 1) /auth/twitch?popup=1&force_verify=1 sets force_verify=true and radar_oauth_popup=1
+  const startRes = await fetch(`${baseUrl}/auth/twitch?popup=1&force_verify=1`, {
+    redirect: 'manual'
+  });
+  assert.equal(startRes.status, 302);
+  const authLoc = new URL(startRes.headers.get('location'));
+  assert.equal(authLoc.searchParams.get('force_verify'), 'true');
+  const state = authLoc.searchParams.get('state');
+  const startCookies = extractCookie(
+    startRes.headers.getSetCookie?.() || startRes.headers.get('set-cookie')
+  );
+  assert.ok(startCookies.includes('radar_oauth_popup=1'));
+
+  // 2) Callback in popup mode returns HTML notifying parent Viral Radar login screen
+  const cbRes = await fetch(
+    `${baseUrl}/auth/callback?code=ok_code&state=${encodeURIComponent(state)}`,
+    {
+      headers: { Cookie: startCookies },
+      redirect: 'manual'
+    }
+  );
+  assert.equal(cbRes.status, 200);
+  const cbHtml = await cbRes.text();
+  assert.ok(cbHtml.includes('viral_radar_oauth_result'));
+  assert.ok(cbHtml.includes('/dashboard?twitch_connected=1'));
+
+  const cbCookies = extractCookie(
+    cbRes.headers.getSetCookie?.() || cbRes.headers.get('set-cookie')
+  );
+  const mergedCookies = `${startCookies}; ${cbCookies}`;
+
+  // 3) Disconnecting the sole Twitch account clears radar_app_sid and returns redirectTo: '/?switch=1'
+  const twLogoutRes = await fetch(`${baseUrl}/api/twitch/logout`, {
+    method: 'POST',
+    headers: { Cookie: mergedCookies }
+  });
+  assert.equal(twLogoutRes.status, 200);
+  const twLogoutBody = await twLogoutRes.json();
+  assert.equal(twLogoutBody.hasRemainingSession, false);
+  assert.equal(twLogoutBody.redirectTo, '/?switch=1');
+  const logoutSetCookies =
+    twLogoutRes.headers.getSetCookie?.() || [twLogoutRes.headers.get('set-cookie')];
+  assert.ok(
+    logoutSetCookies.some((c) => c && c.startsWith('radar_app_sid=;') && c.includes('Max-Age=0')),
+    'Disconnecting sole account must clear radar_app_sid so user returns to login screen'
+  );
+
+  // 4) UI exposes return-to-login controls during OAuth and inside Sidebar + Topbar
+  const rootDir = path.join(__dirname, '..');
+  const modalSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'landing', 'OAuthLoginModal.tsx'),
+    'utf8'
+  );
+  const sidebarSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardSidebar.tsx'),
+    'utf8'
+  );
+  const topbarSrc = fs.readFileSync(
+    path.join(rootDir, 'src', 'components', 'dashboard', 'DashboardTopbar.tsx'),
+    'utf8'
+  );
+  assert.ok(modalSrc.includes('Voltar para a tela de login no Viral Radar'));
+  assert.ok(sidebarSrc.includes('Voltar à tela de login'));
+  assert.ok(topbarSrc.includes('Tela de login'));
 });

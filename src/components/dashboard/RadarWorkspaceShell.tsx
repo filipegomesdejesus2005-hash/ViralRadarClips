@@ -788,23 +788,55 @@ export function useRadarWorkspace(
     localStorage.removeItem('twitch_user_token');
     setTwitchToken(null);
     await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    window.location.href = '/';
+    window.location.href = '/?switch=1';
   }
 
   async function handleDisconnectTwitch() {
     localStorage.removeItem('twitch_user_token');
-    await fetch('/api/twitch/logout', { method: 'POST' }).catch(() => {});
+    let hasRemaining = Boolean(kickSession.authenticated);
+    let redirectTo: string | null = null;
+    try {
+      const res = await fetch('/api/twitch/logout', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (typeof data?.hasRemainingSession === 'boolean') {
+        hasRemaining = data.hasRemainingSession;
+      }
+      if (typeof data?.redirectTo === 'string') {
+        redirectTo = data.redirectTo;
+      }
+    } catch {
+      // ignore
+    }
     setTwitchToken(null);
     setTwitchUser(null);
     setTwitchChannels([]);
     setTwitchLivestreams([]);
     setTwitchClips([]);
     setTwitchMonitoredMeta({ totalClips: 0, monitoredChannels: 0 });
+    if (!hasRemaining && !kickSession.authenticated) {
+      window.location.href = redirectTo || '/?switch=1';
+    }
   }
 
   async function handleDisconnectKick() {
-    await fetch('/api/kick/logout', { method: 'POST' }).catch(() => {});
+    let hasRemaining = Boolean(twitchUser || twitchToken);
+    let redirectTo: string | null = null;
+    try {
+      const res = await fetch('/api/kick/logout', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (typeof data?.hasRemainingSession === 'boolean') {
+        hasRemaining = data.hasRemainingSession;
+      }
+      if (typeof data?.redirectTo === 'string') {
+        redirectTo = data.redirectTo;
+      }
+    } catch {
+      // ignore
+    }
     await fetchKickSession();
+    if (!hasRemaining && !twitchUser && !twitchToken) {
+      window.location.href = redirectTo || '/?switch=1';
+    }
   }
 
   async function handleFollowKick(e: React.FormEvent) {
@@ -1344,6 +1376,7 @@ export function RadarWorkspaceShell({
             }}
             lastUpdated={workspace.lastUpdated}
             onSubmitSearch={workspace.handleSearchSubmit}
+            onGlobalLogout={workspace.handleGlobalLogout}
           />
         )}
 

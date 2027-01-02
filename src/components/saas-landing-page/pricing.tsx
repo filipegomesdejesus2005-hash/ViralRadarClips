@@ -1,6 +1,9 @@
+'use client';
+
 import { Check } from 'lucide-react';
 import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from 'react-icons/si';
 import { Button, Section, SectionHeader, text } from '@/components/saas-landing-page/ui';
+import { useOAuthLogin } from '@/components/landing/OAuthLoginModal';
 
 const BETA_FEATURES = [
   'Monitoramento simultâneo de canais seguidos e multistreams na Twitch e Kick',
@@ -23,6 +26,8 @@ const SECURITY_AND_STATUS = [
 ];
 
 export function Pricing() {
+  const { startOAuthLogin, getAuthHref } = useOAuthLogin();
+
   return (
     <Section id="pricing">
       <SectionHeader
@@ -85,11 +90,19 @@ export function Pricing() {
           </div>
 
           <div className="mt-7 flex flex-wrap items-center gap-3">
-            <Button href="/auth/twitch" variant="solid">
+            <Button
+              href={getAuthHref('twitch')}
+              onClick={(e) => startOAuthLogin('twitch', e)}
+              variant="solid"
+            >
               <SiTwitch className="h-4 w-4 text-violet-200" />
               Começar grátis com Twitch
             </Button>
-            <Button href="/auth/kick" variant="outline">
+            <Button
+              href={getAuthHref('kick')}
+              onClick={(e) => startOAuthLogin('kick', e)}
+              variant="outline"
+            >
               <SiKick className="h-4 w-4 text-[#53FC18]" />
               Começar grátis com Kick
             </Button>

@@ -1,8 +1,13 @@
+'use client';
+
 import { BarChart3 } from 'lucide-react';
 import { SiInstagram, SiKick, SiTiktok, SiTwitch, SiYoutube } from 'react-icons/si';
 import { Button, Section, text } from '@/components/saas-landing-page/ui';
+import { useOAuthLogin } from '@/components/landing/OAuthLoginModal';
 
 export function CTA() {
+  const { startOAuthLogin, getAuthHref } = useOAuthLogin();
+
   return (
     <Section id="contact">
       <div className="grid grid-cols-1 overflow-hidden rounded-3xl border border-violet-400/20 bg-gradient-to-br from-[#0F151D]/95 via-[#0B1110]/95 to-[#0A1512]/95 md:grid-cols-3">
@@ -18,11 +23,19 @@ export function CTA() {
             distorção e publique direto no TikTok acompanhando cada view no Analytics.
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-3">
-            <Button href="/auth/twitch" variant="solid">
+            <Button
+              href={getAuthHref('twitch')}
+              onClick={(e) => startOAuthLogin('twitch', e)}
+              variant="solid"
+            >
               <SiTwitch className="h-4 w-4 text-violet-200" />
               Entrar grátis com Twitch
             </Button>
-            <Button href="/auth/kick" variant="outline">
+            <Button
+              href={getAuthHref('kick')}
+              onClick={(e) => startOAuthLogin('kick', e)}
+              variant="outline"
+            >
               <SiKick className="h-4 w-4 text-[#53FC18]" />
               Entrar grátis com Kick
             </Button>

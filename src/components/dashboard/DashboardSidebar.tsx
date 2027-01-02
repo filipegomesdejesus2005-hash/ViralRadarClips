@@ -4,10 +4,10 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
+  ArrowLeft,
   BarChart3,
   ChevronRight,
   Flame,
-  LayoutGrid,
   Link2,
   LogOut,
   Plus,
@@ -67,9 +67,8 @@ const NAV_LINKS: Array<{
   icon: React.ReactNode;
   showLiveCount?: boolean;
 }> = [
-  { href: '/dashboard', label: 'Visão Geral', icon: <LayoutGrid className="h-4 w-4" /> },
-  { href: '/ao-vivo', label: 'Ao Vivo', icon: <Radio className="h-4 w-4" />, showLiveCount: true },
   { href: '/clipes', label: 'Clipes', icon: <Flame className="h-4 w-4" /> },
+  { href: '/ao-vivo', label: 'Ao Vivo', icon: <Radio className="h-4 w-4" />, showLiveCount: true },
   { href: '/meus-clipes', label: 'Meus Clipes', icon: <Scissors className="h-4 w-4" /> },
   { href: '/integracoes', label: 'Integrações', icon: <Link2 className="h-4 w-4" /> }
 ];
@@ -96,7 +95,7 @@ export function DashboardSidebar({
   onOpenKickSync,
   kickWebAutoSync = false
 }: DashboardSidebarProps) {
-  const pathname = usePathname() || '/dashboard';
+  const pathname = usePathname() || '/clipes';
   const [showAddKick, setShowAddKick] = useState(false);
 
   const allGroupedChannels = useMemo(
@@ -126,7 +125,7 @@ export function DashboardSidebar({
       {/* Marca Viral Radar */}
       <div className="flex h-[56px] shrink-0 items-center justify-between border-b border-white/[0.06] px-4">
         <Link
-          href="/dashboard"
+          href="/clipes"
           onClick={onCloseMobile}
           className="group flex items-center gap-2.5"
         >
@@ -492,22 +491,22 @@ export function DashboardSidebar({
                   {twitchUser.display_name}
                 </span>
               </div>
-              <div className="flex shrink-0 items-center">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)] group-hover:hidden" />
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]" />
                 <button
                   type="button"
                   onClick={onDisconnectTwitch}
                   title="Desconectar Twitch"
                   aria-label="Desconectar Twitch"
-                  className="hidden font-sans text-[11px] font-medium text-[#94A39F] hover:text-rose-300 group-hover:inline cursor-pointer"
+                  className="rounded-md px-1.5 py-0.5 font-sans text-[11px] font-medium text-[#94A39F] transition hover:bg-white/[0.06] hover:text-white cursor-pointer"
                 >
-                  Desconectar
+                  Sair
                 </button>
               </div>
             </div>
           ) : (
             <a
-              href="/auth/twitch"
+              href="/auth/twitch?force_verify=1"
               className="flex h-8 w-full items-center justify-between rounded-xl border border-purple-500/25 bg-purple-500/15 px-2.5 font-sans text-xs font-medium text-purple-300 transition hover:bg-purple-500/25 hover:text-white"
             >
               <span className="inline-flex items-center gap-2">
@@ -531,16 +530,16 @@ export function DashboardSidebar({
                   {kickDisplayName}
                 </span>
               </div>
-              <div className="flex shrink-0 items-center">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)] group-hover:hidden" />
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.75)]" />
                 <button
                   type="button"
                   onClick={onDisconnectKick}
                   title="Desconectar Kick"
                   aria-label="Desconectar Kick"
-                  className="hidden font-sans text-[11px] font-medium text-[#94A39F] hover:text-rose-300 group-hover:inline cursor-pointer"
+                  className="rounded-md px-1.5 py-0.5 font-sans text-[11px] font-medium text-[#94A39F] transition hover:bg-white/[0.06] hover:text-white cursor-pointer"
                 >
-                  Desconectar
+                  Sair
                 </button>
               </div>
             </div>
@@ -562,11 +561,21 @@ export function DashboardSidebar({
           type="button"
           id="global-logout-btn"
           onClick={onGlobalLogout}
-          className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-lg font-sans text-[11px] font-medium text-[#647470] transition hover:bg-white/[0.04] hover:text-[#F4F7F6] cursor-pointer"
+          title="Encerrar sessão atual e voltar para a tela de login do Viral Radar"
+          className="mt-2.5 flex h-8.5 w-full items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#0C1211] px-2.5 font-sans text-xs font-medium text-[#D4DDD9] transition hover:border-violet-400/35 hover:bg-[#121A18] hover:text-white cursor-pointer"
         >
-          <LogOut className="h-3 w-3" />
-          Encerrar sessão
+          <LogOut className="h-3.5 w-3.5 text-emerald-300" />
+          Voltar à tela de login
         </button>
+
+        <Link
+          href="/"
+          onClick={onCloseMobile}
+          className="mt-1.5 flex h-6.5 w-full items-center justify-center gap-1 rounded-lg font-sans text-[11px] font-medium text-[#647470] transition hover:text-[#D4DDD9]"
+        >
+          <ArrowLeft className="h-3 w-3" />
+          Página inicial (manter sessão)
+        </Link>
       </div>
     </div>
   );
